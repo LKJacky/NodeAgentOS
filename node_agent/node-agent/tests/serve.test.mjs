@@ -55,6 +55,18 @@ test('the default is the whole set, and it survives /dev/null on stdin', async (
   assert.equal((await stopped)[0], 0);
 });
 
+test('a non-loopback --url without a token exits before any node starts', async (t) => {
+  const entry = start({}, ['--url', 'ws://0.0.0.0:0']);
+  const [code] = await once(entry.child, 'exit');
+  assert.equal(code, 1);
+  assert.match(entry.errors.join(''), /NODE_AGENT_ACCESS_TOKEN/);
+  assert.equal(
+    entry.lines.some((line) => line.startsWith('nodes: ')),
+    false,
+    'it printed a running stack without a door',
+  );
+});
+
 test('--url binds the proxy, not the bus', async (t) => {
   const proxyPort = await freePort();
   const entry = tenant(t, { NODE_AGENT_PROXY_PORT: '9' }, ['--url', `ws://127.0.0.1:${proxyPort}`]);

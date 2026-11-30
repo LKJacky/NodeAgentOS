@@ -277,8 +277,8 @@ async function main(): Promise<void> {
       console.log(`proxy: ${proxy.url}`);
       console.log(`proxy bus: ${proxyBusUrl}`);
     } catch (e: unknown) {
-      console.error(`proxy failed to start: ${e instanceof Error ? e.message : String(e)}`);
-      process.exitCode = 1;
+      // Every external path goes through the door; a stack without it is not a running stack.
+      throw new Error(`proxy failed to start: ${e instanceof Error ? e.message : String(e)}`);
     }
 
     // 2. Nodes: names only. LocalRuntime discovers the package root, whether it is bundled,
