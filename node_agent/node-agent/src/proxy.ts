@@ -14,7 +14,7 @@
 // open proxy. TLS is not here: put your own terminator in front (a reverse proxy, a tunnel, or the
 // Caddy of deploy/docker-compose.yml's `public` profile) and set NODE_AGENT_PROXY_SECURE=1 so the
 // cookie is marked Secure. One token is one user.
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import {
   createServer,
@@ -43,6 +43,10 @@ export interface ProxyOptions {
   port?: number;
   /** `true` marks the cookie `Secure`; set it when TLS terminates in front. Default `false`. */
   secure?: boolean;
+  /** The user tenant the door injects upstream. Paired with `userSecret`, never trusted from the browser. */
+  user?: string;
+  /** The webui's signed-header secret; only the door and the webui know it. */
+  userSecret?: string;
 }
 
 export interface ProxyHandle {
@@ -183,16 +187,31 @@ function body(req: IncomingMessage, limit = 8_192): Promise<string> {
 }
 
 /** Whatever the request carried, the stack behind the door sees only its own headers. */
-function forwardHeaders(req: IncomingMessage, host: string): OutgoingHttpHeaders {
+function forwardHeaders(
+  req: IncomingMessage,
+  host: string,
+  identity?: { user: string; secret: string },
+): OutgoingHttpHeaders {
   const named = (req.headers.connection ?? '')
     .split(',')
     .map((one) => one.trim().toLowerCase())
     .filter((one) => one !== '');
   const drop = new Set([...HOP_BY_HOP, ...named, 'cookie', 'host']);
+  if (identity !== undefined) {
+    // A browser-supplied identity is never trusted; the door replaces both headers below.
+    drop.add('x-serve-user');
+    drop.add('x-serve-signature');
+  }
   const headers: OutgoingHttpHeaders = { host };
   for (const [name, value] of Object.entries(req.headers)) {
     if (value === undefined || drop.has(name.toLowerCase())) continue;
     headers[name] = value;
+  }
+  if (identity !== undefined) {
+    headers['x-serve-user'] = identity.user;
+    headers['x-serve-signature'] = createHmac('sha256', identity.secret)
+      .update(identity.user)
+      .digest('hex');
   }
   return headers;
 }
@@ -233,6 +252,13 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   });
   const upstreamTarget = targetOf(upstream);
   const busTarget = targetOf(bus);
+  const identity =
+    options.user !== undefined &&
+    options.user !== '' &&
+    options.userSecret !== undefined &&
+    options.userSecret !== ''
+      ? { user: options.user, secret: options.userSecret }
+      : undefined;
 
   async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (expected === undefined) {
@@ -274,7 +300,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         port: upstreamTarget.port,
         method: req.method,
         path: req.url,
-        headers: forwardHeaders(req, upstreamTarget.hostHeader),
+        headers: forwardHeaders(req, upstreamTarget.hostHeader, identity),
       },
       (answer) => {
         res.writeHead(answer.statusCode ?? 502, replyHeaders(answer));

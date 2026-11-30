@@ -231,6 +231,8 @@ async function main(): Promise<void> {
   const pageHost = '127.0.0.1';
   const pagePort = await freePort(pageHost);
   const host = pageHost;
+  // The webui trusts a signed tenant header from the door, not an identity in its own environment.
+  const webuiSecret = randomBytes(32).toString('hex');
 
   // Resolve every requested name before starting any node, so a typo fails the whole start rather
   // than leaving half a stack behind. The client still launches by name; this is only a preflight.
@@ -248,7 +250,9 @@ async function main(): Promise<void> {
       };
     } else if (name === 'node-agent-webui') {
       return {
-        NODE_AGENT_USER_TENANT: userTenant,
+        // No identity in the process: the door signs one onto every request instead.
+        NODE_AGENT_USER_TENANT: '',
+        NODE_AGENT_WEBUI_SECRET: webuiSecret,
         NODE_AGENT_WEBUI_PORT: String(pagePort),
       };
     } else {
@@ -263,8 +267,8 @@ async function main(): Promise<void> {
     }
 
     try {
-      proxy = await startProxy(
-        proxyOptions(
+      proxy = await startProxy({
+        ...proxyOptions(
           process.env,
           accessToken,
           `http://${host}:${pagePort}/`,
@@ -272,7 +276,9 @@ async function main(): Promise<void> {
           ARGS.bind?.host,
           ARGS.bind?.port,
         ),
-      );
+        user: userTenant,
+        userSecret: webuiSecret,
+      });
       proxyBusUrl = `${proxy.url.replace(/^http/, 'ws')}/bus`;
       console.log(`proxy: ${proxy.url}`);
       console.log(`proxy bus: ${proxyBusUrl}`);

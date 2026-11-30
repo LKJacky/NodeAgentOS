@@ -4,7 +4,7 @@
 // Every test starts its own upstream and its own door on port 0, so tests can run in parallel and
 // never collide with whatever is on 8080.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, request as sendRequest } from 'node:http';
 import { connect } from 'node:net';
@@ -238,6 +238,24 @@ test('/healthz needs no cookie and is never proxied', async (t) => {
   assert.equal(health.status, 200);
   assert.equal(await text(health), 'ok\n');
   assert.deepEqual(stack.seen, []);
+});
+
+test('the door injects its signed tenant and drops a forged one', async (t) => {
+  const { base } = await door(t, { user: 'tenant-1', userSecret: 'door-secret' });
+
+  const answer = await fetch(`${base}/`, {
+    headers: {
+      cookie: COOKIE,
+      'x-serve-user': 'forged',
+      'x-serve-signature': 'forged',
+    },
+  });
+  const forwarded = JSON.parse(await answer.text()).headers;
+  assert.equal(forwarded['x-serve-user'], 'tenant-1');
+  assert.equal(
+    forwarded['x-serve-signature'],
+    createHmac('sha256', 'door-secret').update('tenant-1').digest('hex'),
+  );
 });
 
 test('the browser cookie and hop-by-hop headers never reach the stack', async (t) => {
