@@ -55,6 +55,16 @@ test('the default is the whole set, and it survives /dev/null on stdin', async (
   assert.equal((await stopped)[0], 0);
 });
 
+test('--url binds the proxy, not the bus', async (t) => {
+  const proxyPort = await freePort();
+  const entry = tenant(t, { NODE_AGENT_PROXY_PORT: '9' }, ['--url', `ws://127.0.0.1:${proxyPort}`]);
+
+  assert.equal(await line(entry, 'proxy: '), `proxy: http://127.0.0.1:${proxyPort}`);
+  assert.notEqual(portOf(await line(entry, 'bus: ')), proxyPort);
+  await line(entry, 'Ready to connect');
+  assert.equal((await fetch(`http://127.0.0.1:${proxyPort}`)).status, 200);
+});
+
 test('NODE_AGENT_NODES= is the core, including the web UI', async (t) => {
   const entry = tenant(t, { NODE_AGENT_NODES: '' });
 
@@ -156,7 +166,7 @@ test('--runtime-port without a token is refused before the bus starts', async ()
   assert.match(entry.errors.join(''), /runtime API needs --runtime-token/);
 });
 
-test('introduce joins and prints the proxy /bus when the page port is fixed', async (t) => {
+test('introduce prints the proxy /bus', async (t) => {
   const pagePort = await freePort();
   const entry = start({
     NODE_AGENT_HOME: join(stateDir(t), 'fixed-page'),

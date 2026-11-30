@@ -33,8 +33,10 @@ const ARGS = busArgsOrExit('node-agent', {
   allowsRest: true,
   extra: RUNTIME_USAGE,
 });
-const PORT = ARGS.bind?.port ?? Number(process.env.NODE_AGENT_BUS_PORT ?? 0);
-const BIND = ARGS.bind?.host ?? process.env.NODE_AGENT_BUS_BIND ?? '127.0.0.1';
+// --url names the proxy bind, the one public listener. The bus and the webui behind it are internal:
+// both bind loopback on an OS-chosen port and are reached only through the proxy.
+const PORT = 0;
+const BIND = '127.0.0.1';
 
 interface RuntimeApiConfig {
   readonly host: string;
@@ -144,9 +146,11 @@ function proxyOptions(
   token: string,
   upstream: string,
   bus: string,
+  bindFlag?: string,
+  portFlag?: number,
 ): ProxyOptions {
-  const bind = env.NODE_AGENT_PROXY_BIND?.trim() || '127.0.0.1';
-  const port = Number(env.NODE_AGENT_PROXY_PORT ?? 8080);
+  const bind = bindFlag?.trim() || env.NODE_AGENT_PROXY_BIND?.trim() || '127.0.0.1';
+  const port = portFlag ?? Number(env.NODE_AGENT_PROXY_PORT ?? 8080);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`NODE_AGENT_PROXY_PORT "${env.NODE_AGENT_PROXY_PORT}" is not a port`);
   }
@@ -224,19 +228,9 @@ async function main(): Promise<void> {
   const accessToken = (process.env.NODE_AGENT_ACCESS_TOKEN ?? '').trim();
   let proxy: ProxyHandle | undefined;
   let proxyBusUrl: string | undefined;
-  const pageBind = process.env.NODE_AGENT_WEBUI_BIND?.trim() || '127.0.0.1';
-  const pageHost = pageBind === '0.0.0.0' || pageBind === '::' ? '127.0.0.1' : pageBind;
-  const configuredPagePort = Number(process.env.NODE_AGENT_WEBUI_PORT ?? 8790);
-  if (
-    !Number.isInteger(configuredPagePort) ||
-    configuredPagePort < 0 ||
-    configuredPagePort > 65535
-  ) {
-    console.error(`NODE_AGENT_WEBUI_PORT "${process.env.NODE_AGENT_WEBUI_PORT}" is not a port`);
-    process.exit(1);
-  }
-  const pagePort = configuredPagePort === 0 ? await freePort(pageBind) : configuredPagePort;
-  const host = pageHost.includes(':') ? `[${pageHost}]` : pageHost;
+  const pageHost = '127.0.0.1';
+  const pagePort = await freePort(pageHost);
+  const host = pageHost;
 
   // Resolve every requested name before starting any node, so a typo fails the whole start rather
   // than leaving half a stack behind. The client still launches by name; this is only a preflight.
@@ -270,7 +264,14 @@ async function main(): Promise<void> {
 
     try {
       proxy = await startProxy(
-        proxyOptions(process.env, accessToken, `http://${host}:${pagePort}/`, bus.url),
+        proxyOptions(
+          process.env,
+          accessToken,
+          `http://${host}:${pagePort}/`,
+          bus.url,
+          ARGS.bind?.host,
+          ARGS.bind?.port,
+        ),
       );
       proxyBusUrl = `${proxy.url.replace(/^http/, 'ws')}/bus`;
       console.log(`proxy: ${proxy.url}`);

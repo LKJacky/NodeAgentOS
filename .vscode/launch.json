@@ -17,10 +17,6 @@
       "preLaunchTask": "build: latest",
       "env": {
         // Not a secret: it only authorizes a node on the loopback bus. Set a real one anywhere else.
-        "NODE_AGENT_BUS_BIND": "127.0.0.1",
-        "NODE_AGENT_BUS_PORT": "8788",
-        "NODE_AGENT_WEBUI_BIND": "127.0.0.1",
-        "NODE_AGENT_WEBUI_PORT": "8790",
         "NODE_AGENT_WEBUI_SECRET": "",
         "SERVE_PLATFORM_SECRET": ""
       },
@@ -40,10 +36,6 @@
       "cwd": "${workspaceFolder}/worktrees/i18n-infra",
       "preLaunchTask": "build: worktree",
       "env": {
-        "NODE_AGENT_BUS_BIND": "127.0.0.1",
-        "NODE_AGENT_BUS_PORT": "8788",
-        "NODE_AGENT_WEBUI_BIND": "127.0.0.1",
-        "NODE_AGENT_WEBUI_PORT": "8790",
         "NODE_AGENT_WEBUI_SECRET": "",
         "SERVE_PLATFORM_SECRET": "",
         "NODE_AGENT_NODES": "@node-agent/provider,node-agent-webui,node-agent-notes,node-agent-todo,node-agent-timer,node-agent-search,node-agent-introduce"

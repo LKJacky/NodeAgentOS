@@ -30,17 +30,12 @@ COPY --from=build /app /app
 # /data is the one writable place: node data and the runtime`s users/packages live below it.
 RUN mkdir -p /data && chown node:node /data
 USER node
-ENV NODE_AGENT_BUS_BIND=0.0.0.0 \
-    NODE_AGENT_WEBUI_BIND=0.0.0.0 \
-    NODE_AGENT_WEBUI_PORT=8790 \
-    NODE_AGENT_WORKSPACE=/data/workspace \
+ENV NODE_AGENT_WORKSPACE=/data/workspace \
     NODE_AGENT_HOME=/data
 VOLUME ["/data"]
-# 8790 is the Web UI. The bus stays inside the container on purpose: the nodes are started by the
-# runtime as worker threads in this container, and nothing outside needs to dial it. The built-in door
-# opens on 127.0.0.1:8080 (the same page plus /bus); the `public` profile binds it to the compose
-# network and points Caddy at it, with NODE_AGENT_ACCESS_TOKEN required outside loopback.
-EXPOSE 8790
+# The bus and the page stay inside the container on loopback and OS-chosen ports. The built-in door
+# is the one listener: 127.0.0.1:8080 by default, or 0.0.0.0:8080 on the compose network for Caddy.
+EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.NODE_AGENT_WEBUI_PORT||8790)+'/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "node_agent/node-agent/dist/serve.js"]

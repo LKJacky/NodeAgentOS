@@ -16,13 +16,13 @@ Node 23.6 or newer (`.nvmrc` and CI use 24) and npm.
 
 ```bash
 npx @node-agent/local
-# open http://127.0.0.1:8790/
+# open http://127.0.0.1:8080/
 ```
 
 ### b. Docker
 
 ```bash
-# local: the stack alone; page 127.0.0.1:8790, door 127.0.0.1:8080
+# local: the stack alone; the door on 127.0.0.1:8080 serves the page and /bus
 cp deploy/env.example deploy/.env                         # put a token in it
 docker compose -f deploy/docker-compose.yml up -d --build
 

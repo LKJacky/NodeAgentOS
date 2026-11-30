@@ -20,13 +20,13 @@ docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
 That starts `stack` and nothing else. One container, one process: the bus and the default nodes run as
-worker threads in it. The bus is never published, the page is on `127.0.0.1:8790`, and the built-in
-door on `127.0.0.1:8080` serves the same page plus `/bus` and `/events` from one origin. `/data` is the
+worker threads in it. The bus and the page bind loopback on OS-chosen ports and are never published;
+the built-in door on `127.0.0.1:8080` serves the page plus `/bus` and `/events` from one origin. `/data` is the
 only volume and holds the history database, the runtime home and the shell workspace. No TLS, no
 second container — `caddy` carries the `public` profile, so a plain `up` cannot start it.
 
-To reach it from the LAN, change the published address in `docker-compose.yml` to `0.0.0.0:8790:8790`
-— and set a real token first. For anything wider than the LAN, use the public mode below.
+To reach it from the LAN, change the published address in `docker-compose.yml` to `0.0.0.0:8080:8080`
+— and set a real access token first. For anything wider than the LAN, use the public mode below.
 
 Without docker at all:
 
@@ -48,7 +48,7 @@ docker compose -f deploy/docker-compose.yml --profile public up -d --build
 Two services, no third one:
 
 ```
-internet -> caddy :443 -> stack :8080 (the built-in door) -> stack :8790 (the page)
+internet -> caddy :443 -> stack :8080 (the built-in door) -> stack internal page
 ```
 
 - **caddy** takes `80`/`443`, gets a certificate for `NODE_AGENT_DOMAIN` (the DNS record must exist
@@ -84,7 +84,7 @@ non-loopback bind with an empty token refuses to start rather than exposing the 
 Try it on one machine: set `NODE_AGENT_DOMAIN=localhost` and Caddy signs the name with its own local CA
 (no DNS, no public ports). For a real host, the record has to point there before the first start.
 
-One thing this mode does not hide: `stack` still publishes the page on `127.0.0.1:8790` of the host,
+One thing this mode does not hide: `stack` still publishes the door on `127.0.0.1:8080` of the host,
 because that is also the local mode. Only processes on that machine can use it; everything off the
 machine has to come through Caddy and the door.
 

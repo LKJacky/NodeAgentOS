@@ -34,12 +34,12 @@ You should see, in order: the bus listening, one `node <name>: worker` line per 
 registers, then the summary:
 
 ```
-[bus] info listening bind=127.0.0.1 port=8788
-bus: ws://127.0.0.1:8788
+[bus] info listening bind=127.0.0.1 port=<random>
+bus: ws://127.0.0.1:<random>
 [bus] info node.register connection=... node=history scope=shared
 node history: worker
 ...
-bus: 127.0.0.1:8788
+bus: 127.0.0.1:<random>
 nodes: history, agent, system, provider, webui, notes, files, todo, timer, search, init
 user: default -> history, agent, system, provider, webui, notes, files, todo, timer, search, init
 proxy: http://127.0.0.1:8080/
@@ -92,7 +92,7 @@ the workspace installed.
 One image, two startup modes — see [deployment.md](deployment.md).
 
 ```bash
-# local: the stack alone, page on 127.0.0.1:8790
+# local: the stack alone, door on 127.0.0.1:8080
 cp deploy/env.example deploy/.env      # put a token in it
 docker compose -f deploy/docker-compose.yml up -d --build
 docker compose -f deploy/docker-compose.yml logs -f stack
@@ -106,7 +106,7 @@ docker compose -f deploy/docker-compose.yml --profile public up -d
 
 | symptom | likely cause |
 |---|---|
-| `runtime failed to start (port 8788)` | something else holds the port; set `NODE_AGENT_BUS_PORT` |
+| `EADDRINUSE` on 8080 | another door is up; set `NODE_AGENT_PROXY_PORT` or pass `--url` |
 | a node exits immediately | run `npm run build` again, then look at the node's line above the exit |
 | the page loads but nothing answers | the `agent` node did not register; its line in the log says why |
-| `EADDRINUSE` on 8790 | another stack is up; set `NODE_AGENT_WEBUI_PORT` |
+| the door refuses to bind outside loopback | set `NODE_AGENT_ACCESS_TOKEN` |

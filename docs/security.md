@@ -19,9 +19,9 @@ The default is loopback, everywhere:
 
 | process | default bind | variable |
 |---|---|---|
-| bus | `127.0.0.1:8788` | `NODE_AGENT_BUS_BIND`, `NODE_AGENT_BUS_PORT` |
-| Web UI | `127.0.0.1:8790` | `NODE_AGENT_WEBUI_BIND`, `NODE_AGENT_WEBUI_PORT` |
-| built-in door (on by default) | `127.0.0.1:8080` | `NODE_AGENT_PROXY_BIND`, `NODE_AGENT_PROXY_PORT` |
+| bus | `127.0.0.1:<random>` | internal to node-agent; not configurable |
+| Web UI | `127.0.0.1:<random>` | internal to node-agent; reachable through the door |
+| built-in door (on by default) | `127.0.0.1:8080` | `--url`, `NODE_AGENT_PROXY_BIND`, `NODE_AGENT_PROXY_PORT` |
 
 Widening one without a token is the one mistake that matters. The door refuses to bind outside
 loopback with an empty `NODE_AGENT_ACCESS_TOKEN`; the bus and the page do not, because they are meant
