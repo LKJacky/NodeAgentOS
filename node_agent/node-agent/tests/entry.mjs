@@ -29,6 +29,7 @@ export function start(env = {}, args = []) {
       NODE_AGENT_BUS_PORT: '0',
       NODE_AGENT_TOKEN: TOKEN,
       NODE_AGENT_WEBUI_PORT: '0',
+      NODE_AGENT_PROXY_PORT: '0',
       ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],

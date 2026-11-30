@@ -1,15 +1,16 @@
-// node-agent: the optional built-in proxy — one token, one login page, one door in front of the page.
+// node-agent: the built-in proxy — one origin for the page and the bus, optionally one login in front.
 //
-// Off unless serve.ts is given NODE_AGENT_ACCESS_TOKEN: with it unset this module is never called, no
-// port is opened and the loopback behaviour of the entry is exactly what it was.
+// serve.ts starts it by default. NODE_AGENT_ACCESS_TOKEN is optional: with it set, the door asks for a
+// token and the upstream needs the cookie (or a bearer token); without it on loopback, the door is open.
 //
 //   GET  /login      the form (inline HTML, so the package carries no extra asset)
 //   POST /login      the token; on a match, one HttpOnly cookie holding sha256(token)
 //   GET  /healthz    liveness, always open, never proxied
+//   GET  /bus        WebSocket upgrade, tunnelled to the bus upstream
 //   everything else  the cookie or `Authorization: Bearer <token>`, then piped to the upstream
 //
 // The cookie never carries the token, comparisons are constant time, `/bus` (WebSocket upgrade) and
-// `/events` (SSE) are piped rather than buffered, and the upstream is fixed — this cannot become an
+// `/events` (SSE) are piped rather than buffered, and both upstreams are fixed — this cannot become an
 // open proxy. TLS is not here: put your own terminator in front (a reverse proxy, a tunnel, or the
 // Caddy of deploy/docker-compose.yml's `public` profile) and set NODE_AGENT_PROXY_SECURE=1 so the
 // cookie is marked Secure. One token is one user.
@@ -30,10 +31,12 @@ export const COOKIE_NAME = 'node_agent_access';
 export const COOKIE_MAX_AGE = 2_592_000;
 
 export interface ProxyOptions {
-  /** The one token a browser exchanges for the cookie. Never printed, never put in a URL. */
-  token: string;
+  /** The one token a browser exchanges for the cookie. Empty means the loopback door is open. */
+  token?: string;
   /** The stack behind the door: the webui address serve.ts just read off its own log line. */
   upstream: string;
+  /** The bus WebSocket behind `/bus`. Defaults to the stack upstream, which is what tests use. */
+  bus?: string;
   /** Default `127.0.0.1`: the browser is on this host unless a deployment says otherwise. */
   bind?: string;
   /** Default `8080`. `0` asks the OS for a free port, which is what the tests do. */
@@ -158,7 +161,8 @@ function bearerOf(req: IncomingMessage): string {
 }
 
 /** A request may prove itself with the cookie (browsers) or a bearer token (scripts). */
-function allowed(req: IncomingMessage, expected: Buffer): boolean {
+function allowed(req: IncomingMessage, expected: Buffer | undefined): boolean {
+  if (expected === undefined) return true;
   const cookie = cookieOf(req);
   if (cookie !== '' && sameHex(expected, cookie)) return true;
   const bearer = bearerOf(req);
@@ -208,18 +212,33 @@ function replyHeaders(answer: IncomingMessage): OutgoingHttpHeaders {
  * absolute-form request line (`GET http://elsewhere/`) is refused rather than resolved.
  */
 export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
-  const token = options.token.trim();
-  if (token === '') throw new Error('startProxy needs a token');
+  const token = (options.token ?? '').trim();
+  const expected = token === '' ? undefined : createHash('sha256').update(token).digest();
 
   const bind = options.bind?.trim() || '127.0.0.1';
+  const loopback = bind === '127.0.0.1' || bind === '::1' || bind === 'localhost';
+  if (token === '' && !loopback) {
+    throw new Error('NODE_AGENT_ACCESS_TOKEN is required when the door binds outside loopback');
+  }
   const port = options.port ?? 8080;
   const secure = options.secure === true;
   const upstream = new URL(options.upstream);
-  const upstreamHost = upstream.hostname;
-  const upstreamPort = Number(upstream.port || (upstream.protocol === 'https:' ? 443 : 80));
-  const expected = createHash('sha256').update(token).digest();
+  const bus = new URL(options.bus ?? options.upstream);
+
+  const targetOf = (url: URL) => ({
+    protocol: url.protocol,
+    host: url.hostname,
+    port: Number(url.port || (url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80)),
+    hostHeader: url.host,
+  });
+  const upstreamTarget = targetOf(upstream);
+  const busTarget = targetOf(bus);
 
   async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (expected === undefined) {
+      res.writeHead(303, { location: '/', 'cache-control': 'no-store' }).end();
+      return;
+    }
     if (req.method === 'GET' || req.method === 'HEAD') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page());
       return;
@@ -250,12 +269,12 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   function proxy(req: IncomingMessage, res: ServerResponse): void {
     const outbound = sendRequest(
       {
-        protocol: upstream.protocol,
-        host: upstreamHost,
-        port: upstreamPort,
+        protocol: upstreamTarget.protocol,
+        host: upstreamTarget.host,
+        port: upstreamTarget.port,
         method: req.method,
         path: req.url,
-        headers: forwardHeaders(req, upstream.host),
+        headers: forwardHeaders(req, upstreamTarget.hostHeader),
       },
       (answer) => {
         res.writeHead(answer.statusCode ?? 502, replyHeaders(answer));
@@ -276,8 +295,13 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   }
 
   /** A WebSocket (or any upgrade) is piped byte for byte: the gate is the cookie, not the frames. */
-  function tunnel(req: IncomingMessage, socket: Socket, head: Buffer): void {
-    const upstreamSocket = connect(upstreamPort, upstreamHost, () => {
+  function tunnel(
+    req: IncomingMessage,
+    socket: Socket,
+    head: Buffer,
+    target: ReturnType<typeof targetOf>,
+  ): void {
+    const upstreamSocket = connect(target.port, target.host, () => {
       const lines = [`${req.method} ${req.url} HTTP/1.1`];
       for (const [name, value] of Object.entries(req.headers)) {
         // The upgrade's own hop-by-hop headers are the protocol here, so only the cookie goes.
@@ -286,7 +310,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
           lines.push(`${name}: ${one}`);
         }
       }
-      lines.push(`host: ${upstream.host}`);
+      lines.push(`host: ${target.hostHeader}`);
       upstreamSocket.write(`${lines.join('\r\n')}\r\n\r\n`);
       if (head.length > 0) upstreamSocket.write(head);
       socket.pipe(upstreamSocket).pipe(socket);
@@ -335,6 +359,17 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       req.resume();
       return;
     }
+    if (path === '/bus') {
+      res
+        .writeHead(426, {
+          upgrade: 'websocket',
+          connection: 'Upgrade',
+          'content-type': 'text/plain',
+        })
+        .end('websocket upgrade required\n');
+      req.resume();
+      return;
+    }
     proxy(req, res);
   });
 
@@ -348,7 +383,8 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\n');
       return;
     }
-    tunnel(req, socket as Socket, head);
+    const path = (req.url ?? '/').split('?')[0] ?? '/';
+    tunnel(req, socket as Socket, head, path === '/bus' ? busTarget : upstreamTarget);
   });
 
   return new Promise<ProxyHandle>((resolve, reject) => {

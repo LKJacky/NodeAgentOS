@@ -3,11 +3,12 @@
 #     cp deploy/env.example deploy/.env        # token, and the model if you have one
 #     docker compose -f deploy/docker-compose.yml up -d --build
 #
-# That starts `stack` alone: one container, the page on 127.0.0.1:8790, no TLS, nothing else public.
+# That starts `stack` alone: one container, the page on 127.0.0.1:8790 and the built-in door on
+# 127.0.0.1:8080 (the same page plus /bus), no TLS.
 #
 # To put the same stack on the internet, add the `public` profile. Caddy takes 80/443, gets a
-# certificate for NODE_AGENT_DOMAIN, and proxies to the stack's built-in door on 8080 (which only opens
-# when NODE_AGENT_ACCESS_TOKEN is set):
+# certificate for NODE_AGENT_DOMAIN, and proxies to the stack's built-in door on 8080. Public mode
+# must set NODE_AGENT_ACCESS_TOKEN; a non-loopback door refuses to start without it:
 #
 #     docker compose -f deploy/docker-compose.yml --profile public up -d
 #
@@ -25,7 +26,7 @@ services:
       NODE_AGENT_BUS_BIND: 0.0.0.0
       NODE_AGENT_WEBUI_BIND: 0.0.0.0
       # Inside the network only: the door listens where Caddy can reach it, and no port is published
-      # for it. Unset NODE_AGENT_ACCESS_TOKEN and nothing listens at all.
+      # for it. It refuses to bind 0.0.0.0 unless NODE_AGENT_ACCESS_TOKEN is set.
       NODE_AGENT_PROXY_BIND: 0.0.0.0
     ports:
       # loopback only: to reach the page from the LAN, publish it deliberately (`0.0.0.0:8790:8790`)

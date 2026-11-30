@@ -130,6 +130,13 @@ async function rawSocket(proxy) {
   };
 }
 
+test('a non-loopback door without a token refuses to start', async () => {
+  await assert.rejects(
+    startProxy({ upstream: 'http://127.0.0.1:1', bind: '0.0.0.0', port: 0 }),
+    /NODE_AGENT_ACCESS_TOKEN/,
+  );
+});
+
 test('without a cookie the page is a redirect to /login, and a POST is refused', async (t) => {
   const { base, stack } = await door(t);
 
@@ -313,6 +320,29 @@ test('/bus upgrades are tunnelled with the cookie, refused without it', async (t
   assert.equal(stack.seen[0].headers.cookie, undefined, 'the cookie was forwarded upstream');
 });
 
+test('/bus goes to the bus upstream, not the page upstream', async (t) => {
+  const stack = await fakeStack();
+  const bus = await fakeStack();
+  const proxy = await startProxy({ token: TOKEN, upstream: stack.url, bus: bus.url, port: 0 });
+  t.after(async () => {
+    await proxy.close();
+    await stack.stop();
+    await bus.stop();
+  });
+
+  const socket = await rawSocket(proxy);
+  socket.send(
+    'GET /bus HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\n' +
+      `cookie: ${COOKIE}\r\n\r\n`,
+  );
+  assert.match(await socket.until((all) => all.includes('\r\n\r\n')), /^HTTP\/1\.1 101/);
+  socket.socket.destroy();
+
+  assert.deepEqual(stack.seen, [], 'the page upstream received a /bus upgrade');
+  assert.equal(bus.seen.length, 1, 'the bus upstream did not receive the upgrade');
+  assert.equal(bus.seen[0].url, '/bus');
+});
+
 test('the upstream is fixed: an absolute request line is refused', async (t) => {
   const { proxy, stack } = await door(t);
 
@@ -323,19 +353,14 @@ test('the upstream is fixed: an absolute request line is refused', async (t) => 
   assert.deepEqual(stack.seen, [], 'an absolute-form request was proxied somewhere');
 });
 
-// The wiring, not the code: serve.ts is what decides whether the door exists, and with no token it
-// must not print a line, open a port, or otherwise change the loopback output it always had.
-test('the entry opens the door only when NODE_AGENT_ACCESS_TOKEN is set', async (t) => {
+// The wiring, not the code: serve.ts starts the door even without a token, so there is one origin
+// for the page and `/bus`; a token only adds the login in front of it.
+test('the entry opens the door by default and gates it when a token is set', async (t) => {
   const closed = start({ NODE_AGENT_HOME: join(stateDir(t), 'closed') });
   t.after(() => closed.child.kill('SIGKILL'));
-  const page = (await line(closed, 'webui: ')).slice('webui: '.length);
-  assert.equal((await fetch(page)).status, 200);
-  await delay(300);
-  assert.deepEqual(
-    closed.lines.filter((one) => one.startsWith('proxy: ')),
-    [],
-    'a door was opened without NODE_AGENT_ACCESS_TOKEN',
-  );
+  const openDoor = (await line(closed, 'proxy: ')).slice('proxy: '.length);
+  await line(closed, 'Ready to connect');
+  assert.equal((await fetch(openDoor)).status, 200);
 
   const opened = start({
     NODE_AGENT_HOME: join(stateDir(t), 'opened'),
@@ -344,6 +369,7 @@ test('the entry opens the door only when NODE_AGENT_ACCESS_TOKEN is set', async 
   });
   t.after(() => opened.child.kill('SIGKILL'));
   const door = (await line(opened, 'proxy: ')).slice('proxy: '.length);
+  await line(opened, 'Ready to connect');
 
   // The page behind the door is the stack's page: closed until the login, open after it.
   const before = await fetch(door, { redirect: 'manual' });

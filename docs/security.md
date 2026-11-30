@@ -21,11 +21,11 @@ The default is loopback, everywhere:
 |---|---|---|
 | bus | `127.0.0.1:8788` | `NODE_AGENT_BUS_BIND`, `NODE_AGENT_BUS_PORT` |
 | Web UI | `127.0.0.1:8790` | `NODE_AGENT_WEBUI_BIND`, `NODE_AGENT_WEBUI_PORT` |
-| built-in door (off by default) | `127.0.0.1:8080` | `NODE_AGENT_PROXY_BIND`, `NODE_AGENT_PROXY_PORT` |
+| built-in door (on by default) | `127.0.0.1:8080` | `NODE_AGENT_PROXY_BIND`, `NODE_AGENT_PROXY_PORT` |
 
-Widening one without a token is the one mistake that matters. The door refuses to start with an empty
-token; the bus and the page do not, because they are meant to be reachable only from the machine
-itself.
+Widening one without a token is the one mistake that matters. The door refuses to bind outside
+loopback with an empty `NODE_AGENT_ACCESS_TOKEN`; the bus and the page do not, because they are meant
+to be reachable only from the machine itself.
 
 ## Capability permissions
 

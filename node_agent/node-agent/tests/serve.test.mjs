@@ -13,8 +13,19 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { line, portOf, start, tenant } from './entry.mjs';
+import { line, portOf, start, stateDir, tenant } from './entry.mjs';
 import { TOKEN, connectProbe } from './probe.mjs';
+
+/** One loopback port nobody is listening on, for tests that cannot use port 0. */
+async function freePort() {
+  const server = createServer();
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  const port = typeof address === 'object' && address !== null ? address.port : 0;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
 
 // The deployment set this entry starts when NODE_AGENT_NODES says nothing: the whole set of
 // companions beside the core, search first and the page last (serve.ts carries the same list). The
@@ -34,10 +45,10 @@ test('the default is the whole set, and it survives /dev/null on stdin', async (
   await delay(500);
   assert.equal(entry.child.exitCode, null, 'the entry stopped on EOF from /dev/null');
 
-  // The node that owns a port opened it, and the page answers.
-  const page = (await line(entry, 'webui: ')).slice('webui: '.length);
-  assert.equal((await fetch(page)).status, 200);
-  assert.equal(await line(entry, 'connect: '), `connect: ${page}`);
+  // The default door answers, and it is the only address the entry advertises.
+  const door = (await line(entry, 'proxy: ')).slice('proxy: '.length);
+  assert.equal(await line(entry, 'connect: '), `connect: ${door}`);
+  assert.equal((await fetch(door)).status, 200);
 
   const stopped = once(entry.child, 'exit');
   entry.child.kill('SIGTERM');
@@ -48,8 +59,8 @@ test('NODE_AGENT_NODES= is the core, including the web UI', async (t) => {
   const entry = tenant(t, { NODE_AGENT_NODES: '' });
 
   assert.equal(await line(entry, 'nodes: '), 'nodes: history, agent, system, webui');
-  const page = (await line(entry, 'webui: ')).slice('webui: '.length);
-  assert.equal((await fetch(page)).status, 200);
+  const door = (await line(entry, 'proxy: ')).slice('proxy: '.length);
+  assert.equal((await fetch(door)).status, 200);
 });
 
 test('the loaded nodes are really on the bus, not just printed', async (t) => {
@@ -143,4 +154,26 @@ test('--runtime-port without a token is refused before the bus starts', async ()
   const [code] = await once(entry.child, 'exit');
   assert.equal(code, 2);
   assert.match(entry.errors.join(''), /runtime API needs --runtime-token/);
+});
+
+test('introduce joins and prints the proxy /bus when the page port is fixed', async (t) => {
+  const pagePort = await freePort();
+  const entry = start({
+    NODE_AGENT_HOME: join(stateDir(t), 'fixed-page'),
+    NODE_AGENT_WEBUI_PORT: String(pagePort),
+    NODE_AGENT_PROXY_PORT: '0',
+  });
+  t.after(() => entry.child.kill('SIGKILL'));
+
+  const door = (await line(entry, 'proxy: ')).slice('proxy: '.length);
+  const busUrl = (await line(entry, 'proxy bus: ')).slice('proxy bus: '.length);
+  assert.match(busUrl, /^ws:\/\/127\.0\.0\.1:\d+\/bus$/);
+  await line(entry, 'Ready to connect');
+
+  const response = await fetch(`${door}/panel/introduce`);
+  assert.equal(response.status, 200);
+  assert.match(
+    await response.text(),
+    new RegExp(`NODE_AGENT_BUS_URL="${busUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`),
+  );
 });

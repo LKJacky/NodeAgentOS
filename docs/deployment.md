@@ -20,8 +20,9 @@ docker compose -f deploy/docker-compose.yml up -d --build
 ```
 
 That starts `stack` and nothing else. One container, one process: the bus and the default nodes run as
-worker threads in it. The bus is never published, the page is on `127.0.0.1:8790`, `/data` is the only
-volume and holds the history database, the runtime home and the shell workspace. No TLS, no proxy, no
+worker threads in it. The bus is never published, the page is on `127.0.0.1:8790`, and the built-in
+door on `127.0.0.1:8080` serves the same page plus `/bus` and `/events` from one origin. `/data` is the
+only volume and holds the history database, the runtime home and the shell workspace. No TLS, no
 second container — `caddy` carries the `public` profile, so a plain `up` cannot start it.
 
 To reach it from the LAN, change the published address in `docker-compose.yml` to `0.0.0.0:8790:8790`
@@ -52,32 +53,33 @@ internet -> caddy :443 -> stack :8080 (the built-in door) -> stack :8790 (the pa
 
 - **caddy** takes `80`/`443`, gets a certificate for `NODE_AGENT_DOMAIN` (the DNS record must exist
   first, and the host must take those ports), and proxies to `stack:8080`. It never sees a token.
-- **stack** is the same image and the same container as local mode, with its built-in door open: the
-  door is a second listener inside the same process, `NODE_AGENT_PROXY_PORT` (`8080`) on the compose
-  network, and nothing publishes it to the host.
+- **stack** is the same image and the same container as local mode; its built-in door is a second
+  listener inside the same process, `NODE_AGENT_PROXY_PORT` (`8080`) on the compose network, and
+  nothing publishes it to the host.
 
-The door is the login page, and it only opens when `NODE_AGENT_ACCESS_TOKEN` is set:
+The door starts by default. `NODE_AGENT_ACCESS_TOKEN` is optional on loopback and required when the door binds outside it:
 
 | variable | default | what it does |
 |---|---|---|
-| `NODE_AGENT_ACCESS_TOKEN` | unset | the switch, and the token typed at `/login` |
+| `NODE_AGENT_ACCESS_TOKEN` | unset | optional login token on loopback; required for a non-loopback bind |
 | `NODE_AGENT_PROXY_PORT` | `8080` | where the door listens (Caddy's upstream) |
 | `NODE_AGENT_PROXY_SECURE` | `0` | `1` marks the login cookie `Secure`; set it in public mode |
 | `NODE_AGENT_DOMAIN` | `localhost` | the name Caddy asks a certificate for |
 | `ACME_EMAIL` | empty | only used for ACME expiry notices |
 
-Set the token and the door behaves like this:
+With a token set the door behaves like this:
 
 - `GET /login` is the form; `POST /login` takes the token and sets one `HttpOnly`, `SameSite=Lax`,
   `Path=/`, 30-day cookie holding `sha256(token)` — never the token itself, and never in a URL or a log
 - every other path needs that cookie, or `Authorization: Bearer <token>` for scripts; without it a
   browser is redirected to `/login` (303) and other methods get `401`
-- `/bus` (WebSocket upgrade) and `/events` (SSE) are piped, not buffered, so they survive both hops
+- `/bus` (WebSocket upgrade) goes to the bus, `/events` (SSE) to the page; both are piped, not buffered
+- the introduce page advertises the door's `ws://.../bus`, so a second computer joins through the same origin
 - `/healthz` stays open, and the upstream is the webui this process just started — fixed at boot, so
   the door cannot be used as an open proxy
 
-Forget the token and the door does not listen at all: Caddy answers `502` instead of serving the page
-to the internet. That is the failure it should have.
+Without `NODE_AGENT_ACCESS_TOKEN` the loopback door is open, so public deployments must set it. A
+non-loopback bind with an empty token refuses to start rather than exposing the page.
 
 Try it on one machine: set `NODE_AGENT_DOMAIN=localhost` and Caddy signs the name with its own local CA
 (no DNS, no public ports). For a real host, the record has to point there before the first start.

@@ -16,11 +16,12 @@
 //
 //   NODE_AGENT_NODES=node-agent-webui node-agent
 //
-// NODE_AGENT_ACCESS_TOKEN puts the optional proxy in front of the page (src/proxy.ts): one token, one
-// login page, /bus and /events piped through. Unset, nothing is added and no port is opened.
+// The built-in proxy (src/proxy.ts) starts by default: one origin for the page, /events and /bus.
+// NODE_AGENT_ACCESS_TOKEN adds the login page in front; unset on loopback leaves the door open.
 //
 // Stopping is SIGINT / SIGTERM, and nothing else.
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:net';
 import { privateNodeToken } from './bus/index.js';
 import { RuntimeClient, RuntimeServer, UsageError, busArgsOrExit, busUsage } from './index.js';
 import { LocalRuntime } from './local.js';
@@ -124,16 +125,34 @@ function untilStopped(): Promise<void> {
   });
 }
 
+/** Ask the OS for a page port when NODE_AGENT_WEBUI_PORT=0, so the proxy still has a fixed upstream. */
+async function freePort(bind: string): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, bind, () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      server.close((error) => (error === undefined ? resolve(port) : reject(error)));
+    });
+  });
+}
+
 /** NODE_AGENT_PROXY_*: loopback HTTP by default, because the browser is normally on this host. */
-function proxyOptions(env: NodeJS.ProcessEnv, token: string, upstream: string): ProxyOptions {
+function proxyOptions(
+  env: NodeJS.ProcessEnv,
+  token: string,
+  upstream: string,
+  bus: string,
+): ProxyOptions {
   const bind = env.NODE_AGENT_PROXY_BIND?.trim() || '127.0.0.1';
   const port = Number(env.NODE_AGENT_PROXY_PORT ?? 8080);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`NODE_AGENT_PROXY_PORT "${env.NODE_AGENT_PROXY_PORT}" is not a port`);
   }
-  // Opt-in and off by default: a login over plain loopback HTTP must still be able to set a cookie.
+  // Secure is opt-in: a login over plain loopback HTTP must still be able to set a cookie.
   const secure = env.NODE_AGENT_PROXY_SECURE === '1';
-  return { token, upstream, bind, port, secure };
+  return { token, upstream, bus, bind, port, secure };
 }
 
 async function main(): Promise<void> {
@@ -199,6 +218,26 @@ async function main(): Promise<void> {
   // privately in this user's space and therefore appears in this user's UI.
   const joinToken = privateNodeToken(bus.token, userTenant);
 
+  // The door starts first: one origin for the page and `/bus`, and a fixed upstream the nodes and
+  // the introduce page can be told before they launch. A page port of 0 is resolved here rather
+  // than left to the webui, so there is no second source of truth to poll for.
+  const accessToken = (process.env.NODE_AGENT_ACCESS_TOKEN ?? '').trim();
+  let proxy: ProxyHandle | undefined;
+  let proxyBusUrl: string | undefined;
+  const pageBind = process.env.NODE_AGENT_WEBUI_BIND?.trim() || '127.0.0.1';
+  const pageHost = pageBind === '0.0.0.0' || pageBind === '::' ? '127.0.0.1' : pageBind;
+  const configuredPagePort = Number(process.env.NODE_AGENT_WEBUI_PORT ?? 8790);
+  if (
+    !Number.isInteger(configuredPagePort) ||
+    configuredPagePort < 0 ||
+    configuredPagePort > 65535
+  ) {
+    console.error(`NODE_AGENT_WEBUI_PORT "${process.env.NODE_AGENT_WEBUI_PORT}" is not a port`);
+    process.exit(1);
+  }
+  const pagePort = configuredPagePort === 0 ? await freePort(pageBind) : configuredPagePort;
+  const host = pageHost.includes(':') ? `[${pageHost}]` : pageHost;
+
   // Resolve every requested name before starting any node, so a typo fails the whole start rather
   // than leaving half a stack behind. The client still launches by name; this is only a preflight.
   const core = ['history', 'agent', 'system', 'node-agent-webui'];
@@ -208,11 +247,15 @@ async function main(): Promise<void> {
   // by node name so adding a special case stays local to the launch loop.
   const nodeEnv = (name: string): Record<string, string> => {
     if (name === INTRODUCE) {
-      return { NODE_AGENT_USER_TENANT: userTenant, NODE_AGENT_JOIN_TOKEN: joinToken };
+      return {
+        NODE_AGENT_USER_TENANT: userTenant,
+        NODE_AGENT_JOIN_TOKEN: joinToken,
+        ...(proxyBusUrl === undefined ? {} : { NODE_AGENT_PROXY_BUS_URL: proxyBusUrl }),
+      };
     } else if (name === 'node-agent-webui') {
       return {
         NODE_AGENT_USER_TENANT: userTenant,
-        NODE_AGENT_WEBUI_PORT: process.env.NODE_AGENT_WEBUI_PORT ?? '8790',
+        NODE_AGENT_WEBUI_PORT: String(pagePort),
       };
     } else {
       return {};
@@ -223,6 +266,18 @@ async function main(): Promise<void> {
     // Resolve every requested name before starting any node, so a typo fails the whole start.
     for (const ref of refs) {
       if (!(await runtime.hasNode(ref))) throw new Error(`not a node package: ${ref}`);
+    }
+
+    try {
+      proxy = await startProxy(
+        proxyOptions(process.env, accessToken, `http://${host}:${pagePort}/`, bus.url),
+      );
+      proxyBusUrl = `${proxy.url.replace(/^http/, 'ws')}/bus`;
+      console.log(`proxy: ${proxy.url}`);
+      console.log(`proxy bus: ${proxyBusUrl}`);
+    } catch (e: unknown) {
+      console.error(`proxy failed to start: ${e instanceof Error ? e.message : String(e)}`);
+      process.exitCode = 1;
     }
 
     // 2. Nodes: names only. LocalRuntime discovers the package root, whether it is bundled,
@@ -255,42 +310,10 @@ async function main(): Promise<void> {
     .filter((name) => name !== '');
   console.log(`user: ${userId} -> ${connected.join(', ')}`);
 
-  // The webui prints the address it actually bound (port 0 gets a real port), so surface that line
-  // once it has had a moment to flush, without duplicating every node's log.
-  let webui: string | undefined;
-  if (names.includes('webui')) {
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      const match = (await runtime.output('webui'))?.match(/webui: (http:\/\/\S+)/);
-      if (match !== null && match !== undefined) {
-        webui = match[1];
-        console.log(`webui: ${webui}`);
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-
-  // The optional door. NODE_AGENT_ACCESS_TOKEN is the switch: unset, none of the below runs, no port
-  // is opened, and the lines above are the whole output exactly as before. It is deliberately not
-  // NODE_AGENT_TOKEN: that one is the bus credential and never leaves this host.
-  let proxy: ProxyHandle | undefined;
-  const accessToken = (process.env.NODE_AGENT_ACCESS_TOKEN ?? '').trim();
-  if (accessToken !== '') {
-    if (webui === undefined) {
-      console.error('proxy not started: the webui never printed its address');
-      process.exitCode = 1;
-    } else {
-      try {
-        proxy = await startProxy(proxyOptions(process.env, accessToken, webui));
-        console.log(`proxy: ${proxy.url}`);
-      } catch (e: unknown) {
-        console.error(`proxy failed to start: ${e instanceof Error ? e.message : String(e)}`);
-        process.exitCode = 1;
-      }
-    }
-  }
-
-  const connectUrl = proxy?.url ?? webui;
+  // The door is the only advertised origin. NODE_AGENT_ACCESS_TOKEN still controls whether a login
+  // is required; it is deliberately not NODE_AGENT_TOKEN: that one is the bus credential and never
+  // leaves this host.
+  const connectUrl = proxy?.url;
   console.log('Ready to connect');
   if (connectUrl === undefined) {
     console.log('connect: no web UI enabled');

@@ -512,7 +512,9 @@ export class IntroduceNode extends Node {
     return args.onboarding === true || args.onboarding === '1'
       ? renderOnboardingPage(args)
       : renderPage(
-          process.env.NODE_AGENT_BUS_URL?.trim() || 'ws://127.0.0.1:8788',
+          process.env.NODE_AGENT_PROXY_BUS_URL?.trim() ||
+            process.env.NODE_AGENT_BUS_URL?.trim() ||
+            'ws://127.0.0.1:8788',
           process.env.NODE_AGENT_JOIN_TOKEN?.trim() || '',
           args,
         );

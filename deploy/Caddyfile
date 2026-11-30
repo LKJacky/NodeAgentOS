@@ -4,8 +4,8 @@
 #
 #     docker compose -f deploy/docker-compose.yml --profile public up -d
 #
-# It proxies to the built-in door of the stack (NODE_AGENT_PROXY_PORT, 8080), so NODE_AGENT_ACCESS_TOKEN
-# has to be set in deploy/.env: without it that door does not listen and Caddy answers 502 rather than
+# It proxies to the built-in door of the stack (NODE_AGENT_PROXY_PORT, 8080). Public mode must set
+# NODE_AGENT_ACCESS_TOKEN in deploy/.env: the door refuses a non-loopback bind without it, rather than
 # serving the page to the internet. Caddy never sees the token — the browser types it at /login.
 
 {

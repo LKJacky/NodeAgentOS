@@ -42,13 +42,16 @@ node history: worker
 bus: 127.0.0.1:8788
 nodes: history, agent, system, provider, webui, notes, files, todo, timer, search, init
 user: default -> history, agent, system, provider, webui, notes, files, todo, timer, search, init
-webui: http://127.0.0.1:8790/
+proxy: http://127.0.0.1:8080/
+proxy bus: ws://127.0.0.1:8080/bus
+Ready to connect
+connect: http://127.0.0.1:8080/
 ```
 
 Every node line says `worker`: the bus and all of them share one OS process, each node in its own
 worker thread.
 
-Open <http://127.0.0.1:8790/>. Ask it something. The `agent` node answers; if `NODE_AGENT_MODEL_URL`
+Open <http://127.0.0.1:8080/> (the same page and `/bus` through one origin). Ask it something. The `agent` node answers; if `NODE_AGENT_MODEL_URL`
 is empty it answers with a deterministic stand-in, which is enough to check the wiring.
 
 ## 4. Ask it to run a command

@@ -38,8 +38,8 @@ ENV NODE_AGENT_BUS_BIND=0.0.0.0 \
 VOLUME ["/data"]
 # 8790 is the Web UI. The bus stays inside the container on purpose: the nodes are started by the
 # runtime as worker threads in this container, and nothing outside needs to dial it. The built-in door
-# (NODE_AGENT_ACCESS_TOKEN -> 8080) is only opened when that variable is set; the `public` profile
-# points Caddy at it.
+# opens on 127.0.0.1:8080 (the same page plus /bus); the `public` profile binds it to the compose
+# network and points Caddy at it, with NODE_AGENT_ACCESS_TOKEN required outside loopback.
 EXPOSE 8790
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.NODE_AGENT_WEBUI_PORT||8790)+'/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
