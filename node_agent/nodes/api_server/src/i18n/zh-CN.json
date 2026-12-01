@@ -1,0 +1,57 @@
+{
+  "eyebrow": "node-agent",
+  "title": "API 服务",
+  "subtitle": "在本栈 agent 前面提供一个 OpenAI 兼容的 HTTP 接口。",
+  "status": {
+    "on": "正在使用此 API",
+    "off": "未使用此 API",
+    "url": "接口地址",
+    "agent": "Agent 节点",
+    "tokenSet": "已配置 Bearer 令牌",
+    "tokenMissing": "未配置 API 令牌",
+    "toggleStart": "使用此 API",
+    "toggleStop": "停止使用此 API",
+    "starting": "保存中…",
+    "startedNote": "此用户可以使用共享 HTTP API，其他用户不受影响。",
+    "stoppedNote": "此用户已选择不使用 API；共享监听器仍在运行。"
+  },
+  "quick": {
+    "heading": "快速开始",
+    "base": "基础 URL",
+    "auth": "鉴权",
+    "authBody": "通过 Authorization: Bearer <token> 或 x-api-key 发送令牌。令牌由 NODE_AGENT_TOKEN 按部署用户派生，本页面会在示例中显示它。",
+    "curl": "用 curl 发起对话",
+    "python": "OpenAI Python SDK",
+    "note": "把 OPENAI_BASE_URL 设为这个接口地址，把 OPENAI_API_KEY 设为同一个令牌。"
+  },
+  "endpoints": {
+    "heading": "接口列表",
+    "method": "方法",
+    "path": "路径",
+    "what": "用途",
+    "chat": "OpenAI 风格的阻塞式对话",
+    "chatShort": "同上，短路径",
+    "nowait": "把一轮对话排入队列并返回 id",
+    "models": "列出所有 agent",
+    "health": "健康检查，无需令牌"
+  },
+  "notes": {
+    "stream": "不支持流式；请使用阻塞接口或 chat_no_wait。"
+  },
+  "copy": "复制",
+  "copied": "已复制",
+  "copyFailed": "复制失败",
+  "error": {
+    "call": "无法读取 API 服务状态。",
+    "toggle": "无法保存此用户的 API 使用选择。"
+  },
+  "label": {
+    "node": "API 服务",
+    "desc": "OpenAI 兼容 HTTP 接口，带每用户使用开关",
+    "caps": {
+      "ui": "API 使用说明与开关",
+      "set-enabled": "保存此用户是否使用 API",
+      "status": "API 使用状态"
+    }
+  }
+}

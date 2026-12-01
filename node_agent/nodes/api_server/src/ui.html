@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+  <!-- The api_server page: what the HTTP endpoint is, how to call it, and this user's choice to
+       use the shared listener. The words live in src/i18n; the examples are filled in by the page
+       so they always name the address the listener actually bound. -->
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- node-agent:i18n-resource -->
+    <script type="module" src="/sdk/i18n-client.js"></script>
+    <script>
+      if (self !== top) document.documentElement.classList.add('framed');
+    </script>
+    <title data-text-key="title">API server</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --page: #f4f6fb;
+        --surface: #fff;
+        --soft: #f8f9fc;
+        --text: #171a23;
+        --muted: #5f6a7d;
+        --line: #e4e8f0;
+        --brand: #2563eb;
+        --brand-soft: #eaf1ff;
+        --ok: #16803a;
+        --off: #8a93a5;
+        --danger: #c62f35;
+        --code: #141925;
+        --code-text: #e8ecf6;
+        --shadow: 0 1px 2px #151b2b0a, 0 10px 34px #20294a12;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --page: #0d0f15;
+          --surface: #151820;
+          --soft: #1a1e28;
+          --text: #f1f3f8;
+          --muted: #9ca5b7;
+          --line: #292e3a;
+          --brand: #8b83ff;
+          --brand-soft: #201f33;
+          --ok: #62d58b;
+          --off: #8d96a8;
+          --danger: #ff8d91;
+          --code: #090b11;
+          --code-text: #e8ecf6;
+          --shadow: 0 12px 36px #0005;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        min-height: 100%;
+        margin: 0;
+        background: var(--page);
+        color: var(--text);
+        font:
+          14px/1.65 ui-sans-serif,
+          system-ui,
+          sans-serif;
+      }
+      main {
+        padding: 28px clamp(14px, 4vw, 42px) 48px;
+      }
+      .wrap {
+        width: min(980px, 100%);
+        margin: 0 auto;
+        display: grid;
+        gap: 18px;
+      }
+      .eyebrow {
+        color: var(--brand);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      h1 {
+        margin: 2px 0 6px;
+        font-size: clamp(25px, 4vw, 36px);
+        line-height: 1.15;
+        letter-spacing: -0.035em;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 16px;
+      }
+      p {
+        margin: 0;
+        color: var(--muted);
+      }
+      .hero {
+        padding: 4px 2px 2px;
+      }
+      .hero p {
+        max-width: 720px;
+        font-size: 15px;
+      }
+      .card {
+        padding: 18px;
+        border: 1px solid var(--line);
+        border-radius: 15px;
+        background: var(--surface);
+        box-shadow: var(--shadow);
+      }
+      .status {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 16px;
+        align-items: center;
+      }
+      .status-main {
+        display: grid;
+        gap: 10px;
+      }
+      .status-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 9px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--off);
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--off) 14%, transparent);
+      }
+      .dot.on {
+        background: var(--ok);
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 14%, transparent);
+      }
+      #status-label {
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .meta b {
+        color: var(--text);
+        font-weight: 600;
+      }
+      .endpoint {
+        display: inline-block;
+        padding: 4px 8px;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--soft);
+        color: var(--text);
+        font:
+          12px/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      button {
+        min-height: 38px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 9px;
+        background: var(--brand);
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.secondary {
+        border: 1px solid var(--line);
+        background: var(--soft);
+        color: var(--text);
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .switch {
+        white-space: nowrap;
+      }
+      .feedback {
+        min-height: 1.4em;
+        margin-top: 2px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .feedback.error {
+        color: var(--danger);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 18px;
+      }
+      .quick {
+        display: grid;
+        gap: 12px;
+      }
+      .field {
+        display: grid;
+        gap: 5px;
+      }
+      .field-label {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .token-note {
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--soft);
+        font-size: 12px;
+      }
+      .code-card {
+        display: grid;
+        gap: 0;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        background: var(--code);
+      }
+      .code-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 12px;
+        background: #ffffff0d;
+        color: var(--code-text);
+        font-size: 12px;
+      }
+      .code-head button {
+        min-height: 28px;
+        padding: 0 9px;
+        border: 1px solid #ffffff2e;
+        background: transparent;
+        color: var(--code-text);
+        font-size: 11px;
+        font-weight: 500;
+      }
+      pre {
+        margin: 0;
+        padding: 14px;
+        overflow: auto;
+        color: var(--code-text);
+        font:
+          12px/1.65 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      .table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      .table th,
+      .table td {
+        padding: 10px 8px;
+        border-top: 1px solid var(--line);
+        text-align: left;
+        vertical-align: top;
+      }
+      .table th {
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+      .table tr:first-child td {
+        border-top: 0;
+      }
+      .method {
+        display: inline-block;
+        min-width: 46px;
+        color: var(--brand);
+        font:
+          700 11px/1.4 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      .path {
+        font:
+          12px/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+      }
+      .notes {
+        display: grid;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .notes b {
+        color: var(--text);
+      }
+      @media (max-width: 720px) {
+        main {
+          padding: 18px 12px 34px;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .status {
+          grid-template-columns: 1fr;
+          align-items: start;
+        }
+        .switch {
+          width: 100%;
+        }
+      }
+      :root.framed body {
+        min-height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="wrap">
+        <header class="hero">
+          <div class="eyebrow" data-text-key="eyebrow">node-agent</div>
+          <h1 data-text-key="title">API server</h1>
+          <p data-text-key="subtitle">
+            An OpenAI-compatible HTTP endpoint in front of this stack's agent.
+          </p>
+        </header>
+
+        <section class="card status" aria-live="polite">
+          <div class="status-main">
+            <div class="status-line">
+              <span id="dot" class="dot"></span>
+              <span id="status-label" data-text-key="status.off">Not using this API</span>
+            </div>
+            <div class="meta">
+              <span
+                ><b data-text-key="status.url">Endpoint</b>
+                <code id="endpoint" class="endpoint">http://127.0.0.1:8080</code></span
+              >
+              <span
+                ><b data-text-key="status.agent">Agent node</b> <span id="agent">agent</span></span
+              >
+            </div>
+            <div id="token-line" class="meta"></div>
+            <div id="feedback" class="feedback" data-text-key="status.stoppedNote"></div>
+          </div>
+          <button id="toggle" class="switch" type="button" data-text-key="status.toggleStart">
+            Use this API
+          </button>
+        </section>
+
+        <div class="grid">
+          <section class="card">
+            <h2 data-text-key="quick.heading">Quick start</h2>
+            <div class="quick">
+              <div class="field">
+                <span class="field-label" data-text-key="quick.base">Base URL</span>
+                <code id="base-url" class="endpoint">http://127.0.0.1:8080</code>
+              </div>
+              <div class="field">
+                <span class="field-label" data-text-key="quick.auth">Authentication</span>
+                <div class="token-note" data-text-key="quick.authBody">
+                  Send the token in Authorization: Bearer &lt;token&gt; or x-api-key. The token is
+                  derived from NODE_AGENT_TOKEN for this deployment user and shown in the examples below.
+                </div>
+              </div>
+              <div class="code-card">
+                <div class="code-head">
+                  <span data-text-key="quick.curl">Chat with curl</span
+                  ><button type="button" data-copy="curl">Copy</button>
+                </div>
+                <pre><code id="curl"></code></pre>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <h2 data-text-key="quick.python">OpenAI Python SDK</h2>
+            <div class="quick">
+              <div class="code-card">
+                <div class="code-head">
+                  <span>Python</span><button type="button" data-copy="python">Copy</button>
+                </div>
+                <pre><code id="python"></code></pre>
+              </div>
+              <div class="notes">
+                <div data-text-key="quick.note">
+                  Set OPENAI_BASE_URL to the endpoint and OPENAI_API_KEY to the same token.
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section class="card">
+          <h2 data-text-key="endpoints.heading">Endpoints</h2>
+          <table class="table">
+            <thead>
+              <tr>
+                <th data-text-key="endpoints.method">Method</th>
+                <th data-text-key="endpoints.path">Path</th>
+                <th data-text-key="endpoints.what">What it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="method">POST</span></td>
+                <td class="path">/v1/chat/completions</td>
+                <td data-text-key="endpoints.chat">OpenAI-style blocking completion</td>
+              </tr>
+              <tr>
+                <td><span class="method">POST</span></td>
+                <td class="path">/v1/chat</td>
+                <td data-text-key="endpoints.chatShort">Same as above, short path</td>
+              </tr>
+              <tr>
+                <td><span class="method">POST</span></td>
+                <td class="path">/v1/chat_no_wait</td>
+                <td data-text-key="endpoints.nowait">Queue a turn and return its id</td>
+              </tr>
+              <tr>
+                <td><span class="method">GET</span></td>
+                <td class="path">/v1/models</td>
+                <td data-text-key="endpoints.models">List the agents</td>
+              </tr>
+              <tr>
+                <td><span class="method">GET</span></td>
+                <td class="path">/health</td>
+                <td data-text-key="endpoints.health">Health check, no token</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="notes" style="margin-top: 12px">
+            <div data-text-key="notes.stream">
+              Streaming is not supported; use the blocking endpoint or chat_no_wait.
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script type="module">
+      import { currentLocale, resourceFromDocument, resourceTexts } from '/sdk/i18n-client.js';
+
+      const RESOURCE = resourceFromDocument();
+      const TEXTS = RESOURCE === null ? {} : resourceTexts(RESOURCE);
+      const t = (key, params) => TEXTS[key]?.get(currentLocale(), params) ?? key;
+      const NODE = '__NODE__';
+
+      const byId = (id) => document.getElementById(id);
+      const dot = byId('dot');
+      const statusLabel = byId('status-label');
+      const endpoint = byId('endpoint');
+      const baseUrl = byId('base-url');
+      const agent = byId('agent');
+      const tokenLine = byId('token-line');
+      const feedback = byId('feedback');
+      const toggle = byId('toggle');
+      const curl = byId('curl');
+      const python = byId('python');
+      let state = null;
+      let busy = false;
+
+      async function post(tool, args) {
+        const response = await fetch('/call', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ tool, args }),
+        });
+        return response.json();
+      }
+
+      function render(value) {
+        state = value;
+        const running = Boolean(value?.enabled ?? value?.running);
+        const url =
+          typeof value?.url === 'string' && value.url ? value.url : 'http://127.0.0.1:8080';
+        const model = typeof value?.agent === 'string' && value.agent ? value.agent : 'agent';
+        dot.classList.toggle('on', running);
+        statusLabel.textContent = t(running ? 'status.on' : 'status.off');
+        endpoint.textContent = url;
+        baseUrl.textContent = url;
+        agent.textContent = model;
+        tokenLine.textContent = t(value?.tokenSet ? 'status.tokenSet' : 'status.tokenMissing');
+        toggle.textContent = t(running ? 'status.toggleStop' : 'status.toggleStart');
+        feedback.textContent = t(running ? 'status.startedNote' : 'status.stoppedNote');
+        feedback.classList.remove('error');
+        const base = url.replace(/\/$/, '');
+        const apiToken = typeof value?.apiToken === 'string' ? value.apiToken : '';
+        curl.textContent = [
+          `curl ${base}/v1/chat/completions \\`,
+          `  -H "Authorization: Bearer ${apiToken || '<derived-api-token>'}" \\`,
+          '  -H "Content-Type: application/json" \\',
+          `  -d '{"model":"${model}","messages":[{"role":"user","content":"Hello"}]}'`,
+        ].join('\n');
+        python.textContent = [
+          'import os',
+          'from openai import OpenAI',
+          '',
+          'client = OpenAI(',
+          `    base_url="${base}/v1",`,
+          `    api_key="${apiToken || '<derived-api-token>'}",`,
+          ')',
+          '',
+          'reply = client.chat.completions.create(',
+          `    model="${model}",`,
+          '    messages=[{"role": "user", "content": "Hello"}],',
+          ')',
+          'print(reply.choices[0].message.content)',
+        ].join('\n');
+      }
+
+      function showError(message) {
+        feedback.textContent = message;
+        feedback.classList.add('error');
+      }
+
+      async function load() {
+        try {
+          const reply = await post(`${NODE}.status`, {});
+          if (!reply.ok) throw new Error(reply.error || t('error.call'));
+          render(reply.value);
+        } catch (failure) {
+          showError(String(failure?.message || failure));
+        }
+      }
+
+      toggle.addEventListener('click', async () => {
+        if (busy) return;
+        busy = true;
+        toggle.disabled = true;
+        toggle.textContent = t('status.starting');
+        try {
+          const reply = await post(`${NODE}.set-enabled`, { enabled: !state?.enabled });
+          if (!reply.ok) throw new Error(reply.error || t('error.toggle'));
+          render(reply.value);
+        } catch (failure) {
+          showError(String(failure?.message || failure));
+        } finally {
+          busy = false;
+          toggle.disabled = false;
+          if (state) render(state);
+        }
+      });
+
+      document.querySelectorAll('[data-copy]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          const target = byId(button.dataset.copy);
+          if (!target) return;
+          try {
+            await navigator.clipboard.writeText(target.textContent || '');
+            button.textContent = t('copied');
+            window.setTimeout(() => {
+              button.textContent = t('copy');
+            }, 1400);
+          } catch {
+            button.textContent = t('copyFailed');
+            window.setTimeout(() => {
+              button.textContent = t('copy');
+            }, 1800);
+          }
+        });
+      });
+
+      void load();
+    </script>
+  </body>
+</html>

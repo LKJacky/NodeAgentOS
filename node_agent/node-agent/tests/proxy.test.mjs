@@ -258,6 +258,36 @@ test('the door injects its signed tenant and drops a forged one', async (t) => {
   );
 });
 
+test('the door signs the tenant it injects into api requests', async (t) => {
+  const stack = await fakeStack();
+  const api = await fakeStack();
+  const proxy = await startProxy({
+    token: TOKEN,
+    upstream: stack.url,
+    api: api.url,
+    port: 0,
+    user: 'tenant-1',
+    userSecret: 'door-secret',
+  });
+  t.after(async () => {
+    await proxy.close();
+    await stack.stop();
+    await api.stop();
+  });
+
+  const answer = await fetch(`${proxy.url}/v1/models`, {
+    headers: { 'x-serve-user': 'forged', 'x-serve-signature': 'forged' },
+  });
+  assert.equal(answer.status, 200);
+  const forwarded = JSON.parse(await answer.text()).headers;
+  assert.equal(forwarded['x-serve-user'], 'tenant-1');
+  assert.equal(
+    forwarded['x-serve-signature'],
+    createHmac('sha256', 'door-secret').update('tenant-1').digest('hex'),
+  );
+  assert.deepEqual(stack.seen, [], 'the page upstream received an API request');
+});
+
 test('the browser cookie and hop-by-hop headers never reach the stack', async (t) => {
   const { proxy, stack } = await door(t);
 

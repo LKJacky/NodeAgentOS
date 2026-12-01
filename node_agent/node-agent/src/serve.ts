@@ -102,9 +102,10 @@ try {
 // themselves (`npx @node-agent/sdk .`) instead of being published and connected through a store.
 /** The package that runs the stack's setup once, after everything else is up. */
 const INTRODUCE = 'node-agent-introduce';
+const API_SERVER = 'node-agent-api-server';
 
 const DEFAULT_NODES =
-  '@node-agent/provider,node-agent-notes,node-agent-files,node-agent-todo,node-agent-timer,node-agent-search,node-agent-introduce';
+  '@node-agent/provider,node-agent-api-server,node-agent-notes,node-agent-files,node-agent-todo,node-agent-timer,node-agent-search,node-agent-introduce';
 
 interface NodeSpec {
   module: string;
@@ -238,6 +239,8 @@ async function main(): Promise<void> {
   // than leaving half a stack behind. The client still launches by name; this is only a preflight.
   const core = ['history', 'agent', 'system', 'node-agent-webui'];
   const refs = [...new Set([...core, ...specs.map((spec) => spec.module)])];
+  // The API listener is internal too; pick its port before the door so the door can route /v1 to it.
+  const apiPort = refs.includes(API_SERVER) ? await freePort('127.0.0.1') : undefined;
 
   // Only the page node needs the deployment user's identity before its first call. Keep the switch
   // by node name so adding a special case stays local to the launch loop.
@@ -254,6 +257,14 @@ async function main(): Promise<void> {
         NODE_AGENT_USER_TENANT: '',
         NODE_AGENT_WEBUI_SECRET: webuiSecret,
         NODE_AGENT_WEBUI_PORT: String(pagePort),
+      };
+    } else if (name === API_SERVER) {
+      return {
+        NODE_AGENT_BUS_URL: bus.url,
+        NODE_AGENT_TOKEN: bus.token,
+        NODE_AGENT_API_BIND: '127.0.0.1',
+        NODE_AGENT_API_PORT: String(apiPort ?? 0),
+        ...(proxy === undefined ? {} : { NODE_AGENT_API_URL: proxy.url }),
       };
     } else {
       return {};
@@ -278,6 +289,7 @@ async function main(): Promise<void> {
         ),
         user: userTenant,
         userSecret: webuiSecret,
+        api: apiPort === undefined ? undefined : `http://127.0.0.1:${apiPort}/`,
       });
       proxyBusUrl = `${proxy.url.replace(/^http/, 'ws')}/bus`;
       console.log(`proxy: ${proxy.url}`);

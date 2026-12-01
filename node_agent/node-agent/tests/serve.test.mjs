@@ -9,12 +9,21 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { line, portOf, start, stateDir, tenant } from './entry.mjs';
-import { TOKEN, connectProbe } from './probe.mjs';
+import { TOKEN, connectProbe, userTenantOf } from './probe.mjs';
+
+const API_TOKEN = (() => {
+  const tenant = userTenantOf(TOKEN);
+  const signature = createHmac('sha256', TOKEN)
+    .update(`api-server:${tenant}`)
+    .digest('base64url');
+  return `${tenant}.${signature}`;
+})();
 
 /** One loopback port nobody is listening on, for tests that cannot use port 0. */
 async function freePort() {
@@ -32,7 +41,7 @@ async function freePort() {
 // home set: the reader's connect page is inside introduce, so there is no standalone userpage module
 // for this entry to know.
 const DEFAULT_NODES =
-  'history, agent, system, webui, provider, notes, files, todo, timer, search, introduce';
+  'history, agent, system, webui, provider, api-server, notes, files, todo, timer, search, introduce';
 
 test('the default is the whole set, and it survives /dev/null on stdin', async (t) => {
   const entry = tenant(t);
@@ -75,6 +84,19 @@ test('--url binds the proxy, not the bus', async (t) => {
   assert.notEqual(portOf(await line(entry, 'bus: ')), proxyPort);
   await line(entry, 'Ready to connect');
   assert.equal((await fetch(`http://127.0.0.1:${proxyPort}`)).status, 200);
+});
+
+test('the door routes /v1 and /health to api_server', async (t) => {
+  const entry = tenant(t);
+  const door = (await line(entry, 'proxy: ')).slice('proxy: '.length);
+  await line(entry, 'Ready to connect');
+
+  const models = await fetch(`${door}/v1/models`, {
+    headers: { authorization: `Bearer ${API_TOKEN}` },
+  });
+  assert.equal(models.status, 200);
+  assert.equal((await models.json()).object, 'list');
+  assert.equal((await fetch(`${door}/health`)).status, 200);
 });
 
 test('NODE_AGENT_NODES= is the core, including the web UI', async (t) => {

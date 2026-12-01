@@ -1,0 +1,57 @@
+{
+  "eyebrow": "node-agent",
+  "title": "API server",
+  "subtitle": "An OpenAI-compatible HTTP endpoint in front of this stack's agent.",
+  "status": {
+    "on": "Using this API",
+    "off": "Not using this API",
+    "url": "Endpoint",
+    "agent": "Agent node",
+    "tokenSet": "Bearer token is configured",
+    "tokenMissing": "No API token is configured",
+    "toggleStart": "Use this API",
+    "toggleStop": "Stop using this API",
+    "starting": "Saving…",
+    "startedNote": "This user can use the shared HTTP API. Other users are unaffected.",
+    "stoppedNote": "This user has chosen not to use the API. The shared listener keeps running."
+  },
+  "quick": {
+    "heading": "Quick start",
+    "base": "Base URL",
+    "auth": "Authentication",
+    "authBody": "Send the token in Authorization: Bearer <token> or x-api-key. The token is derived from NODE_AGENT_TOKEN for this deployment user and shown in the examples below.",
+    "curl": "Chat with curl",
+    "python": "OpenAI Python SDK",
+    "note": "Set OPENAI_BASE_URL to the endpoint and OPENAI_API_KEY to the same token."
+  },
+  "endpoints": {
+    "heading": "Endpoints",
+    "method": "Method",
+    "path": "Path",
+    "what": "What it does",
+    "chat": "OpenAI-style blocking completion",
+    "chatShort": "Same as above, short path",
+    "nowait": "Queue a turn and return its id",
+    "models": "List the agents",
+    "health": "Health check, no token"
+  },
+  "notes": {
+    "stream": "Streaming is not supported; use the blocking endpoint or chat_no_wait."
+  },
+  "copy": "Copy",
+  "copied": "Copied",
+  "copyFailed": "Copy failed",
+  "error": {
+    "call": "Could not read the API server status.",
+    "toggle": "Could not save this user's API choice."
+  },
+  "label": {
+    "node": "API server",
+    "desc": "OpenAI-compatible HTTP endpoint with a per-user usage choice",
+    "caps": {
+      "ui": "API usage and switch",
+      "set-enabled": "Save whether this user uses the API",
+      "status": "API usage status"
+    }
+  }
+}

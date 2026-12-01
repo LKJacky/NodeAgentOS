@@ -71,9 +71,11 @@ Default nodes — `history`, `agent` and `system` are core, the rest are the def
 | `timer` | pending timers, how long is left, repeats |
 | `search` | web search and page retrieval |
 | `init` | the stack's own setup: runs once as the stack starts, then leaves the bus |
+| `api-server` | token-authenticated HTTP chat-completions endpoint in front of `agent` |
 
 `shell` is not in the default list: it runs commands on your machine, so it is opt-in via
 `NODE_AGENT_NODES` (see [quickstart](quickstart.md)).
+
 
 ## The SDK
 

@@ -37,6 +37,8 @@ export interface ProxyOptions {
   upstream: string;
   /** The bus WebSocket behind `/bus`. Defaults to the stack upstream, which is what tests use. */
   bus?: string;
+  /** The api_server behind `/v1/*` and `/health`. Unset means those paths stay on the page upstream. */
+  api?: string;
   /** Default `127.0.0.1`: the browser is on this host unless a deployment says otherwise. */
   bind?: string;
   /** Default `8080`. `0` asks the OS for a free port, which is what the tests do. */
@@ -243,6 +245,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   const secure = options.secure === true;
   const upstream = new URL(options.upstream);
   const bus = new URL(options.bus ?? options.upstream);
+  const api = options.api === undefined ? undefined : new URL(options.api);
 
   const targetOf = (url: URL) => ({
     protocol: url.protocol,
@@ -252,6 +255,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   });
   const upstreamTarget = targetOf(upstream);
   const busTarget = targetOf(bus);
+  const apiTarget = api === undefined ? undefined : targetOf(api);
   const identity =
     options.user !== undefined &&
     options.user !== '' &&
@@ -292,15 +296,20 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       .end('ok\n');
   }
 
-  function proxy(req: IncomingMessage, res: ServerResponse): void {
+  function proxy(
+    req: IncomingMessage,
+    res: ServerResponse,
+    target = upstreamTarget,
+    signIdentity = true,
+  ): void {
     const outbound = sendRequest(
       {
-        protocol: upstreamTarget.protocol,
-        host: upstreamTarget.host,
-        port: upstreamTarget.port,
+        protocol: target.protocol,
+        host: target.host,
+        port: target.port,
         method: req.method,
         path: req.url,
-        headers: forwardHeaders(req, upstreamTarget.hostHeader, identity),
+        headers: forwardHeaders(req, target.hostHeader, signIdentity ? identity : undefined),
       },
       (answer) => {
         res.writeHead(answer.statusCode ?? 502, replyHeaders(answer));
@@ -372,6 +381,11 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
     if (path === '/healthz') {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('ok\n');
       req.resume();
+      return;
+    }
+    // The API carries its own bearer token; the browser cookie is for the page, not for scripts.
+    if (apiTarget !== undefined && (path === '/health' || path.startsWith('/v1/'))) {
+      proxy(req, res, apiTarget, true);
       return;
     }
     if (!allowed(req, expected)) {

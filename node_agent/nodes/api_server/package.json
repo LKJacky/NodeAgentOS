@@ -1,0 +1,83 @@
+{
+  "name": "node-agent-api-server",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "HTTP chat-completions API for an agent node, with token authentication",
+  "publisher": "node-agent",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src/icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "node ../../../scripts/sync-licenses.mjs",
+    "build": "rm -rf dist tsconfig.tsbuildinfo && tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "prestart": "npm run build",
+    "start": "node dist/serve.js",
+    "pretest": "npm run build",
+    "test": "node --import ./test/ts-resolve.mjs --test test/*.test.ts"
+  },
+  "engines": {
+    "node": ">=23.6"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.2",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@node-agent/sdk": "^0.1.1"
+  },
+  "node": {
+    "id": "api-server",
+    "desc": "Token-authenticated HTTP chat-completions API in front of an agent node",
+    "entry": "dist/index.js",
+    "icon": "src/icon.svg",
+    "caps": {
+      "ui": {
+        "type": "object",
+        "properties": {},
+        "description": "API endpoint usage, examples, and this user's choice to use it",
+        "callers": [],
+        "allow_edit_permission": false,
+        "expose": false
+      },
+      "set-enabled": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "true starts the HTTP listener, false stops it"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "description": "Start or stop the HTTP listener without stopping the node",
+        "callers": [
+          "*"
+        ],
+        "allow_edit_permission": false,
+        "expose": false
+      },
+      "status": {
+        "type": "object",
+        "properties": {},
+        "description": "Whether this user wants to use the shared HTTP API",
+        "callers": [
+          "*"
+        ]
+      }
+    },
+    "bindings": [
+      "api-server"
+    ],
+    "i18n": "dist/i18n"
+  }
+}
