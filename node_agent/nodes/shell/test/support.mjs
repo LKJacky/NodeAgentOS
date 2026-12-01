@@ -26,6 +26,9 @@ export function context(tenant, over = {}) {
     },
     publish: () => {},
     fetch: globalThis.fetch,
+    // The test shell behaves as a shared node, so the SDK Unit storage uses the history double
+    // the tests pass as `call`. The private-node path is covered separately.
+    listNodes: async () => [{ name: 'shell', scope: 'shared' }],
     ...over,
   };
 }

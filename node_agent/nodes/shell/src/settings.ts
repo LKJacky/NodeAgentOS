@@ -16,9 +16,9 @@
 //      cut short, plus twelve hex characters of its SHA-256. Two tenants therefore always get two
 //      files: a shell is one per tenant in a process, and one tenant's switches are never another's.
 //
-//   2. The user's custom commands are still filed with the history node, under `shell.custom_commands`
-//      (`{ version: 1, commands: [...] }`), exactly as before: what moved off the history node here is
-//      the *permissions*, and the commands were not part of that. Moving them is a separate change.
+//   2. The user's custom commands are an SDK `Unit` (`{ version: 1, commands: [...] }`). The host's
+//      storage chooses the backend: a private shell gets its own local database, a shared shell
+//      uses the history node. The shell never calls history directly, so a private node works.
 //
 // **A read that fails fails open, loudly.** These switches are the user's preference, not a sandbox
 // (see `policy.ts`), and a shell whose permissions file is corrupt must still run the command the user
@@ -34,11 +34,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { nodeAgentDir, type NodeContext } from '@node-agent/sdk';
-import { CustomCommands, PermissionPolicy } from './policy.js';
+import { Unit, nodeAgentDir, type NodeContext } from '@node-agent/sdk';
+import { CustomCommands, PermissionPolicy, type CommandsUnit } from './policy.js';
 
-/** The unit the user's custom commands are filed in: the history node, unchanged by this change. */
+/** The SDK unit the user's custom commands are filed in. */
 export const COMMANDS_UNIT = 'shell.custom_commands';
+
+class ShellCommandsUnit extends Unit<CommandsUnit> {}
 
 /** One tenant's part of a path: readable, one segment, and unique. `agent/../..` and `agent ..` both
  *  become names of their own rather than reaching outside the shell's directory, and the digest keeps
@@ -57,9 +59,6 @@ export function tenantKey(tenant: string): string {
 export function permissionsFile(tenant: string, home = nodeAgentDir('shell')): string {
   return join(home, 'tenants', tenantKey(tenant), 'permissions.json');
 }
-
-/** A history unit as the history capability answers with it. */
-type UnitAnswer = { unit?: { meta?: unknown; revision?: unknown } };
 
 /** How one saved value went: `persisted` says it is stored, `error` says why not. */
 export type SaveResult = { persisted: boolean; error: string | null };
@@ -128,7 +127,7 @@ export class ShellSettings {
     }
   }
 
-  /** The user's commands, read from history on first use. */
+  /** The user's commands, read through the SDK's Unit storage on first use. */
   async commands(ctx: NodeContext, options: { reload?: boolean } = {}): Promise<CustomCommands> {
     if (options.reload === true) {
       this.commandsCache = null;
@@ -138,9 +137,10 @@ export class ShellSettings {
     if (this.commandsCache !== null) return this.commandsCache;
 
     try {
-      const units = await read(ctx, COMMANDS_UNIT);
-      this.commandsCache = CustomCommands.from(units.meta);
-      this.commandsRevision = units.revision;
+      const unit = new ShellCommandsUnit(ctx, COMMANDS_UNIT);
+      await unit.load();
+      this.commandsCache = CustomCommands.from(unit.meta);
+      this.commandsRevision = unit.revision;
       this.commandsProblem = null;
     } catch (error) {
       // No commands to fall back to: an empty list, and the page says why it is empty.
@@ -150,17 +150,16 @@ export class ShellSettings {
     return this.commandsCache;
   }
 
-  /** The commands, saved: memory first, then history. */
+  /** The commands, saved: memory first, then the SDK's Unit storage. */
   async saveCommands(ctx: NodeContext, commands: CustomCommands): Promise<SaveResult> {
     this.commandsCache = commands;
     this.commandsProblem = null;
     try {
-      this.commandsRevision = await write(
-        ctx,
-        COMMANDS_UNIT,
-        commands.toMeta(),
-        this.commandsRevision,
-      );
+      const unit = new ShellCommandsUnit(ctx, COMMANDS_UNIT);
+      unit.meta = commands.toMeta();
+      unit.revision = this.commandsRevision ?? 0;
+      await unit.save();
+      this.commandsRevision = unit.revision;
       return { persisted: true, error: null };
     } catch (error) {
       this.commandsProblem = message(error);
@@ -183,40 +182,6 @@ async function writeAtomic(file: string, text: string): Promise<void> {
     await rm(temp, { force: true }).catch(() => {});
     throw error;
   }
-}
-
-/** One unit read, with the revision it came at (so a later save can say which version it replaces). */
-async function read(
-  ctx: NodeContext,
-  unit: string,
-): Promise<{ meta: unknown; revision: number | null }> {
-  try {
-    const answer = await ctx.call<UnitAnswer>('history', 'load', { unitId: unit });
-    const revision = answer?.unit?.revision;
-    return {
-      meta: answer?.unit?.meta,
-      revision: typeof revision === 'number' ? revision : null,
-    };
-  } catch (error) {
-    // The one refusal that is an answer: nobody has saved this unit yet.
-    if (/does not exist/i.test(message(error))) return { meta: undefined, revision: null };
-    throw error;
-  }
-}
-
-async function write(
-  ctx: NodeContext,
-  unit: string,
-  meta: unknown,
-  revision: number | null,
-): Promise<number | null> {
-  const answer = await ctx.call<UnitAnswer>('history', 'save', {
-    unitId: unit,
-    meta,
-    ...(revision === null ? {} : { expectedRevision: revision }),
-  });
-  const saved = answer?.unit?.revision;
-  return typeof saved === 'number' ? saved : revision;
 }
 
 /** Nobody has saved anything yet: not a failure, just the default. */

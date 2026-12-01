@@ -1,6 +1,6 @@
 {
   "name": "@node-agent/shell",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "type": "module",
   "description": "The shell node: reads and writes files, searches, and runs commands across paths accessible to the local process",
   "regexEngine": {
