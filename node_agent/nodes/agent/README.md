@@ -8,7 +8,7 @@ there is no bus here, no host here, and no socket here.
 
 | capability     | what it does                                                                               |
 | -------------- | ------------------------------------------------------------------------------------------ |
-| `chat`         | hand the agent one message; answers with the lines its turn added                          |
+| `chat`         | hand the agent one message, or a list of them, in `msg`; answers with the lines its turn added |
 | `chat_no_wait` | hand it one message and do not wait; answers `queued` / `interpreted`                      |
 | `history`      | a bounded window of the transcript (`from`, `count`, at most 200 lines)                    |
 | `status`       | `idle` / `generating` / `tool` / `stopping`, the queue behind it, cumulative usage, and where the answer being written has got to (`stream`: its id and last seq, no text) |
@@ -25,6 +25,11 @@ this node's own agent. That is how the page shows, sends to and stops one agent 
 
 `priority` on `chat` / `chat_no_wait` is the queue's order: `queue` (the default: wait for the
 running turn to finish) or `interpret` (in at the end of the round that is running).
+
+`msg` has two shapes. One message is a line of this agent's own conversation. A list is the exchange
+the caller wrote. Either way every line is filed in the order given and named after its caller
+(`addMetaInfo`), the turn runs as any turn does, and it answers the last line -- which is what an
+eval that reproduces one exact prompt as a list sends.
 
 ## The model
 

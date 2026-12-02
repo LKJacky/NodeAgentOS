@@ -61,7 +61,18 @@
         ],
         "properties": {
           "msg": {
-            "$ref": "#/definitions/message"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/message"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/message"
+                }
+              }
+            ],
+            "description": "one message, or a list of messages the model reads in that order"
           },
           "priority": {
             "type": "string",
@@ -76,7 +87,7 @@
             "description": "which agent answers: a sub-agent's name, or this node's own agent when left out"
           }
         },
-        "description": "hand this agent one message; answers with the lines its turn added",
+        "description": "hand this agent one message, or a list of them; answers with the lines its turn added",
         "expose": true
       },
       "chat_no_wait": {
@@ -86,7 +97,18 @@
         ],
         "properties": {
           "msg": {
-            "$ref": "#/definitions/message"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/message"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/message"
+                }
+              }
+            ],
+            "description": "one message, or a list of messages the model reads in that order"
           },
           "priority": {
             "type": "string",
@@ -101,7 +123,7 @@
             "description": "which agent answers: a sub-agent's name, or this node's own agent when left out"
           }
         },
-        "description": "hand this agent one message and do not wait for a turn: it is answered by a turn of its own (queue) or by the turn already running (interpret)",
+        "description": "hand this agent one message, or a list of them, and do not wait for a turn: it is answered by a turn of its own (queue) or by the turn already running (interpret)",
         "expose": true
       },
       "history": {

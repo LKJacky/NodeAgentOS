@@ -81,9 +81,10 @@ export const ASK_TIMEOUT_SECONDS = 300;
 /** How many times one save is tried when the history node says someone else wrote first. */
 const SETTINGS_SAVE_ATTEMPTS = 3;
 
-/** One line handed to the agent, with the promise its caller is waiting on. */
+/** The lines handed to the agent, with the promise its caller is waiting on. One message is a list
+ *  of one; a caller may hand over a whole exchange, and every line of it is filed. */
 type Round = {
-  readonly message: Message;
+  readonly messages: readonly Message[];
   readonly priority: Priority;
   readonly seq: number;
   start: number;
@@ -191,6 +192,33 @@ function messageOf(value: unknown): Message {
   const content = raw.content;
   if (typeof content !== 'string') throw new Error('a chat message needs content as a string');
   return { role, content };
+}
+
+/** What one `chat` call hands over: one message, or a whole list of them.
+ *
+ *  Both come back as a list, because that is what a round carries. A caller that hands over a list
+ *  has written an exchange of its own, and the lines are filed in the order it gave them, so the
+ *  model reads them in that order and `history` reads them back the same way. */
+function messagesOf(value: unknown): Message[] {
+  if (!Array.isArray(value)) return [messageOf(value)];
+  if (value.length === 0) throw new Error('chat needs at least one message');
+  return value.map((one, index) => {
+    try {
+      return messageOf(one);
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      throw new Error(`message ${index}: ${why}`);
+    }
+  });
+}
+
+/** How much text one round hands the agent: what the log says it queued. */
+function bytesOf(messages: readonly Message[]): number {
+  let total = 0;
+  for (const message of messages) {
+    if (typeof message.content === 'string') total += message.content.length;
+  }
+  return total;
 }
 
 function stamp(): string {
@@ -942,7 +970,10 @@ export class AgentRuntime {
 
   // chat
 
-  /** Queue a message and answer with the lines its turn added. */
+  /** Queue a message and answer with the lines its turn added.
+   *
+   *  `value` is what `msg` carried: one message, or a list of them. A list is the caller's own
+   *  exchange, filed line for line in the order it came in, and the turn answers its last line. */
   async chat(
     value: unknown,
     meta: ChatMeta = {},
@@ -950,9 +981,7 @@ export class AgentRuntime {
   ): Promise<Message[]> {
     await this.ready();
     const priority = priorityOf(priorityValue);
-    const line = messageOf(value);
-    if (this.settings.addMetaInfo)
-      line.content = addMetaInfo(meta.from ?? 'unknown', line.content ?? '');
+    const messages = this.#stamped(value, meta);
     await this.#ensureModel();
     // The promise exists before the line joins the queue: a turn that runs to its end inside the
     // first microtasks must find a place to answer already there.
@@ -963,14 +992,15 @@ export class AgentRuntime {
     agentLog('debug', 'message.queued', {
       agent: this.name,
       priority,
-      bytes: typeof line.content === 'string' ? line.content.length : 0,
+      messages: messages.length,
+      bytes: bytesOf(messages),
     });
-    this.#enqueue(line, priority, settle);
+    this.#enqueue(messages, priority, settle);
     void this.#pump();
     return await answered;
   }
 
-  /** Queue a message without waiting for the turn it starts. */
+  /** Queue a message without waiting for the turn it starts: one message, or a list of them. */
   async chatNoWait(
     value: unknown,
     meta: ChatMeta = {},
@@ -978,22 +1008,32 @@ export class AgentRuntime {
   ): Promise<string> {
     await this.ready();
     const priority = priorityOf(priorityValue);
-    const line = messageOf(value);
-    if (this.settings.addMetaInfo)
-      line.content = addMetaInfo(meta.from ?? 'unknown', line.content ?? '');
+    const messages = this.#stamped(value, meta);
     await this.#ensureModel();
     agentLog('debug', 'message.queued', {
       agent: this.name,
       priority,
-      bytes: typeof line.content === 'string' ? line.content.length : 0,
+      messages: messages.length,
+      bytes: bytesOf(messages),
     });
-    this.#enqueue(line, priority);
+    this.#enqueue(messages, priority);
     void this.#pump();
     return priority === 'interpret' ? 'interpreted' : 'queued';
   }
 
+  /** The lines as the agent files them: every one of them says who handed it over, whether the
+   *  caller sent one message or a list of them. The text the caller wrote is kept as it is, one
+   *  blank line under the `FROM`/`TIME` line. */
+  #stamped(value: unknown, meta: ChatMeta): Message[] {
+    const messages = messagesOf(value);
+    if (!this.settings.addMetaInfo) return messages;
+    for (const line of messages)
+      line.content = addMetaInfo(meta.from ?? 'unknown', line.content ?? '');
+    return messages;
+  }
+
   #enqueue(
-    message: Message,
+    messages: readonly Message[],
     priority: Priority,
     settle: { resolve: (messages: Message[]) => void; reject: (error: Error) => void } = {
       resolve: () => undefined,
@@ -1002,7 +1042,7 @@ export class AgentRuntime {
   ): Round {
     this.#seq += 1;
     const round: Round = {
-      message,
+      messages,
       priority,
       seq: this.#seq,
       start: 0,
@@ -1028,7 +1068,7 @@ export class AgentRuntime {
   queuedMessages(): Message[] {
     return [...this.#queue]
       .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.seq - b.seq)
-      .map((round) => round.message);
+      .flatMap((round) => [...round.messages]);
   }
 
   // the loop
@@ -1160,17 +1200,24 @@ export class AgentRuntime {
       agent: this.name,
       seq: round.seq,
       priority: round.priority,
-      bytes: typeof round.message.content === 'string' ? round.message.content.length : 0,
+      messages: round.messages.length,
+      bytes: bytesOf(round.messages),
     });
     // Registered before the first await: if writing the line fails, the turn's cleanup still sees
     // this unit and answers its caller instead of leaving it waiting forever.
     this.#waiting.push(round);
     const model = await this.#ensureModel();
-    const message: Message = { ...round.message };
-    if (typeof message.content === 'string') {
-      message.content = await this.shrink(message.content, this.#maxInput());
+    // Every line is filed as it came in, in one write: a caller that handed over an exchange keeps
+    // the order it wrote, and each line longer than the input cap is cached the way one line is.
+    const lines: Message[] = [];
+    for (const line of round.messages) {
+      const message: Message = { ...line };
+      if (typeof message.content === 'string') {
+        message.content = await this.shrink(message.content, this.#maxInput());
+      }
+      lines.push(message);
     }
-    await model.pushMessages([message]);
+    await model.pushMessages(lines);
     round.start = model.messages.total;
   }
 
