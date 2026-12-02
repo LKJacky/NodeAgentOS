@@ -140,12 +140,15 @@ async def launch_node_agent(
     timeout: float = 60.0,
     env: Mapping[str, str] | None = None,
     command: Sequence[str] | str | None = None,
+    args: Sequence[str] = (),
     echo: bool = False,
 ) -> RuntimeProcess:
     """Start the NodeAgent runtime and wait until its addresses are known.
 
     ``command`` overrides the executable (for a wrapper or a bundled install). The default is
     the installed ``@node-agent/local`` package, falling back to ``npx --yes @node-agent/local``.
+    ``args`` are appended to whatever that came to -- the launcher's own flags, such as
+    ``--multi-user`` for a door that serves every user of the runtime.
     """
     cwd = _root(root, require_serve=False)
     if isinstance(command, str):
@@ -161,6 +164,7 @@ async def launch_node_agent(
             if package.exists()
             else ["npx", "--yes", "@node-agent/local"]
         )
+    argv = [*argv, *(str(arg) for arg in args)]
 
     owned_home = home is None
     home_path = Path(home) if home is not None else Path(tempfile.mkdtemp(prefix="node-agent-"))
