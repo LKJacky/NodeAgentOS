@@ -668,6 +668,9 @@ export class LocalRuntime implements Runtime {
     // entry here left that to the sockets, whose close path reports every pending call as a node
     // that "left before answering" -- which reads like a crash and is not one.
     if (this.busRecord !== undefined) this.busRecord.bus.destroyUser(this.busId(user));
+    // `sessions()` and the multi-user proxy's /user page read this set, not the bus table: a user
+    // left here would keep appearing after its space and home were gone.
+    this.knownUsers.delete(user);
     await rm(dir, { recursive: true, force: true });
   }
 

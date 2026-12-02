@@ -220,6 +220,7 @@ test('createUser makes a home and destroyUser removes it', async () => {
     assert.ok(existsSync(user.home));
     await runtime.destroyUser('bob');
     assert.equal(existsSync(user.home), false);
+    assert.deepEqual(await runtime.sessions(), { users: [] }, 'the user is gone from the list');
   } finally {
     await runtime.stopAll();
     await rm(home, { recursive: true, force: true });
