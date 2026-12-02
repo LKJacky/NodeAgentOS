@@ -224,7 +224,7 @@
   },
   "publisher": "node-agent",
   "devDependencies": {
-    "@types/node": "^26.6.2",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
   },
   "license": "MIT",
