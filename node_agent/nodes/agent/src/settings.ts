@@ -99,7 +99,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
 const NUMBERS: Record<string, { min: number; max: number }> = {
   maxAgents: { min: 1, max: 64 },
   maxInputLengthPerTurn: { min: 256, max: 1_000_000 },
-  compressionThreshold: { min: 1_024, max: 1_000_000 },
+  compressionThreshold: { min: 0, max: 1_000_000 },
   compressionTokens: { min: 256, max: 262_144 },
   cacheSize: { min: 1, max: 10_000 },
   maxCompletionTokens: { min: 0, max: 1_000_000 },

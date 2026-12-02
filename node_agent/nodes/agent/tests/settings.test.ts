@@ -165,6 +165,20 @@ test('a save writes the fields it was given and leaves the others alone', async 
   }
 });
 
+test('a compression threshold of 0 is accepted and means never compress', async () => {
+  const net = new FakeNet().withHistory();
+  const agent = await startAgent({ net, tenantId: 'no-compression' });
+  try {
+    const answer = await settingsOf(agent, {
+      action: 'update',
+      compressionThreshold: 0,
+    });
+    assert.equal(answer.settings.compressionThreshold, 0);
+  } finally {
+    await agent.stop();
+  }
+});
+
 test('a saved setting is what the next run starts on', async () => {
   const net = new FakeNet().withHistory();
   const first = await startAgent({ net, tenantId: 'tenant-a' });
@@ -202,11 +216,11 @@ test('a value outside the range it may have is refused, with the reason', async 
     );
     await assert.rejects(
       () => agent.call('settings', { action: 'update', compressionThreshold: 4.5 }),
-      /compressionThreshold must be a whole number between 1024 and 1000000 \(got 4.5\)/,
+      /compressionThreshold must be a whole number between 0 and 1000000 \(got 4.5\)/,
     );
     await assert.rejects(
-      () => agent.call('settings', { action: 'update', compressionThreshold: 100 }),
-      /compressionThreshold must be between 1024 and 1000000 \(got 100\)/,
+      () => agent.call('settings', { action: 'update', compressionThreshold: -1 }),
+      /compressionThreshold must be between 0 and 1000000 \(got -1\)/,
     );
     await assert.rejects(
       () => agent.call('settings', { action: 'update', compressionTokens: 262_145 }),

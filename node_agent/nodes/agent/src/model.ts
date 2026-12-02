@@ -519,6 +519,8 @@ export class CachedModel {
 
   /** Warn once, then forget, but only at a round boundary. */
   async maybeCompress(tools: readonly ToolSpec[]): Promise<void> {
+    // 0 disables compression: no transcript is ever old enough to be cut.
+    if (this.compressionThreshold <= 0) return;
     if (this.cachedNumTokens <= this.compressionThreshold) return;
     if (this.nextForgetIndex === -1) {
       const notice = this.getCompressionMsg();

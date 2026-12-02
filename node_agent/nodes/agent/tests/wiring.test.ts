@@ -80,6 +80,20 @@ test('the compression pair is what decides when the transcript is cut', async ()
   );
 });
 
+test('a threshold of 0 never writes a compression notice', async () => {
+  const model = new CachedModel(new QuietProvider(), {
+    compressionThreshold: 0,
+    compressionTokens: 1_000,
+  });
+  await model.pushMessages([
+    { role: 'user', content: 'a' },
+    { role: 'assistant', content: 'b' },
+  ]);
+  model.cachedNumTokens = 1_000_000;
+  await model.maybeCompress([]);
+  assert.equal(model.messages.length, 2, 'nothing was cut or announced');
+});
+
 test('a cache keeps the cap it was built with, and a new one lets go of what is past it', async () => {
   const cache = new Cache(3, memoryHistory());
   assert.equal(cache.maxSize, 3);

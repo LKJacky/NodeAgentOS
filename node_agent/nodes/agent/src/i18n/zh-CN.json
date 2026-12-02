@@ -53,7 +53,7 @@
     "maxInputLengthPerTurn": "单行最长长度（字符）",
     "maxInputLengthPerTurnHint": "256–1,000,000：更长的行会存进缓存，只把手尾交给模型。",
     "compressionThreshold": "压缩阈值（token）",
-    "compressionThresholdHint": "1,024–1,000,000：提示词超过这么多 token 后，最早的消息会被摘要后丢掉，一段长对话就不会撑破窗口。",
+    "compressionThresholdHint": "0–1,000,000：提示词超过这么多 token 后，最早的消息会被摘要后丢掉；0 表示永不压缩。",
     "compressionTokens": "每次压缩丢掉的 token 数",
     "compressionTokensHint": "256–262,144：一次压缩忘掉多少 token；请保持在阈值以下。",
     "cacheSize": "缓存保留的文本数",

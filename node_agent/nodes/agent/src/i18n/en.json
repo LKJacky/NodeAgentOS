@@ -53,7 +53,7 @@
     "maxInputLengthPerTurn": "Longest line (characters)",
     "maxInputLengthPerTurnHint": "256–1,000,000: a longer line is kept in the cache and handed over trimmed.",
     "compressionThreshold": "Compression threshold (tokens)",
-    "compressionThresholdHint": "1,024–1,000,000: above this many prompt tokens the oldest lines are summed up and forgotten, so one long conversation does not outgrow the window.",
+    "compressionThresholdHint": "0–1,000,000: above this many prompt tokens the oldest lines are summed up and forgotten; 0 disables compression.",
     "compressionTokens": "Tokens let go at once",
     "compressionTokensHint": "256–262,144: how many tokens one compression forgets; keep it below the threshold.",
     "cacheSize": "Cached texts kept",
