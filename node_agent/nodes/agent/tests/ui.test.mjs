@@ -82,6 +82,7 @@ const IDS = [
   'settings-compression-threshold',
   'settings-compression-tokens',
   'settings-cache-size',
+  'settings-max-steps',
   'settings-allow-spawn',
   'settings-ask-user',
   'settings-field-max-agents',
@@ -306,6 +307,7 @@ async function openPage({
     compressionThreshold: 131072,
     compressionTokens: 32768,
     cacheSize: 500,
+    max_steps: 0,
     allowSpawn: true,
     allowAskUser: true,
   };
@@ -555,6 +557,7 @@ async function openPage({
       compressionThreshold: dom.ids.get('settings-compression-threshold'),
       compressionTokens: dom.ids.get('settings-compression-tokens'),
       cacheSize: dom.ids.get('settings-cache-size'),
+      maxSteps: dom.ids.get('settings-max-steps'),
       allowSpawn: dom.ids.get('settings-allow-spawn'),
       allowAskUser: dom.ids.get('settings-ask-user'),
       // The boxes a sub-agent's panel hides (the field, not the control inside it).
@@ -1956,6 +1959,7 @@ test('the panel offers the five numbers and the two switches, and nothing this r
     'settings-compression-threshold',
     'settings-compression-tokens',
     'settings-cache-size',
+    'settings-max-steps',
     'settings-allow-spawn',
     'settings-ask-user',
   ]) {

@@ -34,6 +34,8 @@ export type AgentSettings = {
   compressionTokens: number;
   /** How many long texts the cache keeps: one more than this deletes the oldest entry. */
   cacheSize: number;
+  /** How many model/tool rounds one turn may take, or 0 for no limit. */
+  max_steps: number;
   /** How many tokens one round may answer with, or 0 for the model server's own default. */
   maxCompletionTokens: number;
   /** What the model is told when the oldest messages are cut away: `{count}` is where the number
@@ -62,6 +64,7 @@ export type SettingsPatch = {
   compressionThreshold?: number;
   compressionTokens?: number;
   cacheSize?: number;
+  max_steps?: number;
   maxCompletionTokens?: number;
   compressionNotice?: string;
   allowSpawn?: boolean;
@@ -83,6 +86,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   cacheSize: DEFAULT_CACHE_SIZE,
   // 0 is "no cap of our own": the server's default answers, which is what every release before
   // this setting did.
+  max_steps: 0,
   maxCompletionTokens: 0,
   // The notice the model already read: a deployment that names nothing writes exactly what every
   // release before this setting wrote.
@@ -99,6 +103,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
 const NUMBERS: Record<string, { min: number; max: number }> = {
   maxAgents: { min: 1, max: 64 },
   maxInputLengthPerTurn: { min: 256, max: 1_000_000 },
+  max_steps: { min: 0, max: 10_000 },
   compressionThreshold: { min: 0, max: 1_000_000 },
   compressionTokens: { min: 256, max: 262_144 },
   cacheSize: { min: 1, max: 10_000 },
@@ -133,6 +138,7 @@ export const SETTINGS_NAMES: readonly string[] = [
   'compressionThreshold',
   'compressionTokens',
   'cacheSize',
+  'max_steps',
   'maxCompletionTokens',
   'compressionNotice',
   'allowSpawn',
@@ -188,6 +194,7 @@ function putNumber(
     | 'compressionThreshold'
     | 'compressionTokens'
     | 'cacheSize'
+    | 'max_steps'
     | 'maxCompletionTokens',
   value: number,
 ): void {
@@ -200,6 +207,7 @@ const PLAIN_NUMBERS = [
   'compressionThreshold',
   'compressionTokens',
   'cacheSize',
+  'max_steps',
   'maxCompletionTokens',
 ] as const;
 
@@ -268,6 +276,7 @@ export function effectiveSettings(base: AgentSettings, stored: SettingsPatch): A
     compressionThreshold: stored.compressionThreshold ?? base.compressionThreshold,
     compressionTokens: stored.compressionTokens ?? base.compressionTokens,
     cacheSize: stored.cacheSize ?? base.cacheSize,
+    max_steps: stored.max_steps ?? base.max_steps,
     maxCompletionTokens: stored.maxCompletionTokens ?? base.maxCompletionTokens,
     compressionNotice: stored.compressionNotice ?? base.compressionNotice,
     allowSpawn: stored.allowSpawn ?? base.allowSpawn,

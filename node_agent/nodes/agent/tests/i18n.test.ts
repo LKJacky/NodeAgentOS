@@ -78,6 +78,7 @@ test('the settings panel has a sentence for every field, in both languages', () 
     'compressionThreshold',
     'compressionTokens',
     'cacheSize',
+    'max_steps',
     'allowSpawn',
     'allowAskUser',
   ];

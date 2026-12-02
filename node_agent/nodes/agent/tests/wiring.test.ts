@@ -142,6 +142,7 @@ test('the settings defaults are the numbers the model and the cache were already
       'maxAgents',
       'maxCompletionTokens',
       'maxInputLengthPerTurn',
+      'max_steps',
       'radicalForget',
     ],
     'and no field this release removed is among them',

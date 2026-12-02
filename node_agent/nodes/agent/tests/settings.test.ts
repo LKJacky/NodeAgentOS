@@ -159,7 +159,7 @@ test('a save writes the fields it was given and leaves the others alone', async 
 
     // A whole settings object comes back, whether or not the caller asked for one field.
     assert.equal(Object.keys(second.settings).length, Object.keys(DEFAULT_SETTINGS).length);
-    assert.equal(Object.keys(second.settings).length, 12, 'twelve fields, and no more');
+    assert.equal(Object.keys(second.settings).length, 13, 'thirteen fields, and no more');
   } finally {
     await agent.stop();
   }
@@ -172,8 +172,10 @@ test('a compression threshold of 0 is accepted and means never compress', async 
     const answer = await settingsOf(agent, {
       action: 'update',
       compressionThreshold: 0,
+      max_steps: 10,
     });
     assert.equal(answer.settings.compressionThreshold, 0);
+    assert.equal(answer.settings.max_steps, 10);
   } finally {
     await agent.stop();
   }
@@ -221,6 +223,10 @@ test('a value outside the range it may have is refused, with the reason', async 
     await assert.rejects(
       () => agent.call('settings', { action: 'update', compressionThreshold: -1 }),
       /compressionThreshold must be between 0 and 1000000 \(got -1\)/,
+    );
+    await assert.rejects(
+      () => agent.call('settings', { action: 'update', max_steps: -1 }),
+      /max_steps must be between 0 and 10000 \(got -1\)/,
     );
     await assert.rejects(
       () => agent.call('settings', { action: 'update', compressionTokens: 262_145 }),

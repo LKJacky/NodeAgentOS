@@ -1455,6 +1455,18 @@
           <small data-text-key="settings.compressionTokensHint">256–262,144</small>
         </div>
         <div class="settings-row">
+          <label for="settings-max-steps" data-text-key="settings.max_steps">Max model steps</label>
+          <input
+            id="settings-max-steps"
+            name="max_steps"
+            type="number"
+            min="0"
+            max="10000"
+            step="1"
+          />
+          <small data-text-key="settings.max_stepsHint">0–10,000; 0 means unlimited</small>
+        </div>
+        <div class="settings-row">
           <label for="settings-cache-size" data-text-key="settings.cacheSize">Cached texts kept</label>
           <input
             id="settings-cache-size"
@@ -2719,6 +2731,7 @@
         compressionThreshold: document.getElementById('settings-compression-threshold'),
         compressionTokens: document.getElementById('settings-compression-tokens'),
         cacheSize: document.getElementById('settings-cache-size'),
+        max_steps: document.getElementById('settings-max-steps'),
       };
       // The two switches, by the name the node knows them by: a checkbox reads as `true` when it is
       // ticked and `false` when it is not, which is what a save of one of these sends.

@@ -118,6 +118,8 @@ export type RuntimeOptions = {
   readonly maxInputPerTurn?: number;
   readonly compressionThreshold?: number;
   readonly compressionTokens?: number;
+  /** How many model/tool rounds one turn may take; 0 leaves it unlimited. */
+  readonly max_steps?: number;
   /** How many tokens one round may answer with; 0 leaves the model server's own default. */
   readonly maxCompletionTokens?: number;
   /** What the model is told when the oldest messages are cut away; the agent's own notice otherwise. */
@@ -777,6 +779,7 @@ export class AgentRuntime {
       // it is still the fallback, and a saved value is laid over it.
       cacheSize:
         this.options.cacheSize ?? envNumber('NODE_AGENT_CACHE_SIZE') ?? DEFAULT_SETTINGS.cacheSize,
+      max_steps: this.options.max_steps ?? DEFAULT_SETTINGS.max_steps,
       // The switches default to what an agent could do before they existed. What an embedder passed
       // is the floor: a runtime told it may not spawn cannot turn that back on from its page.
       allowSpawn: this.options.allowSpawn ?? DEFAULT_SETTINGS.allowSpawn,
@@ -1095,18 +1098,25 @@ export class AgentRuntime {
   }
 
   async #pump(): Promise<void> {
-    if (this.#pumping) return;
-    this.#pumping = true;
+    if (this.#pumping) {
+      return;
+    } else {
+      this.#pumping = true;
+    }
     let turnEnded = true;
+    let steps = 0;
     try {
       while (!this.#closed) {
-        if (!turnEnded) {
-          for (const round of this.#takeInterpret()) await this.#startRoundSafely(round);
-        }
         if (turnEnded) {
           const round = await this.#nextRound();
-          if (round === null) break;
-          await this.#startRoundSafely(round);
+          if (round === null) {
+            break;
+          } else {
+            await this.#startRoundSafely(round);
+            steps = 0;
+          }
+        } else {
+          for (const round of this.#takeInterpret()) await this.#startRoundSafely(round);
         }
 
         // A stack starts with one system line: its instruction. That line is the history the next
@@ -1114,6 +1124,7 @@ export class AgentRuntime {
         const model = this.model;
         const onlySystemPrompt =
           model !== null && model.messages.length === 1 && model.messages.at(0)?.role === 'system';
+        const maxSteps = this.settings.max_steps;
         if (onlySystemPrompt) {
           agentLog('debug', 'turn.system-only', { agent: this.name });
           turnEnded = true;
@@ -1121,28 +1132,55 @@ export class AgentRuntime {
           this.#markIdle();
           this.#armIdleExit();
           continue;
-        }
-
-        let error: Error | null = null;
-        let ended = true;
-        const controller = new AbortController();
-        this.#step = { controller, tool: null };
-        try {
-          ended = await this.#chatStep(controller.signal);
-        } catch (caught) {
-          error = caught instanceof Error ? caught : new Error(String(caught));
-          ended = true;
-        } finally {
-          this.#step = null;
-          this.#duringStop = false;
-        }
-        turnEnded = ended;
-
-        if (turnEnded) {
-          if (error !== null) await this.#recordFailure(error);
-          this.#finish(error);
+        } else if (maxSteps > 0 && steps >= maxSteps) {
+          agentLog('warn', 'turn.max-steps', { agent: this.name, maxSteps });
+          if (model !== null) {
+            await model
+              .pushMessages([
+                {
+                  role: 'system',
+                  content: `maximum number of model steps (${maxSteps}) reached; the turn ends here`,
+                },
+              ])
+              .catch(() => undefined);
+          } else {
+            agentLog('warn', 'turn.max-steps.no-model', { agent: this.name });
+          }
+          turnEnded = true;
+          this.#finish(null);
           this.#markIdle();
           this.#armIdleExit();
+          continue;
+        } else {
+          steps += 1;
+
+          let error: Error | null = null;
+          let ended = true;
+          const controller = new AbortController();
+          this.#step = { controller, tool: null };
+          try {
+            ended = await this.#chatStep(controller.signal);
+          } catch (caught) {
+            error = caught instanceof Error ? caught : new Error(String(caught));
+            ended = true;
+          } finally {
+            this.#step = null;
+            this.#duringStop = false;
+          }
+          turnEnded = ended;
+
+          if (turnEnded) {
+            if (error !== null) {
+              await this.#recordFailure(error);
+            } else {
+              agentLog('debug', 'turn.end', { agent: this.name });
+            }
+            this.#finish(error);
+            this.#markIdle();
+            this.#armIdleExit();
+          } else {
+            agentLog('debug', 'turn.continues', { agent: this.name, steps });
+          }
         }
       }
     } finally {
