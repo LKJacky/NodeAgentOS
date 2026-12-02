@@ -1,68 +1,23 @@
-// The built-in proxy: the gate (cookie or bearer), what it refuses, and what it must not leak
-// upstream. The only network here is a fake stack on loopback, so nothing depends on the internet.
+// The proxy's base class: the gate (cookie or bearer), what it refuses, and what it must not leak
+// upstream. One door, one identity — the multi-user subclass has its own file, proxy_multi_user.test.mjs.
 //
 // Every test starts its own upstream and its own door on port 0, so tests can run in parallel and
 // never collide with whatever is on 8080.
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer, request as sendRequest } from 'node:http';
+import { request as sendRequest } from 'node:http';
 import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { COOKIE_NAME, startProxy } from '../dist/proxy.js';
+import { fakeStack, setCookie, text } from './fake_stack.mjs';
 import { line, start, stateDir } from './entry.mjs';
 
 const TOKEN = 'test-access-token-0123456789abcdef';
 const DIGEST = createHash('sha256').update(TOKEN).digest('hex');
 const COOKIE = `${COOKIE_NAME}=${DIGEST}`;
-
-/**
- * A stand-in for the stack: it echoes the headers it was given (so the tests can see what was
- * forwarded), streams SSE slowly enough to tell a pipe from a buffer, and answers upgrades.
- */
-async function fakeStack() {
-  const seen = [];
-  const server = createServer((req, res) => {
-    seen.push({ url: req.url, headers: req.headers });
-    if (req.url === '/events') {
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-      res.write('data: one\n\n');
-      setTimeout(() => {
-        res.write('data: two\n\n');
-        res.end();
-      }, 250);
-      return;
-    }
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ path: req.url, headers: req.headers }));
-  });
-  server.on('upgrade', (req, socket) => {
-    seen.push({ url: req.url, headers: req.headers });
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n',
-    );
-    socket.on('data', (chunk) => socket.write(chunk));
-  });
-  const sockets = new Set();
-  server.on('connection', (socket) => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  return {
-    server,
-    seen,
-    url: `http://127.0.0.1:${server.address().port}`,
-    stop: () =>
-      new Promise((resolve) => {
-        for (const socket of sockets) socket.destroy();
-        server.close(resolve);
-      }),
-  };
-}
 
 /** One upstream plus one door, torn down with the test. */
 async function door(t, options = {}) {
@@ -73,17 +28,6 @@ async function door(t, options = {}) {
     await stack.stop();
   });
   return { stack, proxy, base: proxy.url };
-}
-
-/** The `set-cookie` of a response, whether the client exposes one or many. */
-function setCookie(response) {
-  const many = response.headers.getSetCookie?.() ?? [];
-  return many[0] ?? response.headers.get('set-cookie') ?? '';
-}
-
-/** Read a whole response body as text. */
-async function text(response) {
-  return response.text();
 }
 
 /**

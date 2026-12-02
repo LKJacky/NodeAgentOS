@@ -25,9 +25,12 @@ import { createServer } from 'node:net';
 import { privateNodeToken } from './bus/index.js';
 import { RuntimeClient, RuntimeServer, UsageError, busArgsOrExit, busUsage } from './index.js';
 import { LocalRuntime } from './local.js';
-import { startProxy, type ProxyHandle, type ProxyOptions } from './proxy.js';
+import { startMultiUserProxy, type ProxyMultiUserOptions } from './proxy_multi_user.js';
+import { startProxy } from './proxy.js';
+import type { ProxyHandle, ProxyOptions } from './proxy.js';
 
-const RUNTIME_USAGE = '[--runtime-port <port>] [--runtime-token <token>] [--runtime-bind <host>]';
+const RUNTIME_USAGE =
+  '[--runtime-port <port>] [--runtime-token <token>] [--runtime-bind <host>] [--multi-user]';
 const ARGS = busArgsOrExit('node-agent', {
   ownsBus: true,
   allowsRest: true,
@@ -89,9 +92,13 @@ function runtimeApiConfig(
   return { host, port, token };
 }
 
+const MULTI_USER_ARG = ARGS.rest.includes('--multi-user');
 let RUNTIME_API: RuntimeApiConfig | null;
 try {
-  RUNTIME_API = runtimeApiConfig(ARGS.rest, process.env);
+  RUNTIME_API = runtimeApiConfig(
+    ARGS.rest.filter((arg) => arg !== '--multi-user'),
+    process.env,
+  );
 } catch (error) {
   if (!(error instanceof UsageError)) throw error;
   console.error(`node-agent: ${error.message}`);
@@ -278,7 +285,7 @@ async function main(): Promise<void> {
     }
 
     try {
-      proxy = await startProxy({
+      const doorOptions: ProxyOptions = {
         ...proxyOptions(
           process.env,
           accessToken,
@@ -290,7 +297,39 @@ async function main(): Promise<void> {
         user: userTenant,
         userSecret: webuiSecret,
         api: apiPort === undefined ? undefined : `http://127.0.0.1:${apiPort}/`,
-      });
+      };
+      // Multi-user selection is opt-in: the base door has one fixed identity. With it on, `/user`
+      // lists the runtime's users and `/user/<id>` selects one (an unknown name is a 404).
+      const multiUser = MULTI_USER_ARG;
+      const multiUserOptions: ProxyMultiUserOptions = {
+        ...doorOptions,
+        tenant: async (user) => {
+          // Selecting a user never creates one: an unknown name is a 404, not a new space.
+          const view = (await runtime.sessions()) as { users?: unknown };
+          const known =
+            Array.isArray(view.users) &&
+            view.users.some(
+              (row) =>
+                typeof row === 'object' &&
+                row !== null &&
+                (row as { user?: unknown }).user === user,
+            );
+          if (!known) throw new Error(`no such user: ${user}`);
+          return await runtime.tenant(user);
+        },
+        users: async () => {
+          const view = (await runtime.sessions()) as { users?: unknown };
+          if (!Array.isArray(view.users)) return [];
+          return view.users
+            .map((row) =>
+              typeof row === 'object' && row !== null && 'user' in row
+                ? String((row as { user?: unknown }).user ?? '')
+                : '',
+            )
+            .filter((user) => user !== '');
+        },
+      };
+      proxy = multiUser ? await startMultiUserProxy(multiUserOptions) : await startProxy(doorOptions);
       proxyBusUrl = `${proxy.url.replace(/^http/, 'ws')}/bus`;
       console.log(`proxy: ${proxy.url}`);
       console.log(`proxy bus: ${proxyBusUrl}`);

@@ -1,13 +1,18 @@
-// node-agent: the built-in proxy — one origin for the page and the bus, optionally one login in front.
+// node-agent: the general proxy — one origin for the page and the bus, optionally one login in front.
 //
-// serve.ts starts it by default. NODE_AGENT_ACCESS_TOKEN is optional: with it set, the door asks for a
-// token and the upstream needs the cookie (or a bearer token); without it on loopback, the door is open.
+// serve.ts starts a door by default. NODE_AGENT_ACCESS_TOKEN is optional: with it set, the door asks
+// for a token and the upstream needs the cookie (or a bearer token); without it on loopback, the door
+// is open.
 //
 //   GET  /login      the form (inline HTML, so the package carries no extra asset)
 //   POST /login      the token; on a match, one HttpOnly cookie holding sha256(token)
 //   GET  /healthz    liveness, always open, never proxied
 //   GET  /bus        WebSocket upgrade, tunnelled to the bus upstream
 //   everything else  the cookie or `Authorization: Bearer <token>`, then piped to the upstream
+//
+// This file is the base: one door, one identity. A door with more than one user extends it instead of
+// living here — src/proxy_multi_user.ts subclasses `Proxy` and overrides three hooks (`identityFor`,
+// `forwardPath`, `routeExtra`). Nothing below knows a user list, a user cookie or a `/user` path.
 //
 // The cookie never carries the token, comparisons are constant time, `/bus` (WebSocket upgrade) and
 // `/events` (SSE) are piped rather than buffered, and both upstreams are fixed — this cannot become an
@@ -21,6 +26,7 @@ import {
   request as sendRequest,
   type IncomingMessage,
   type OutgoingHttpHeaders,
+  type Server,
   type ServerResponse,
 } from 'node:http';
 
@@ -58,6 +64,23 @@ export interface ProxyHandle {
   /** The port actually bound, which is the requested one except when it was `0`. */
   port: number;
   close(): Promise<void>;
+}
+
+/** The identity the door signs onto a request: the tenant the webui verifies, and the shared secret. */
+export interface Identity {
+  user: string;
+  secret: string;
+}
+
+/**
+ * How a hook refuses a request: the door answers 404 and the upstream never sees it. A subclass throws
+ * it when the request named something it cannot map to an identity — never a fallback to a default.
+ */
+export class UnknownUser extends Error {
+  constructor(message = 'no such user') {
+    super(message);
+    this.name = 'UnknownUser';
+  }
 }
 
 /**
@@ -167,7 +190,7 @@ function bearerOf(req: IncomingMessage): string {
 }
 
 /** A request may prove itself with the cookie (browsers) or a bearer token (scripts). */
-function allowed(req: IncomingMessage, expected: Buffer | undefined): boolean {
+function isAllowed(req: IncomingMessage, expected: Buffer | undefined): boolean {
   if (expected === undefined) return true;
   const cookie = cookieOf(req);
   if (cookie !== '' && sameHex(expected, cookie)) return true;
@@ -175,7 +198,7 @@ function allowed(req: IncomingMessage, expected: Buffer | undefined): boolean {
   return bearer !== '' && sameDigest(expected, bearer);
 }
 
-function body(req: IncomingMessage, limit = 8_192): Promise<string> {
+function readBody(req: IncomingMessage, limit = 8_192): Promise<string> {
   return new Promise((resolve, reject) => {
     let text = '';
     req.setEncoding('utf8');
@@ -192,7 +215,7 @@ function body(req: IncomingMessage, limit = 8_192): Promise<string> {
 function forwardHeaders(
   req: IncomingMessage,
   host: string,
-  identity?: { user: string; secret: string },
+  identity?: Identity,
 ): OutgoingHttpHeaders {
   const named = (req.headers.connection ?? '')
     .split(',')
@@ -228,79 +251,191 @@ function replyHeaders(answer: IncomingMessage): OutgoingHttpHeaders {
   return headers;
 }
 
-/**
- * Start the door. The upstream is fixed at start time; nothing in a request can move it, and an
- * absolute-form request line (`GET http://elsewhere/`) is refused rather than resolved.
- */
-export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
-  const token = (options.token ?? '').trim();
-  const expected = token === '' ? undefined : createHash('sha256').update(token).digest();
+/** A fixed upstream, parsed once: protocol, address, and the `host` header it expects. */
+type Target = {
+  protocol: string;
+  host: string;
+  port: number;
+  hostHeader: string;
+};
 
-  const bind = options.bind?.trim() || '127.0.0.1';
-  const loopback = bind === '127.0.0.1' || bind === '::1' || bind === 'localhost';
-  if (token === '' && !loopback) {
-    throw new Error('NODE_AGENT_ACCESS_TOKEN is required when the door binds outside loopback');
-  }
-  const port = options.port ?? 8080;
-  const secure = options.secure === true;
-  const upstream = new URL(options.upstream);
-  const bus = new URL(options.bus ?? options.upstream);
-  const api = options.api === undefined ? undefined : new URL(options.api);
-
-  const targetOf = (url: URL) => ({
+function targetOf(url: URL): Target {
+  return {
     protocol: url.protocol,
     host: url.hostname,
     port: Number(url.port || (url.protocol === 'https:' || url.protocol === 'wss:' ? 443 : 80)),
     hostHeader: url.host,
-  });
-  const upstreamTarget = targetOf(upstream);
-  const busTarget = targetOf(bus);
-  const apiTarget = api === undefined ? undefined : targetOf(api);
-  const identity =
-    options.user !== undefined &&
-    options.user !== '' &&
-    options.userSecret !== undefined &&
-    options.userSecret !== ''
-      ? { user: options.user, secret: options.userSecret }
-      : undefined;
+  };
+}
 
-  async function login(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (expected === undefined) {
-      res.writeHead(303, { location: '/', 'cache-control': 'no-store' }).end();
-      return;
+/**
+ * The door: the login gate, the two fixed upstreams, and byte-for-byte piping in both directions.
+ *
+ * `start()` listens and `close()` ends it. The class knows one identity (`user` + `userSecret`) and no
+ * notion of choosing between users; the three hooks below are where a subclass decides more:
+ *
+ *   `identityFor(req)`   which identity signs this request (throw `UnknownUser` to refuse it)
+ *   `forwardPath(req)`   the request-target the upstream sees (a path prefix may be stripped)
+ *   `routeExtra(...)`    extra routes in front of the generic proxy (returns true when answered)
+ */
+export class Proxy {
+  /** sha256 of the login token, or undefined when the loopback door is open. */
+  protected readonly expected: Buffer | undefined;
+  protected readonly bind: string;
+  protected readonly port: number;
+  /** `true` means any cookie this door sets must carry `Secure`; a subclass hands one out too. */
+  protected readonly secure: boolean;
+  /** The page upstream: everything that is not `/bus`, `/healthz`, `/login`, or an API path. */
+  protected readonly upstreamTarget: Target;
+  /** The bus upstream behind `/bus`; the stack upstream unless a deployment says otherwise. */
+  protected readonly busTarget: Target;
+  /** The api_server behind `/v1/*` and `/health`, when this deployment runs one. */
+  protected readonly apiTarget: Target | undefined;
+  /** The one identity this door signs, when it has both a user and a secret. */
+  protected readonly identity: Identity | undefined;
+  /** Every socket, kept so `close()` can end the long-lived ones (SSE, WebSocket). */
+  private readonly sockets = new Set<Socket>();
+  private server: Server | undefined;
+
+  constructor(options: ProxyOptions) {
+    const token = (options.token ?? '').trim();
+    this.expected = token === '' ? undefined : createHash('sha256').update(token).digest();
+    this.bind = options.bind?.trim() || '127.0.0.1';
+    const loopback = this.bind === '127.0.0.1' || this.bind === '::1' || this.bind === 'localhost';
+    if (token === '' && !loopback) {
+      throw new Error('NODE_AGENT_ACCESS_TOKEN is required when the door binds outside loopback');
     }
-    if (req.method === 'GET' || req.method === 'HEAD') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page());
-      return;
-    }
-    if (req.method !== 'POST') {
-      res.writeHead(405, { allow: 'GET, HEAD, POST' }).end();
-      return;
-    }
-    const form = new URLSearchParams(await body(req));
-    if (!sameDigest(expected, form.get('token') ?? '')) {
-      res
-        .writeHead(401, { 'content-type': 'text/html; charset=utf-8' })
-        .end(page('That token was not the one.'));
-      return;
-    }
-    const attributes = ['Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${COOKIE_MAX_AGE}`];
-    if (secure) attributes.push('Secure');
-    res
-      .writeHead(303, {
-        'set-cookie': `${COOKIE_NAME}=${expected.toString('hex')}; ${attributes.join('; ')}`,
-        location: '/',
-        'content-type': 'text/plain; charset=utf-8',
-        'cache-control': 'no-store',
-      })
-      .end('ok\n');
+    this.port = options.port ?? 8080;
+    this.secure = options.secure === true;
+    this.upstreamTarget = targetOf(new URL(options.upstream));
+    this.busTarget = targetOf(new URL(options.bus ?? options.upstream));
+    this.apiTarget = options.api === undefined ? undefined : targetOf(new URL(options.api));
+    this.identity =
+      options.user !== undefined &&
+      options.user !== '' &&
+      options.userSecret !== undefined &&
+      options.userSecret !== ''
+        ? { user: options.user, secret: options.userSecret }
+        : undefined;
   }
 
-  function proxy(
+  /** Listen. The handle is the line serve.ts prints and the `close()` it calls on shutdown. */
+  async start(): Promise<ProxyHandle> {
+    const server = createServer((req, res) => {
+      this.route(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('bad request\n');
+      });
+    });
+    this.server = server;
+    server.on('connection', (socket) => {
+      this.sockets.add(socket);
+      socket.on('close', () => this.sockets.delete(socket));
+    });
+    server.on('upgrade', (req, socket, head) => {
+      this.upgrade(req, socket as Socket, head);
+    });
+
+    return new Promise<ProxyHandle>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(this.port, this.bind, () => {
+        server.removeListener('error', reject);
+        const address = server.address() as AddressInfo | null;
+        const bound = address?.port ?? this.port;
+        const host = this.bind.includes(':') ? `[${this.bind}]` : this.bind;
+        resolve({
+          url: `http://${host}:${bound}`,
+          bind: this.bind,
+          port: bound,
+          close: () => this.close(),
+        });
+      });
+    });
+  }
+
+  /** End every socket, then the listener: an SSE stream never ends on its own. */
+  async close(): Promise<void> {
+    const server = this.server;
+    this.server = undefined;
+    for (const socket of this.sockets) socket.destroy();
+    this.sockets.clear();
+    if (server === undefined) return;
+    server.closeAllConnections();
+    await new Promise<void>((done, fail) => {
+      server.close((error) => (error === undefined ? done() : fail(error)));
+    });
+  }
+
+  // ------------------------------------------------------------------ the hooks a subclass fills in
+
+  /**
+   * Which identity signs this request. The base answers with the one deployment identity; `undefined`
+   * means "serve it, sign nothing", which is the open loopback door. A subclass resolves one per
+   * request and throws `UnknownUser` when it cannot — never a fallback to the default identity.
+   */
+  protected async identityFor(_req: IncomingMessage): Promise<Identity | undefined> {
+    return this.identity;
+  }
+
+  /**
+   * The request-target the upstream sees. It serves both the HTTP proxy and the upgrade tunnel, so a
+   * subclass that strips a prefix from the page path cannot forget the WebSocket case.
+   */
+  protected forwardPath(req: IncomingMessage): string {
+    return req.url ?? '/';
+  }
+
+  /**
+   * Routes a subclass adds between the gate and the generic proxy. Returning `true` means the request
+   * is answered; `false` hands it to the generic proxy. Throwing refuses it (see `resolveIdentity`).
+   */
+  protected async routeExtra(
+    _req: IncomingMessage,
+    _res: ServerResponse,
+    _path: string,
+  ): Promise<boolean> {
+    return false;
+  }
+
+  // ------------------------------------------------------------------------------ shared internals
+
+  /** The gate: cookie (browsers) or bearer token (scripts), constant time. */
+  protected allowed(req: IncomingMessage): boolean {
+    return isAllowed(req, this.expected);
+  }
+
+  /**
+   * The one fail-closed rule around `identityFor`: a hook that throws — an unknown user, a mapping
+   * that failed — is a 404 here and the upstream is never touched. `null` means the answer is already
+   * written; `undefined` means "serve it, sign nothing".
+   */
+  protected async resolveIdentity(
     req: IncomingMessage,
     res: ServerResponse,
-    target = upstreamTarget,
+  ): Promise<Identity | undefined | null> {
+    try {
+      return await this.identityFor(req);
+    } catch {
+      this.refuse(req, res);
+      return null;
+    }
+  }
+
+  /** Refuse a request without forwarding it: the status is 404, the upstream sees nothing. */
+  protected refuse(req: IncomingMessage, res: ServerResponse, reason = 'no such user'): void {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end(`${reason}\n`);
+    req.resume();
+  }
+
+  /** Pipe one request to one fixed upstream, with the door's signed identity and unbuffered body. */
+  protected proxy(
+    req: IncomingMessage,
+    res: ServerResponse,
+    target: Target = this.upstreamTarget,
     signIdentity = true,
+    forwardPath = req.url ?? '/',
+    who: Identity | undefined = this.identity,
+    extra: OutgoingHttpHeaders = {},
   ): void {
     const outbound = sendRequest(
       {
@@ -308,11 +443,25 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
         host: target.host,
         port: target.port,
         method: req.method,
-        path: req.url,
-        headers: forwardHeaders(req, target.hostHeader, signIdentity ? identity : undefined),
+        path: forwardPath,
+        headers: forwardHeaders(req, target.hostHeader, signIdentity ? who : undefined),
       },
       (answer) => {
-        res.writeHead(answer.statusCode ?? 502, replyHeaders(answer));
+        const headers = replyHeaders(answer);
+        for (const [name, value] of Object.entries(extra)) {
+          if (name.toLowerCase() === 'set-cookie') {
+            const merged: string[] = [];
+            const before = headers[name];
+            if (Array.isArray(before)) merged.push(...before.map(String));
+            else if (before !== undefined) merged.push(String(before));
+            if (Array.isArray(value)) merged.push(...value.map(String));
+            else if (value !== undefined) merged.push(String(value));
+            headers[name] = merged;
+          } else {
+            headers[name] = value;
+          }
+        }
+        res.writeHead(answer.statusCode ?? 502, headers);
         // pipe, never buffer: /events is a long-lived connection and must reach the browser as it
         // is written, not when it ends.
         answer.pipe(res);
@@ -330,14 +479,15 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
   }
 
   /** A WebSocket (or any upgrade) is piped byte for byte: the gate is the cookie, not the frames. */
-  function tunnel(
+  protected tunnel(
     req: IncomingMessage,
     socket: Socket,
     head: Buffer,
-    target: ReturnType<typeof targetOf>,
+    target: Target,
+    forwardPath = req.url ?? '/',
   ): void {
     const upstreamSocket = connect(target.port, target.host, () => {
-      const lines = [`${req.method} ${req.url} HTTP/1.1`];
+      const lines = [`${req.method} ${forwardPath} HTTP/1.1`];
       for (const [name, value] of Object.entries(req.headers)) {
         // The upgrade's own hop-by-hop headers are the protocol here, so only the cookie goes.
         if (name === 'cookie' || name === 'host') continue;
@@ -357,11 +507,8 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
     upstreamSocket.on('close', () => socket.destroy());
   }
 
-  // Every socket is kept so close() can end the long-lived ones (SSE, WebSocket) instead of waiting
-  // for a stream that by design never ends.
-  const sockets = new Set<Socket>();
-
-  const server = createServer((req, res) => {
+  /** One request, in the order the door promises: fixed upstream, login, liveness, gate, proxy. */
+  protected async route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = (req.url ?? '/').split('?')[0] ?? '/';
 
     // A door, not a proxy: `GET http://elsewhere/` would otherwise be forwarded as written. The
@@ -372,7 +519,7 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       return;
     }
     if (path === '/login') {
-      login(req, res).catch(() => {
+      this.login(req, res).catch(() => {
         if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain' });
         res.end('bad request\n');
       });
@@ -384,11 +531,13 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       return;
     }
     // The API carries its own bearer token; the browser cookie is for the page, not for scripts.
-    if (apiTarget !== undefined && (path === '/health' || path.startsWith('/v1/'))) {
-      proxy(req, res, apiTarget, true);
+    if (this.apiTarget !== undefined && (path === '/health' || path.startsWith('/v1/'))) {
+      const who = await this.resolveIdentity(req, res);
+      if (who === null) return;
+      this.proxy(req, res, this.apiTarget, true, req.url ?? '/', who);
       return;
     }
-    if (!allowed(req, expected)) {
+    if (!this.allowed(req)) {
       // Browsers get the page; anything else (a script, a fetch) gets the status instead of a
       // redirect it cannot follow.
       if (req.method === 'GET' || req.method === 'HEAD') {
@@ -410,43 +559,70 @@ export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
       req.resume();
       return;
     }
-    proxy(req, res);
-  });
+    // A subclass's own routes sit behind the gate like everything else, and answer before a path is
+    // forwarded; a hook that refuses gets the same 404 the identity hook would have given it.
+    try {
+      if (await this.routeExtra(req, res, path)) return;
+    } catch {
+      if (!res.headersSent) this.refuse(req, res);
+      return;
+    }
+    const who = await this.resolveIdentity(req, res);
+    if (who === null) return;
+    this.proxy(req, res, this.upstreamTarget, true, this.forwardPath(req), who);
+  }
 
-  server.on('connection', (socket) => {
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket));
-  });
+  /** The login: the form, then the cookie, or a 303 for a door with no token. */
+  private async login(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (this.expected === undefined) {
+      res.writeHead(303, { location: '/', 'cache-control': 'no-store' }).end();
+      return;
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page());
+      return;
+    }
+    if (req.method !== 'POST') {
+      res.writeHead(405, { allow: 'GET, HEAD, POST' }).end();
+      return;
+    }
+    const form = new URLSearchParams(await readBody(req));
+    if (!sameDigest(this.expected, form.get('token') ?? '')) {
+      res
+        .writeHead(401, { 'content-type': 'text/html; charset=utf-8' })
+        .end(page('That token was not the one.'));
+      return;
+    }
+    const attributes = ['Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${COOKIE_MAX_AGE}`];
+    if (this.secure) attributes.push('Secure');
+    res
+      .writeHead(303, {
+        'set-cookie': `${COOKIE_NAME}=${this.expected.toString('hex')}; ${attributes.join('; ')}`,
+        location: '/',
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'no-store',
+      })
+      .end('ok\n');
+  }
 
-  server.on('upgrade', (req, socket, head) => {
-    if (!allowed(req, expected)) {
+  /** An upgrade is gated like a page and tunnelled to `/bus` or the page, with the same rewrite. */
+  private upgrade(req: IncomingMessage, socket: Socket, head: Buffer): void {
+    if (!this.allowed(req)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\n');
       return;
     }
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    tunnel(req, socket as Socket, head, path === '/bus' ? busTarget : upstreamTarget);
-  });
+    this.tunnel(
+      req,
+      socket,
+      head,
+      path === '/bus' ? this.busTarget : this.upstreamTarget,
+      this.forwardPath(req),
+    );
+  }
+}
 
-  return new Promise<ProxyHandle>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, bind, () => {
-      server.removeListener('error', reject);
-      const address = server.address() as AddressInfo | null;
-      const bound = address?.port ?? port;
-      const host = bind.includes(':') ? `[${bind}]` : bind;
-      resolve({
-        url: `http://${host}:${bound}`,
-        bind,
-        port: bound,
-        close: () =>
-          new Promise<void>((done, fail) => {
-            // An SSE stream never ends on its own, so closing must end it rather than wait for it.
-            for (const socket of sockets) socket.destroy();
-            sockets.clear();
-            server.closeAllConnections();
-            server.close((error) => (error === undefined ? done() : fail(error)));
-          }),
-      });
-    });
-  });
+/** The compatibility entry: a caller that only wants a handle does not need to name the class. */
+export async function startProxy(options: ProxyOptions): Promise<ProxyHandle> {
+  return await new Proxy(options).start();
 }

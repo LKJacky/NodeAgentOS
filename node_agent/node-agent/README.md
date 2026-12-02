@@ -33,6 +33,26 @@ node-agent --runtime-port 8793 --runtime-token '<service-token>'
 The same three settings can come from the `NODE_AGENT_RUNTIME_*` variables above. The API token is
 separate from the bus token on purpose: the runtime API can start and stop nodes.
 
+## Several users on one door
+
+Pass `--multi-user` to turn this on. Without it the door serves the one `NODE_AGENT_USER`
+identity and `/user` is not routed.
+
+`/user` lists the runtime's users, and `/user/<id>` opens that user's webui root:
+
+```text
+http://127.0.0.1:8790/user
+http://127.0.0.1:8790/user/alice/
+http://127.0.0.1:8790/user/bob/
+```
+
+The root request is served as the webui root, and the door signs `alice` or `bob` as the tenant.
+The visit also sets an HttpOnly `node_agent_user` cookie, so the page's absolute asset and API paths
+(`/webui/...`, `/call`, `/events`) keep that user after the entry URL. A bare `/user/alice` opens
+the same root. Only `/user/<id>` and `/user/<id>/` are accepted; deeper paths such as
+`/user/alice/panel/agent` are not a supported form. The cookie is one active user per browser
+origin; use `/user/alice/` or `/user/bob/` to switch.
+
 ## What starts
 
 - the runtime and shared WebSocket bus
