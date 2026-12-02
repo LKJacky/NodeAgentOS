@@ -61,6 +61,8 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  console.log(`${host.manifest.name}: joined ${BUS_URL}`);
+
   const call: ApiCall = async (node, cap, args, tenantId) => {
     const result = await bus.call({
       id: randomUUID(),
