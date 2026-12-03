@@ -73,7 +73,9 @@ With a token set the door behaves like this:
   `Path=/`, 30-day cookie holding `sha256(token)` — never the token itself, and never in a URL or a log
 - every other path needs that cookie, or `Authorization: Bearer <token>` for scripts; without it a
   browser is redirected to `/login` (303) and other methods get `401`
-- `/bus` (WebSocket upgrade) goes to the bus, `/events` (SSE) to the page; both are piped, not buffered
+- `/bus` (WebSocket upgrade) goes to the bus and is authenticated by the bus from `?token=`; it is
+  deliberately not behind the page access token, because nodes carry a bus token, not a browser cookie
+- `/events` (SSE) goes to the page; both `/bus` and `/events` are piped, not buffered
 - the introduce page advertises the door's `ws://.../bus`, so a second computer joins through the same origin
 - `/healthz` stays open, and the upstream is the webui this process just started — fixed at boot, so
   the door cannot be used as an open proxy

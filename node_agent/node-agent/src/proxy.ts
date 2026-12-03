@@ -7,16 +7,16 @@
 //   GET  /login      the form (inline HTML, so the package carries no extra asset)
 //   POST /login      the token; on a match, one HttpOnly cookie holding sha256(token)
 //   GET  /healthz    liveness, always open, never proxied
-//   GET  /bus        WebSocket upgrade, tunnelled to the bus upstream
+//   GET  /bus        WebSocket upgrade, tunnelled to the bus; the bus checks `?token=` itself
 //   everything else  the cookie or `Authorization: Bearer <token>`, then piped to the upstream
 //
 // This file is the base: one door, one identity. A door with more than one user extends it instead of
 // living here — src/proxy_multi_user.ts subclasses `Proxy` and overrides three hooks (`identityFor`,
 // `forwardPath`, `routeExtra`). Nothing below knows a user list, a user cookie or a `/user` path.
 //
-// The cookie never carries the token, comparisons are constant time, `/bus` (WebSocket upgrade) and
-// `/events` (SSE) are piped rather than buffered, and both upstreams are fixed — this cannot become an
-// open proxy. TLS is not here: put your own terminator in front (a reverse proxy, a tunnel, or the
+// The cookie never carries the token, comparisons are constant time, `/bus` (WebSocket upgrade; the
+// bus authenticates its own token) and `/events` (SSE) are piped rather than buffered, and both
+// upstreams are fixed — this cannot become an open proxy. TLS is not here: put your own terminator in front (a reverse proxy, a tunnel, or the
 // Caddy of deploy/docker-compose.yml's `public` profile) and set NODE_AGENT_PROXY_SECURE=1 so the
 // cookie is marked Secure. One token is one user.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
@@ -605,13 +605,14 @@ export class Proxy {
       .end('ok\n');
   }
 
-  /** An upgrade is gated like a page and tunnelled to `/bus` or the page, with the same rewrite. */
+  /** An upgrade is tunnelled to `/bus` or the page, with the same rewrite. `/bus` is not gated by the
+   *  page access token: nodes authenticate at the bus with their own token in the query. */
   private upgrade(req: IncomingMessage, socket: Socket, head: Buffer): void {
-    if (!this.allowed(req)) {
+    const path = (req.url ?? '/').split('?')[0] ?? '/';
+    if (path !== '/bus' && !this.allowed(req)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\n');
       return;
     }
-    const path = (req.url ?? '/').split('?')[0] ?? '/';
     this.tunnel(
       req,
       socket,

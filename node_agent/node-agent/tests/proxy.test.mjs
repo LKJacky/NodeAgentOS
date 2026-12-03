@@ -288,28 +288,31 @@ test('/events is piped, not buffered', async (t) => {
   );
 });
 
-test('/bus upgrades are tunnelled with the cookie, refused without it', async (t) => {
+test('/bus upgrades bypass the page gate and carry their own bus token', async (t) => {
   const { proxy, stack } = await door(t);
 
-  const denied = await rawSocket(proxy);
-  denied.send('GET /bus HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n');
-  assert.match(await denied.until((all) => all.includes('\r\n\r\n')), /^HTTP\/1\.1 401/);
-  denied.socket.destroy();
-  assert.deepEqual(stack.seen, [], 'an unauthenticated upgrade reached the stack');
+  const node = await rawSocket(proxy);
+  node.send(
+    'GET /bus?token=bus-token HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n',
+  );
+  assert.match(await node.until((all) => all.includes('\r\n\r\n')), /^HTTP\/1\.1 101/);
+  node.send('ping');
+  assert.match(await node.until((all) => all.includes('ping')), /\r\n\r\nping$/);
+  node.socket.destroy();
 
-  const allowed = await rawSocket(proxy);
-  allowed.send(
+  const page = await rawSocket(proxy);
+  page.send(
     'GET /bus HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: Upgrade\r\n' +
       'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n' +
       `cookie: ${COOKIE}\r\n\r\n`,
   );
-  assert.match(await allowed.until((all) => all.includes('\r\n\r\n')), /^HTTP\/1\.1 101/);
-  allowed.send('ping');
-  assert.match(await allowed.until((all) => all.includes('ping')), /\r\n\r\nping$/);
-  allowed.socket.destroy();
+  assert.match(await page.until((all) => all.includes('\r\n\r\n')), /^HTTP\/1\.1 101/);
+  page.socket.destroy();
 
-  assert.equal(stack.seen.length, 1, 'the upgrade was not forwarded exactly once');
-  assert.equal(stack.seen[0].headers.cookie, undefined, 'the cookie was forwarded upstream');
+  assert.equal(stack.seen.length, 2, 'a /bus upgrade was not forwarded exactly once');
+  assert.equal(stack.seen[0].url, '/bus?token=bus-token');
+  assert.equal(stack.seen[0].headers.cookie, undefined, 'the node token was not left to the bus');
+  assert.equal(stack.seen[1].headers.cookie, undefined, 'the page cookie was forwarded upstream');
 });
 
 test('/bus goes to the bus upstream, not the page upstream', async (t) => {
