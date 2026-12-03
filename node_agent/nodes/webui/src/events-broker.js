@@ -8,6 +8,18 @@
   try { if (parent !== window && parent.location.origin === location.origin && parent.NodeAgentEventBroker) return; }
   catch { /* Unrelated/off-origin embeddings use a standalone stream. */ }
   const KIND = 'node-agent:events';
+  // crypto.randomUUID() is secure-context only; a non-localhost HTTP page must still get a broker.
+  function randomId() {
+    const c = globalThis.crypto;
+    if (typeof c?.randomUUID === 'function') return c.randomUUID();
+    const bytes = new Uint8Array(16);
+    if (typeof c?.getRandomValues === 'function') c.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
   const subscribers = new Map();
   let panels = new Set();
   let connected = false, revision = 0, epoch = 0, syncing = false, retry, delay = 1000;
@@ -118,7 +130,7 @@
     changed();
   });
   function connect(url) {
-    const id = crypto.randomUUID();
+    const id = randomId();
     const handle = { onopen: null, onmessage: null, onerror: null, close() { subscribers.delete(id); changed(); } };
     subscribers.set(id, { id, handle, feeds: window.NodeAgentEvents.pairs(url), opened: false });
     changed();

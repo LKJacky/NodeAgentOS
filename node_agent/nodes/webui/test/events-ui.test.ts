@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const CLIENT = readFileSync(new URL('../src/events-client.js', import.meta.url), 'utf8');
 const BROKER = readFileSync(new URL('../src/events-broker.js', import.meta.url), 'utf8');
 const ORIGIN = 'http://localhost:8901';
-function browser(parent?: object) {
+function browser(parent?: object, cryptoValue?: object) {
   const listeners = new Map<string, (event: any) => void>();
   const sources: any[] = [];
   let seq = 0;
@@ -14,7 +14,9 @@ function browser(parent?: object) {
     location: { href: ORIGIN + '/', origin: ORIGIN },
     URL,
     URLSearchParams,
-    crypto: { randomUUID: () => `00000000-0000-0000-0000-${String(++seq).padStart(12, '0')}` },
+    crypto: cryptoValue ?? {
+      randomUUID: () => `00000000-0000-0000-0000-${String(++seq).padStart(12, '0')}`,
+    },
     setTimeout,
     clearTimeout,
     setInterval,
@@ -45,6 +47,20 @@ function browser(parent?: object) {
 const settle = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 };
+
+test('initializes without crypto.randomUUID, as on a non-localhost HTTP page', () => {
+  const { sandbox, sources } = browser(undefined, {
+    getRandomValues: (bytes: Uint8Array) => {
+      bytes.fill(7);
+      return bytes;
+    },
+  });
+  const handle = sandbox.NodeAgentEvents.connect('/events?feed=bus:nodes');
+  assert.equal(sources.length, 1);
+  assert.match(sources[0].url, /feed=bus:nodes/);
+  handle.close();
+  assert.equal(sources[0].closed, true);
+});
 
 test('embedded panel uses postMessage, no physical EventSource, and validates parent/origin/document', () => {
   const sent: any[] = [];

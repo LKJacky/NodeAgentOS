@@ -263,6 +263,9 @@ async function main(): Promise<void> {
         // No identity in the process: the door signs one onto every request instead.
         NODE_AGENT_USER_TENANT: '',
         NODE_AGENT_WEBUI_SECRET: webuiSecret,
+        // The page is always private behind the door. Pin the bind here rather than inheriting a
+        // NODE_AGENT_WEBUI_BIND from the host shell, which must never expose the page directly.
+        NODE_AGENT_WEBUI_BIND: '127.0.0.1',
         NODE_AGENT_WEBUI_PORT: String(pagePort),
       };
     } else if (name === API_SERVER) {
@@ -329,7 +332,9 @@ async function main(): Promise<void> {
             .filter((user) => user !== '');
         },
       };
-      proxy = multiUser ? await startMultiUserProxy(multiUserOptions) : await startProxy(doorOptions);
+      proxy = multiUser
+        ? await startMultiUserProxy(multiUserOptions)
+        : await startProxy(doorOptions);
       proxyBusUrl = `${proxy.url.replace(/^http/, 'ws')}/bus`;
       console.log(`proxy: ${proxy.url}`);
       console.log(`proxy bus: ${proxyBusUrl}`);

@@ -3,7 +3,21 @@
 (() => {
   'use strict';
   const KIND = 'node-agent:events';
-  const documentId = crypto.randomUUID();
+  // crypto.randomUUID() is secure-context only. On a non-localhost HTTP page it is absent, and the
+  // top-level throw here kept every event handle from existing. randomUUID has no security role for
+  // these client ids, so fall back to getRandomValues (available in insecure contexts) or Math.random.
+  function randomId() {
+    const c = globalThis.crypto;
+    if (typeof c?.randomUUID === 'function') return c.randomUUID();
+    const bytes = new Uint8Array(16);
+    if (typeof c?.getRandomValues === 'function') c.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  const documentId = randomId();
   const handles = new Map();
   const safe = /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/;
   function pairs(url) {
@@ -49,7 +63,7 @@
     return handle;
   }
   function localTransport(tenant) {
-    const client = crypto.randomUUID();
+    const client = randomId();
     const query = new URLSearchParams({ feed: 'bus:nodes', client });
     if (tenant) query.set('tenant', tenant);
     const handle = physical(`/events?${query}`);
@@ -133,7 +147,7 @@
   function connect(url) {
     if (window.NodeAgentEventBroker) return window.NodeAgentEventBroker.connect(url);
     if (!embedded()) return physical(url);
-    const id = crypto.randomUUID();
+    const id = randomId();
     const handle = { onopen: null, onmessage: null, onerror: null, close() {
       if (!handles.delete(id)) return;
       parent.postMessage({ kind: KIND, op: 'close', id, documentId }, location.origin);
