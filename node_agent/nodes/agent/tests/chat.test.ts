@@ -443,12 +443,11 @@ test('usage adds up the reported counts and counts every call', async () => {
   }
 });
 
-// An agent had no way to say anything while it worked: `usable()` dropped its own node, so the one
-// call that answers without waiting - `chat_no_wait` - was out of reach, and a turn that wanted to
-// post progress had to end first. It is offered now, under the agent's own address, and answered in
-// this process; anything else about itself stays out (a `chat` on itself would wait for the turn
-// that is asking, a `stop` would cut it).
-test('an agent posts a line about its own work with chat_no_wait', async () => {
+// An agent has no way to give itself another turn: both chat calls are refused when they name the
+// agent that is asking. `chat` would wait for the turn in progress and `chat_no_wait` would queue a
+// fresh turn behind it (with a fresh max_steps budget); `interpret` is refused too, so no chat call
+// on itself is a special case.
+test('an agent cannot chat with itself through chat or chat_no_wait', async () => {
   const agent = await startAgent({
     provider: new ToolCallProvider(
       call('run_on_node', {
@@ -461,17 +460,14 @@ test('an agent posts a line about its own work with chat_no_wait', async () => {
   try {
     const lines = (await agent.call('chat', { msg: { content: 'go' } })) as Message[];
     const answer = lines.filter((line) => line.role === 'tool').map((line) => line.content);
-    assert.match(String(answer.at(-1)), /interpreted/, 'the line went into the turn in progress');
+    assert.match(String(answer.at(-1)), /cannot chat with itself/, 'the model tool call is refused');
 
-    // The reader sees it at once: it is a line of this agent's own transcript.
     const history = (await agent.call('history', {})) as HistoryWindow;
     const posted = history.messages.filter(
       (line) => line.role === 'user' && String(line.content).includes('still reading'),
     );
-    assert.equal(posted.length, 1, 'the note is in the transcript');
-    assert.match(String(posted[0]?.content), /FROM: agent/, 'and it says it came from this agent');
+    assert.equal(posted.length, 0, 'no self-chat line reaches the transcript');
 
-    // What it may do to itself stays off the two calls that would hang or cut the turn asking, and
     // `agent` is not a way round that: naming itself is refused whether the call needs it or not.
     const self = { node: 'agent' };
     const refused = async (tool: string, toolArgs: Record<string, unknown>): Promise<string> =>
@@ -479,6 +475,16 @@ test('an agent posts a line about its own work with chat_no_wait', async () => {
     assert.match(
       await refused('chat', { msg: { content: 'and another thing' } }),
       /cannot chat with itself/,
+    );
+    assert.match(
+      await refused('chat_no_wait', { msg: { content: 'note' } }),
+      /cannot chat with itself/,
+      'the default queue priority would start a new turn with a fresh max_steps budget',
+    );
+    assert.match(
+      await refused('chat_no_wait', { msg: { content: 'note' }, priority: 'interpret' }),
+      /cannot chat with itself/,
+      'interpret is not a way round the self-chat refusal',
     );
     assert.match(
       await refused('chat_no_wait', { msg: { content: 'note' }, agent: 'agent' }),

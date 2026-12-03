@@ -16,6 +16,22 @@ import {
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
 import type { ChatReply, ChatRequest, Provider, StreamEvent, ToolSpec } from '../src/types.ts';
 
+/** A provider whose every answer is cut off by its own output cap: each request is one round. */
+class LengthProvider implements Provider {
+  requests = 0;
+
+  async chat(_request: ChatRequest): Promise<ChatReply> {
+    return { content: '' };
+  }
+
+  async *stream(_request: ChatRequest): AsyncGenerator<StreamEvent> {
+    this.requests += 1;
+    yield { type: 'content', text: 'x' };
+    yield { type: 'finish', reason: 'length' };
+    yield { type: 'end', previous_response_id: null };
+  }
+}
+
 /** A provider that never answers: a model built to be looked at, not run. */
 class QuietProvider implements Provider {
   async chat(_request: ChatRequest): Promise<ChatReply> {
@@ -194,4 +210,20 @@ test('radical forget offers read_all_tools first and empty_tool after a cut', ()
     [],
     'without read_all_tools there is nothing to offer before a cut',
   );
+});
+
+test('a continuation round spends the turn step budget like any other request', async () => {
+  const provider = new LengthProvider();
+  const model = new CachedModel(provider);
+  let spent = 0;
+  const round = await model.chatStream([], {
+    beforeRound: () => {
+      if (spent >= 2) return false;
+      spent += 1;
+      return true;
+    },
+  });
+  assert.equal(provider.requests, 2, 'the first request and one continuation were made');
+  assert.equal(spent, 2, 'both requests were charged to the turn');
+  assert.equal(round.message.finish_reason, 'length', 'the cap-cut line is what the turn keeps');
 });

@@ -351,10 +351,16 @@ export class AgentNode extends Node {
           throw new Error(`unknown settings action "${action}": use get or update`);
         }
         const running = this.family.started(target);
-        if (action === 'update' && running !== undefined) {
-          return await running.handleSettings(args);
+        if (action === 'update') {
+          const answer = running !== undefined
+            ? await running.handleSettings(args)
+            : await writeSettings(this.ctx, prefix, args);
+          console.log(
+            `agent: settings updated for ${target || '(main)'}`,
+            JSON.stringify(args),
+          );
+          return answer;
         }
-        if (action === 'update') return await writeSettings(this.ctx, prefix, args);
         return await settingsAnswer(this.ctx, prefix);
       },
       answer: async (args: ToolArgs) => {

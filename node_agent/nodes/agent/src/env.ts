@@ -404,8 +404,8 @@ export class AgentBusEnv {
     try {
       // An agent is called like every other node: the frame goes on the bus and the node answers
       // it. The one thing this family refuses is a call that would act on the agent making it -
-      // naming a sub-agent hands it a turn, naming itself would wait for the turn in progress
-      // (`chat`) or cut it (`stop`).
+      // naming a sub-agent hands it a turn, naming itself with either chat call would wait for or
+      // queue behind the turn in progress, and `stop` would cut it.
       if (node === this.host.busName && takesAgent(entry)) {
         const self = this.host.selfName ?? '';
         const named = agentNamed(passed);
@@ -415,14 +415,11 @@ export class AgentBusEnv {
               'its sub-agents',
           );
         }
-        if (
-          named === '' &&
-          self === (this.host.busName ?? '') &&
-          (tool === 'chat' || tool === 'stop')
-        ) {
+        const selfChat = tool === 'chat' || tool === 'chat_no_wait';
+        if (named === '' && self === (this.host.busName ?? '') && (selfChat || tool === 'stop')) {
           throw new Error(
-            tool === 'chat'
-              ? 'this agent cannot chat with itself: the turn would wait for the turn that is asking'
+            selfChat
+              ? 'this agent cannot chat with itself'
               : 'this agent cannot stop itself: that would cut the turn that is asking',
           );
         }

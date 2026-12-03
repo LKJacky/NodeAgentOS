@@ -1152,14 +1152,18 @@ export class AgentRuntime {
           this.#armIdleExit();
           continue;
         } else {
-          steps += 1;
+          const beforeRound = (): boolean => {
+            if (maxSteps > 0 && steps >= maxSteps) return false;
+            steps += 1;
+            return true;
+          };
 
           let error: Error | null = null;
           let ended = true;
           const controller = new AbortController();
           this.#step = { controller, tool: null };
           try {
-            ended = await this.#chatStep(controller.signal);
+            ended = await this.#chatStep(controller.signal, beforeRound);
           } catch (caught) {
             error = caught instanceof Error ? caught : new Error(String(caught));
             ended = true;
@@ -1274,12 +1278,12 @@ export class AgentRuntime {
   }
 
   /** One model round, then the tools it asked for. A stopped round keeps its partial answer. */
-  async #chatStep(signal: AbortSignal): Promise<boolean> {
+  async #chatStep(signal: AbortSignal, beforeRound?: () => boolean): Promise<boolean> {
     const started = Date.now();
     const model = await this.#ensureModel();
     const tools = this.env?.tools ?? [];
     agentLog('debug', 'step.start', { agent: this.name, tools: tools.length });
-    const { message, canceled: streamed } = await this.#runRound(model, tools, signal);
+    const { message, canceled: streamed } = await this.#runRound(model, tools, signal, beforeRound);
     agentLog('debug', 'step.end', {
       agent: this.name,
       canceled: streamed,
@@ -1341,10 +1345,11 @@ export class AgentRuntime {
     model: CachedModel,
     tools: readonly ToolSpec[],
     signal: AbortSignal,
+    beforeRound?: () => boolean,
   ): Promise<{ message: Message; canceled: boolean }> {
     let round: { message: Message; canceled: boolean };
     try {
-      round = await model.chatStream(tools, { signal });
+      round = await model.chatStream(tools, { signal, beforeRound });
     } catch (error) {
       this.#endStream(signal.aborted);
       throw error;

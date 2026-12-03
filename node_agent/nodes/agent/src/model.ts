@@ -335,13 +335,19 @@ export class CachedModel {
    *  ask is used up -- the caller's own round cap, not this one, stops a model that will not stop. */
   async chatStream(
     tools: readonly ToolSpec[],
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; beforeRound?: () => boolean } = {},
   ): Promise<RoundResult> {
+    // The caller's cap counts every request, including the continuation rounds this method asks
+    // for itself. The first request spends one too; the runtime only gets here with budget left.
+    if (options.beforeRound !== undefined && !options.beforeRound()) {
+      throw new Error('no model round left in this turn');
+    }
     let round = await this.#round(tools, options);
     for (let left = MAX_CONTINUE; left > 0; left -= 1) {
       const { message, canceled } = round;
       if (canceled || message.finish_reason !== 'length') return round;
       if ((message.tool_calls?.length ?? 0) > 0) return round; // the call is written; let it run
+      if (options.beforeRound !== undefined && !options.beforeRound()) return round;
       await this.pushMessages([CONTINUE_MESSAGE]);
       round = await this.#round(tools, options);
     }
