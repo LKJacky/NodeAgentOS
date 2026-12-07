@@ -74,6 +74,11 @@ function envStrings(env: Env | undefined): Record<string, string> {
   return out;
 }
 
+/** The message of an error, whatever it was thrown as. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function tail(text: string, limit = 1200): string {
   return text.length <= limit ? text : text.slice(-limit);
 }
@@ -667,11 +672,26 @@ export class LocalRuntime implements Runtime {
     // with "the user was destroyed" and closes its nodes' links in order. Dropping only the table
     // entry here left that to the sockets, whose close path reports every pending call as a node
     // that "left before answering" -- which reads like a crash and is not one.
-    if (this.busRecord !== undefined) this.busRecord.bus.destroyUser(this.busId(user));
+    // A throwing teardown must not skip the home removal below: the space is unusable now, and
+    // leaving the directory behind is how the runtime silently fills with dead users.
+    if (this.busRecord !== undefined) {
+      try {
+        this.busRecord.bus.destroyUser(this.busId(user));
+      } catch (error) {
+        console.warn(`node-agent: bus could not destroy user ${user}: ${errorText(error)}`);
+      }
+    }
     // `sessions()` and the multi-user proxy's /user page read this set, not the bus table: a user
     // left here would keep appearing after its space and home were gone.
     this.knownUsers.delete(user);
-    await rm(dir, { recursive: true, force: true });
+    // One attempt, no retry: a home that outlives its user is a leak, so a failure is worth
+    // saying out loud rather than swallowing -- a leak nobody can see is how the runtime once
+    // reached 1,526 user directories.
+    try {
+      await rm(dir, { recursive: true, force: true });
+    } catch (error) {
+      console.warn(`node-agent: could not remove ${dir} for ${user}: ${errorText(error)}`);
+    }
   }
 
   async connect(user: string, node: string, options: NodeOptions = {}): Promise<NodeHandle> {

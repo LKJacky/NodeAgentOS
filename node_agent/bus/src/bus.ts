@@ -868,13 +868,20 @@ class Connection {
     }
 
     if (!this.acceptsTenant(frame)) return this.refuse(frame, 'invalid tenant');
-    let user: User;
+    let user: User | undefined;
     try {
       user = this.userOf(frame);
     } catch (error) {
       // The tenant quota is full: the frame is refused, and the connection stays up for the space it
       // already has.
       return this.result(frame, { ok: false, error: said(error) });
+    }
+    if (user === undefined) {
+      // The user was destroyed while this frame was in flight. Dropping the frame is right:
+      // recreating the space would leak it, and answering a call for a dead space helps nobody.
+      if (frame.type === 'call')
+        return this.result(frame, { ok: false, error: 'no such user' });
+      return;
     }
     switch (frame.type) {
       case 'call':
@@ -916,9 +923,12 @@ class Connection {
   }
 
   /** Private connections are permanently bound to their owner, regardless of frame content. */
-  private userOf(frame: Envelope): User {
+  private userOf(frame: Envelope): User | undefined {
     const id = this.node?.tenantId ?? (frame.tenantId === '*' ? SERVICE_TENANT : frame.tenantId);
-    return this.bus.user(id, true)!;
+    // A late frame from a user that has just been destroyed must not recreate its space: every
+    // ordinary frame used to create one on demand, so a result/event arriving after destroy_user
+    // left an empty user behind, and enough of them exhausted the quota.
+    return this.bus.user(id);
   }
 
   private onClose(): void {
