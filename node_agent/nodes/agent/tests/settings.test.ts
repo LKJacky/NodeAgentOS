@@ -159,7 +159,7 @@ test('a save writes the fields it was given and leaves the others alone', async 
 
     // A whole settings object comes back, whether or not the caller asked for one field.
     assert.equal(Object.keys(second.settings).length, Object.keys(DEFAULT_SETTINGS).length);
-    assert.equal(Object.keys(second.settings).length, 13, 'thirteen fields, and no more');
+    assert.equal(Object.keys(second.settings).length, 14, 'fourteen fields, and no more');
   } finally {
     await agent.stop();
   }

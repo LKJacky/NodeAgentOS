@@ -18,12 +18,27 @@ test('an entry is written, read in slices, searched, and numbered across restart
   const whole = await cache.read(id);
   assert.equal(whole?.text, text);
   assert.deepEqual([whole?.total, whole?.start, whole?.length], [text.length, 0, text.length]);
-  const slice = await cache.read(id, 6, 4);
-  assert.equal(slice?.text, 'beta');
-  assert.deepEqual([slice?.total, slice?.start, slice?.length], [text.length, 6, 4]);
+  // A read is one page, and the page size is the cache's own: six characters here, so the
+  // entry is cut into four pages and the second one starts at 6.
+  cache.setPageSize(6);
+  const slice = await cache.read(id, 1);
+  assert.equal(slice?.text, 'beta g');
+  assert.deepEqual(
+    [slice?.total, slice?.start, slice?.length, slice?.page, slice?.pages],
+    [text.length, 6, 6, 1, 4],
+  );
+  // Past the last page is empty, not an error: the caller is simply done.
+  assert.equal((await cache.read(id, 9))?.text, '');
+  // A read may span pages, and "start" is a page number, not a character offset.
+  const span = await cache.read(id, 1, 2);
+  assert.equal(span?.text, 'beta gamma d');
+  assert.deepEqual([span?.start, span?.length, span?.page], [6, 12, 1]);
+  await assert.rejects(() => cache.read(id, -1), /start must be a whole page number/);
+  await assert.rejects(() => cache.read(id, 0, 0), /length must be a whole number of pages/);
+  cache.setPageSize(8_192);
   assert.deepEqual(await cache.ids(), [1]);
   const matches = await cache.search(id, 'beta', 2);
-  assert.deepEqual(matches, [{ entry: 1, position: 6, text: 'a beta g' }]);
+  assert.deepEqual(matches, [{ entry: 1, position: 6, page: 0, endPage: 0, text: 'a beta g' }]);
   await assert.rejects(() => cache.search(id, '(', 2), /not a valid regular expression/);
 
   // A second process continues the numbering rather than reusing it.
@@ -67,6 +82,10 @@ test('a trimmed line keeps its whole text in the cache and says where', async ()
       kept,
       /<warning>Inputted Context is too long over the maximum allowed length of 40/,
     );
+    // The warning says how many pages the entry is, so the model knows how much there is to
+    // read before it asks for the first page.
+    assert.match(kept, /the whole text \(1 page\) is in cache entry \d+/);
+    assert.match(kept, /A page is 1000 characters and read_cache carries at most 1 page per call/);
     const at = /cache entry (\d+)/.exec(kept);
     assert.ok(at !== null, 'the warning names the entry');
     assert.equal((await runtime.cache.read(Number(at[1])))?.text, long, 'nothing was thrown away');
@@ -87,22 +106,48 @@ test('the read_cache and search_cache tools answer the model', async () => {
       type: 'function',
       function: {
         name: 'read_cache',
-        arguments: JSON.stringify({ entry: id, start: 0, length: 6 }),
+        arguments: JSON.stringify({ entry: id }),
       },
     });
     assert.equal(
       read,
-      'cache entry 1: 20 characters in total; this read covers 0..6 (6 characters); ' +
-        'read on with start: 6\n\nneedle',
+      'cache entry 1: 1 page; this read covers pages 0..0; ' +
+        'that is the last page\n\nneedle in a haystack',
     );
+    // The next page is asked for by number, and the tool says whether another one follows.
+    runtime.cache.setPageSize(6);
+    const second = await runtime.env?.execute({
+      id: 'call_1b',
+      type: 'function',
+      function: {
+        name: 'read_cache',
+        arguments: JSON.stringify({ entry: id, start: 1, length: 1 }),
+      },
+    });
+    assert.equal(
+      second,
+      'cache entry 1: 4 pages; this read covers pages 1..1; ' + 'read on with start: 2\n\n in a ',
+    );
+    runtime.cache.setPageSize(8_192);
     const searched = await runtime.env?.execute({
       id: 'call_2',
       type: 'function',
       function: { name: 'search_cache', arguments: JSON.stringify({ entry: id, pattern: 'hay' }) },
     });
     assert.deepEqual(JSON.parse(String(searched)), [
-      { entry: id, position: 12, text: 'needle in a haystack' },
+      { entry: id, position: 12, page: 0, endPage: 0, text: 'needle in a haystack' },
     ]);
+    // With a smaller page, a match found late in the text says which page to read.
+    runtime.cache.setPageSize(6);
+    const paged = await runtime.env?.execute({
+      id: 'call_2b',
+      type: 'function',
+      function: { name: 'search_cache', arguments: JSON.stringify({ entry: id, pattern: 'hay' }) },
+    });
+    assert.deepEqual(JSON.parse(String(paged)), [
+      { entry: id, position: 12, page: 2, endPage: 2, text: 'needle in a haystack' },
+    ]);
+    runtime.cache.setPageSize(8_192);
     const none = await runtime.env?.execute({
       id: 'call_3',
       type: 'function',

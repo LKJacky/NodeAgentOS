@@ -15,10 +15,25 @@ export const CACHE_UNIT = 'cache';
  *  agent's `cacheSize` setting names another number. */
 export const DEFAULT_CACHE_SIZE = 500;
 
+/** How many characters one page holds when the agent's `cachePageSize` setting names no other
+ *  number. Small enough that one page is a comfortable answer to hand a model in one go. */
+export const DEFAULT_CACHE_PAGE_SIZE = 1_000;
+
 /** How long one regex search may run before it is stopped, in milliseconds. */
 export const SEARCH_TIMEOUT_MS = Number(process.env.NODE_AGENT_CACHE_SEARCH_TIMEOUT ?? '1') * 1000;
 
-export type CacheMatch = { entry: number; position: number; text: string };
+/** One match: where it is in the entry, which page that is, and the text around it. */
+export type CacheMatch = {
+  entry: number;
+  /** Where the match starts, in characters from the start of the entry. */
+  position: number;
+  /** Which page the match starts on, counting from 0. */
+  page: number;
+  /** Which page the match ends on: the same as `page` unless it crosses a page break. */
+  endPage: number;
+  /** The match with `context` characters on each side. */
+  text: string;
+};
 
 /** The history node's surface, as this package uses it. A bus without history makes a cache that
  *  holds nothing but still answers, which is what a deployment with no history node gets. */
@@ -45,6 +60,10 @@ export interface CacheSlice {
   start: number;
   /** Characters in the slice. */
   length: number;
+  /** Which page this read starts on, counting from 0. */
+  page: number;
+  /** How many pages the whole entry holds (at least 1). */
+  pages: number;
 }
 
 /** `text` from `start` to `end`, never cut between the two halves of a surrogate pair: an edge that
@@ -93,7 +112,7 @@ parentPort.on('message', ({ text, pattern, context }) => {
     while (from <= text.length && matcher.find(from)) {
       const at = matcher.start();
       const end = matcher.end();
-      matches.push({ position: at, text: windowOf(text, at - context, end + context) });
+      matches.push({ position: at, length: end - at, text: windowOf(text, at - context, end + context) });
       from = end > at ? end : at + 1;
     }
     parentPort.postMessage({ matches });
@@ -110,12 +129,15 @@ async function searchInThread(
   context: number,
   timeoutMs: number,
   id: number,
-): Promise<CacheMatch[]> {
+): Promise<{ entry: number; position: number; length: number; text: string }[]> {
   const worker = new Worker(SEARCH_WORKER, { eval: true, workerData: { re2js: RE2JS_PATH } });
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const answer = await Promise.race([
-      new Promise<{ matches?: Omit<CacheMatch, 'entry'>[]; error?: string }>((resolve, reject) => {
+      new Promise<{
+        matches?: { position: number; length: number; text: string }[];
+        error?: string;
+      }>((resolve, reject) => {
         worker.once('message', resolve);
         worker.once('error', (error: unknown) =>
           reject(error instanceof Error ? error : new Error(String(error))),
@@ -147,6 +169,9 @@ export class Cache {
   /** How many entries are kept. Not readonly: a saved `cacheSize` is put in force on a cache that was
    *  already built (`setMaxSize`). */
   #maxSize: number;
+  /** Characters one page holds. Not readonly: a saved `cachePageSize` is put in force on a cache
+   *  that was already built (`setPageSize`). */
+  #pageSize: number;
   #scope: BindingScope | null;
   #prefix: string;
   /** How many texts have ever been added: the number `add` returned for the last one. */
@@ -158,9 +183,14 @@ export class Cache {
     scope: BindingScope | null = null,
     prefix = '',
     log: (line: string) => void = (line) => console.error(line),
+    pageSize: number = DEFAULT_CACHE_PAGE_SIZE,
   ) {
     if (maxSize < 1) throw new Error('cache size must be at least 1');
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
+      throw new Error('cache page size must be a whole number of at least 1');
+    }
     this.#maxSize = maxSize;
+    this.#pageSize = pageSize;
     this.#scope = scope;
     this.#prefix = prefix;
     this.#log = log;
@@ -169,6 +199,37 @@ export class Cache {
   /** How many entries this cache keeps now. */
   get maxSize(): number {
     return this.#maxSize;
+  }
+
+  /** How many characters one page holds now. */
+  get pageSize(): number {
+    return this.#pageSize;
+  }
+
+  /** How many pages a text of `length` characters is cut into: at least one, the empty text
+   *  included, so a caller can say "1 page" without a special case. */
+  pagesOf(length: number): number {
+    return Math.max(1, Math.ceil(length / this.#pageSize));
+  }
+
+  /** Which page a character offset falls on, counting from 0. */
+  pageOf(offset: number): number {
+    return Math.floor(offset / this.#pageSize);
+  }
+
+  /** How many pages one answer of `budget` characters can carry, never less than one: a page
+   *  too big for the budget is the one case a caller has to cut itself. */
+  pagesPerRead(budget: number): number {
+    return Math.max(1, Math.floor(budget / this.#pageSize));
+  }
+
+  /** Put a new page size in force: the cache cuts every entry into pages of this size from the
+   *  next read on. The runtime calls this when an operator saves `cachePageSize`. */
+  setPageSize(pageSize: number): void {
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
+      throw new Error('cache page size must be a whole number of at least 1');
+    }
+    this.#pageSize = pageSize;
   }
 
   /** Put a new cap in force, letting go of what is already past it. The runtime calls this when an
@@ -227,17 +288,31 @@ export class Cache {
     return id;
   }
 
-  /** The slice `start ... start+length` of entry `id` (`length === null`: through the end), with
-   *  the entry's whole length and the window it covers. `null` means history does not hold that
-   *  entry. */
-  async read(id: number, start = 0, length: number | null = null): Promise<CacheSlice | null> {
+  /** Page `page` of entry `id`, counting from 0, with the entry's whole length and how many pages
+   *  it holds. A read never names a character offset: the caller asks for the next page, and the
+   *  page size is one setting for the whole agent, so two readers of the same entry cut it the
+   *  same way. A page past the end is empty rather than an error. `null` means history does not
+   *  hold that entry. */
+  async read(id: number, start = 0, length = 1): Promise<CacheSlice | null> {
     const text = await this.#loadEntry(id);
     if (text === null) return null;
-    if (start < 0 || (length !== null && length < 0)) {
-      throw new Error('start and length must not be negative');
+    if (!Number.isSafeInteger(start) || start < 0) {
+      throw new Error('start must be a whole page number of at least 0');
     }
-    const slice = length === null ? text.slice(start) : text.slice(start, start + length);
-    return { text: slice, total: text.length, start, length: slice.length };
+    if (!Number.isSafeInteger(length) || length < 1) {
+      throw new Error('length must be a whole number of pages of at least 1');
+    }
+    const pages = this.pagesOf(text.length);
+    const from = start * this.#pageSize;
+    const slice = text.slice(from, from + length * this.#pageSize);
+    return {
+      text: slice,
+      total: text.length,
+      start: from,
+      length: slice.length,
+      page: start,
+      pages,
+    };
   }
 
   /** Find `pattern` (an RE2-syntax regular expression, via `re2js`) in entry `id`, with `context`
@@ -263,9 +338,18 @@ export class Cache {
         `pattern is not a valid regular expression: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const slice = await this.read(id);
-    if (slice === null) return [];
-    return await searchInThread(slice.text, pattern, context, timeoutMs, id);
+    const text = await this.#loadEntry(id);
+    if (text === null) return [];
+    const found = await searchInThread(text, pattern, context, timeoutMs, id);
+    // The page numbers are the cache's own arithmetic, so a model that found a match here can
+    // ask for that page with read_cache rather than guessing an offset.
+    return found.map((match) => ({
+      entry: match.entry,
+      position: match.position,
+      page: this.pageOf(match.position),
+      endPage: this.pageOf(match.position + Math.max(1, match.length) - 1),
+      text: match.text,
+    }));
   }
 
   async delete(id: number): Promise<void> {

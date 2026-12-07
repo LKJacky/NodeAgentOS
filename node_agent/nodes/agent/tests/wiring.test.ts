@@ -151,6 +151,7 @@ test('the settings defaults are the numbers the model and the cache were already
       'allowAskUser',
       'allowSearchCache',
       'allowSpawn',
+      'cachePageSize',
       'cacheSize',
       'compressionNotice',
       'compressionThreshold',

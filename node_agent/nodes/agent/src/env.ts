@@ -120,9 +120,6 @@ export interface EnvHost {
   readonly selfName?: string;
   readonly bus: BindingScope;
   readonly cache: Cache;
-  /** How many characters a `read_cache` call reads when it names no `length`: the agent's own
-   *  maxInputLengthPerTurn, the length one line is trimmed at. */
-  defaultReadLength?(): number;
   /** Put a question in front of the reader and wait; answers the tool's text. */
   ask(callId: string | undefined, args: Record<string, unknown>): Promise<string>;
   /** Start / stop a sub-agent; a host that cannot is why the tools are not offered. */
@@ -433,31 +430,37 @@ export class AgentBusEnv {
 
   async readCache(args: Record<string, unknown>): Promise<string> {
     const entry = args.entry;
+    // `start` is the first page to read, `length` how many pages from it: one unless asked.
     const start = args.start ?? 0;
-    const length = args.length ?? this.host.defaultReadLength?.() ?? null;
+    const length = args.length ?? 1;
     if (entry === undefined || entry === null) {
       return 'entry is required: the cache warning names the number to read';
     }
     if (typeof entry !== 'number' || !Number.isSafeInteger(entry)) {
       return 'entry must be an integer, the number the cache warning named';
     }
-    if (typeof start !== 'number' || !Number.isSafeInteger(start)) {
-      return 'start must be an integer offset into the text';
+    if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) {
+      return 'start must be a whole page number of at least 0 (the first page is 0)';
     }
-    if (length !== null && (typeof length !== 'number' || !Number.isSafeInteger(length))) {
-      return 'length must be an integer, or left out to read maxInputLengthPerTurn characters';
+    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 1) {
+      return 'length must be a whole number of pages of at least 1';
     }
-    const slice = await this.host.cache.read(entry, start, length as number | null);
+    const slice = await this.host.cache.read(entry, start, length);
     if (slice === null) {
       return `no cache entry ${entry}: it was never added or has already left the cache`;
     }
-    // Where this read sits in the whole entry, then the text: a model reading a long text a page at
-    // a time cannot tell from the page alone whether there is more, or where it is.
-    const end = slice.start + slice.length;
-    const rest = end < slice.total ? `; read on with start: ${end}` : '; that is the end';
+    // Where these pages sit in the whole entry, then the text: a model reading a long text a
+    // page at a time cannot tell from the pages alone whether there is more, or where it is.
+    const pages = `${slice.pages} page${slice.pages === 1 ? '' : 's'}`;
+    const readPages = this.host.cache.pagesOf(slice.length);
+    const lastPage = slice.page + readPages - 1;
+    const rest =
+      lastPage + 1 < slice.pages
+        ? `; read on with start: ${lastPage + 1}`
+        : '; that is the last page';
     return (
-      `cache entry ${entry}: ${slice.total} characters in total; this read covers ` +
-      `${slice.start}..${end} (${slice.length} characters)${rest}
+      `cache entry ${entry}: ${pages}; this read covers pages ${slice.page}..${lastPage}` +
+      `${rest}
 
 ${slice.text}`
     );

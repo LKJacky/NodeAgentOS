@@ -115,6 +115,8 @@ export type RuntimeOptions = {
   readonly allowSpawn?: boolean;
   readonly maxAgents?: number;
   readonly cacheSize?: number;
+  /** Characters one `read_cache` page holds; the agent's own setting is laid over it. */
+  readonly cachePageSize?: number;
   readonly maxInputPerTurn?: number;
   readonly compressionThreshold?: number;
   readonly compressionTokens?: number;
@@ -400,7 +402,6 @@ export class AgentRuntime {
         selfName: this.name,
         bus,
         cache: this.cache,
-        defaultReadLength: () => this.#maxInput(),
         ask: (callId, args) => this.ask(callId, args),
         spawnAgent: (name, icon, provider) => this.group.spawnAgent(name, icon, provider),
         destroyAgent: (name) => this.group.destroyAgent(name),
@@ -779,6 +780,7 @@ export class AgentRuntime {
       // it is still the fallback, and a saved value is laid over it.
       cacheSize:
         this.options.cacheSize ?? envNumber('NODE_AGENT_CACHE_SIZE') ?? DEFAULT_SETTINGS.cacheSize,
+      cachePageSize: this.options.cachePageSize ?? DEFAULT_SETTINGS.cachePageSize,
       max_steps: this.options.max_steps ?? DEFAULT_SETTINGS.max_steps,
       // The switches default to what an agent could do before they existed. What an embedder passed
       // is the floor: a runtime told it may not spawn cannot turn that back on from its page.
@@ -822,6 +824,8 @@ export class AgentRuntime {
   async applyRuntimeSettings(propagate = true): Promise<void> {
     const settings = this.settings;
     if (this.cache.maxSize !== settings.cacheSize) await this.cache.setMaxSize(settings.cacheSize);
+    if (this.cache.pageSize !== settings.cachePageSize)
+      this.cache.setPageSize(settings.cachePageSize);
     if (this.model !== null) {
       this.model.setCompression(settings.compressionThreshold, settings.compressionTokens);
       this.model.setMaxCompletionTokens(
@@ -1399,10 +1403,16 @@ export class AgentRuntime {
     if (length <= maxLength) return text;
     const keep = Math.max(0, Math.floor(maxLength / 2));
     const entry = await this.cache.add(text);
+    // How many pages the entry is: the unit read_cache reads it back in, so the model knows how
+    // much of it there is before it asks for the first one.
+    const pages = this.cache.pagesOf(length);
+    const perRead = this.cache.pagesPerRead(maxLength);
     const warning =
       `<warning>Inputted Context is too long over the maximum allowed length of ${maxLength} ` +
-      `characters. Therefore it has been trimmed; the whole text (${length} characters) is in cache entry ${entry} ` +
-      '(read it with read_cache).</warning>';
+      `characters. Therefore it has been trimmed; the whole text (${pages} ` +
+      `page${pages === 1 ? '' : 's'}) is in cache entry ${entry}. A page is ` +
+      `${this.cache.pageSize} characters and read_cache carries at most ${perRead} ` +
+      `page${perRead === 1 ? '' : 's'} per call (read it with read_cache).</warning>`;
     return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
   }
 

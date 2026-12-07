@@ -178,6 +178,7 @@ export class AgentFamily {
             compressionThreshold: this.options.compressionThreshold,
             compressionTokens: this.options.compressionTokens,
             cacheSize: this.main.cache.maxSize,
+            cachePageSize: this.main.cache.pageSize,
             idleDestroyMs: this.options.idleDestroyMs,
             allowAskUser: false,
             allowSpawn: false,

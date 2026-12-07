@@ -12,21 +12,19 @@ export const CACHE_TOOLS: ToolSpec[] = [
       description:
         'Read the cache of long inputs that were trimmed before they reached you. Without an entry it ' +
         "lists what is held, newest first, with each text's length and its head. With an entry it " +
-        'returns the slice `start ... start+length` of that text, saying how long the whole entry is ' +
-        'and which window this read covers.',
+        'returns pages `start ... start+length-1` of that text, saying how long the whole entry is, ' +
+        'how many pages it holds and whether there are more.',
       parameters: {
         type: 'object',
         properties: {
           entry: { type: 'integer', description: 'the entry number the warning named' },
           start: {
             type: 'integer',
-            description: 'where in the text to start (optional, default 0)',
+            description: 'the first page to read, counting from 0 (optional, default 0)',
           },
           length: {
             type: 'integer',
-            description:
-              'how many characters to return (optional, default: the maxInputLengthPerTurn the ' +
-              'text was trimmed at)',
+            description: 'how many pages to read from `start` (optional, default 1)',
           },
         },
         required: ['entry'],
@@ -39,8 +37,8 @@ export const CACHE_TOOLS: ToolSpec[] = [
       name: 'search_cache',
       description:
         'Search one cache entry for a regular expression (RE2 syntax: linear time, so no ' +
-        "backreferences or lookaround). Returns each match's character position and the matching " +
-        'text with up to `context` characters on each side.',
+        "backreferences or lookaround). Returns each match's character position, the page it is " +
+        'on and the matching text with up to `context` characters on each side.',
       parameters: {
         type: 'object',
         properties: {

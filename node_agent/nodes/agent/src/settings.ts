@@ -11,7 +11,7 @@
 //   the others;
 // - a value read back from history is checked exactly like one a caller sent, so a unit written by
 //   hand, or by an older release, cannot put the agent in a state its own validation refuses.
-import { DEFAULT_CACHE_SIZE } from './cache.js';
+import { DEFAULT_CACHE_PAGE_SIZE, DEFAULT_CACHE_SIZE } from './cache.js';
 import { COMPRESSION_NOTICE, COMPRESSION_THRESHOLD, COMPRESSION_TOKENS } from './model.js';
 
 /** The history unit one agent's settings live in. The runtime prefixes it for a sub-agent, so one
@@ -34,6 +34,8 @@ export type AgentSettings = {
   compressionTokens: number;
   /** How many long texts the cache keeps: one more than this deletes the oldest entry. */
   cacheSize: number;
+  /** How many characters one `read_cache` page holds: the unit a read is cut in. */
+  cachePageSize: number;
   /** How many model/tool rounds one turn may take, or 0 for no limit. */
   max_steps: number;
   /** How many tokens one round may answer with, or 0 for the model server's own default. */
@@ -64,6 +66,7 @@ export type SettingsPatch = {
   compressionThreshold?: number;
   compressionTokens?: number;
   cacheSize?: number;
+  cachePageSize?: number;
   max_steps?: number;
   maxCompletionTokens?: number;
   compressionNotice?: string;
@@ -84,6 +87,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   compressionThreshold: COMPRESSION_THRESHOLD,
   compressionTokens: COMPRESSION_TOKENS,
   cacheSize: DEFAULT_CACHE_SIZE,
+  cachePageSize: DEFAULT_CACHE_PAGE_SIZE,
   // 0 is "no cap of our own": the server's default answers, which is what every release before
   // this setting did.
   max_steps: 0,
@@ -107,6 +111,7 @@ const NUMBERS: Record<string, { min: number; max: number }> = {
   compressionThreshold: { min: 0, max: 1_000_000 },
   compressionTokens: { min: 256, max: 262_144 },
   cacheSize: { min: 1, max: 10_000 },
+  cachePageSize: { min: 256, max: 1_000_000 },
   maxCompletionTokens: { min: 0, max: 1_000_000 },
 };
 
@@ -138,6 +143,7 @@ export const SETTINGS_NAMES: readonly string[] = [
   'compressionThreshold',
   'compressionTokens',
   'cacheSize',
+  'cachePageSize',
   'max_steps',
   'maxCompletionTokens',
   'compressionNotice',
@@ -194,6 +200,7 @@ function putNumber(
     | 'compressionThreshold'
     | 'compressionTokens'
     | 'cacheSize'
+    | 'cachePageSize'
     | 'max_steps'
     | 'maxCompletionTokens',
   value: number,
@@ -207,6 +214,7 @@ const PLAIN_NUMBERS = [
   'compressionThreshold',
   'compressionTokens',
   'cacheSize',
+  'cachePageSize',
   'max_steps',
   'maxCompletionTokens',
 ] as const;
@@ -276,6 +284,7 @@ export function effectiveSettings(base: AgentSettings, stored: SettingsPatch): A
     compressionThreshold: stored.compressionThreshold ?? base.compressionThreshold,
     compressionTokens: stored.compressionTokens ?? base.compressionTokens,
     cacheSize: stored.cacheSize ?? base.cacheSize,
+    cachePageSize: stored.cachePageSize ?? base.cachePageSize,
     max_steps: stored.max_steps ?? base.max_steps,
     maxCompletionTokens: stored.maxCompletionTokens ?? base.maxCompletionTokens,
     compressionNotice: stored.compressionNotice ?? base.compressionNotice,

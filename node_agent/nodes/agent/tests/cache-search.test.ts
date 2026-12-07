@@ -23,7 +23,14 @@ function referenceSearch(text: string, pattern: string, context: number): CacheM
   };
   return [...text.matchAll(new RegExp(pattern, 'g'))].map((match) => {
     const at = match.index ?? 0;
-    return { entry: 0, position: at, text: windowOf(at - context, at + match[0].length + context) };
+    // These texts fit one page of the default size, so a match is always on page 0.
+    return {
+      entry: 0,
+      position: at,
+      page: 0,
+      endPage: 0,
+      text: windowOf(at - context, at + match[0].length + context),
+    };
   });
 }
 
