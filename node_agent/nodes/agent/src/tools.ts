@@ -12,19 +12,19 @@ export const CACHE_TOOLS: ToolSpec[] = [
       description:
         'Read the cache of long inputs that were trimmed before they reached you. Without an entry it ' +
         "lists what is held, newest first, with each text's length and its head. With an entry it " +
-        'returns pages `start ... start+length-1` of that text, saying how long the whole entry is, ' +
-        'how many pages it holds and whether there are more.',
+        'returns pages `start_page ... start_page+num_pages-1` of that text, saying how long the ' +
+        'whole entry is, how many pages it holds and whether there are more.',
       parameters: {
         type: 'object',
         properties: {
           entry: { type: 'integer', description: 'the entry number the warning named' },
-          start: {
+          start_page: {
             type: 'integer',
             description: 'the first page to read, counting from 0 (optional, default 0)',
           },
-          length: {
+          num_pages: {
             type: 'integer',
-            description: 'how many pages to read from `start` (optional, default 1)',
+            description: 'how many pages to read from `start_page` (optional, default 1)',
           },
         },
         required: ['entry'],

@@ -517,9 +517,9 @@ export class AgentBusEnv {
 
   async readCache(args: Record<string, unknown>): Promise<string> {
     const entry = args.entry;
-    // `start` is the first page to read, `length` how many pages from it: one unless asked.
-    const start = args.start ?? 0;
-    const length = args.length ?? 1;
+    // `start_page` is the first page to read, `num_pages` how many from it: one unless asked.
+    const start = args.start_page ?? 0;
+    const length = args.num_pages ?? 1;
     if (entry === undefined || entry === null) {
       return 'entry is required: the cache warning names the number to read';
     }
@@ -527,10 +527,10 @@ export class AgentBusEnv {
       return 'entry must be an integer, the number the cache warning named';
     }
     if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) {
-      return 'start must be a whole page number of at least 0 (the first page is 0)';
+      return 'start_page must be a whole page number of at least 0 (the first page is 0)';
     }
     if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 1) {
-      return 'length must be a whole number of pages of at least 1';
+      return 'num_pages must be a whole number of pages of at least 1';
     }
     const slice = await this.host.cache.read(entry, start, length);
     if (slice === null) {
@@ -543,7 +543,7 @@ export class AgentBusEnv {
     const lastPage = slice.page + readPages - 1;
     const rest =
       lastPage + 1 < slice.pages
-        ? `; read on with start: ${lastPage + 1}`
+        ? `; read on with start_page: ${lastPage + 1}`
         : '; that is the last page';
     return (
       `cache entry ${entry}: ${pages}; this read covers pages ${slice.page}..${lastPage}` +

@@ -121,12 +121,12 @@ test('the read_cache and search_cache tools answer the model', async () => {
       type: 'function',
       function: {
         name: 'read_cache',
-        arguments: JSON.stringify({ entry: id, start: 1, length: 1 }),
+        arguments: JSON.stringify({ entry: id, start_page: 1, num_pages: 1 }),
       },
     });
     assert.equal(
       second,
-      'cache entry 1: 4 pages; this read covers pages 1..1; ' + 'read on with start: 2\n\n in a ',
+      'cache entry 1: 4 pages; this read covers pages 1..1; ' + 'read on with start_page: 2\n\n in a ',
     );
     runtime.cache.setPageSize(8_192);
     const searched = await runtime.env?.execute({
@@ -160,16 +160,16 @@ test('the read_cache and search_cache tools answer the model', async () => {
     const stray = await runtime.env?.execute({
       id: 'call_4',
       type: 'function',
-      function: { name: 'read_cache', arguments: JSON.stringify({ entry: id, start: 0, end: 1 }) },
+      function: { name: 'read_cache', arguments: JSON.stringify({ entry: id, start_page: 0, end: 1 }) },
     });
     assert.match(String(stray), /read_cache: unknown argument end/);
-    assert.match(String(stray), /read_cache takes entry, start, length/);
+    assert.match(String(stray), /read_cache takes entry, start_page, num_pages/);
 
     // A number written as a string is the number it spells, and the call goes through.
     const asText = await runtime.env?.execute({
       id: 'call_5',
       type: 'function',
-      function: { name: 'read_cache', arguments: JSON.stringify({ entry: String(id), start: '0' }) },
+      function: { name: 'read_cache', arguments: JSON.stringify({ entry: String(id), start_page: '0' }) },
     });
     assert.match(String(asText), /cache entry 1: 1 page; this read covers pages 0\.\.0/);
 
@@ -184,7 +184,7 @@ test('the read_cache and search_cache tools answer the model', async () => {
     const missing = await runtime.env?.execute({
       id: 'call_6',
       type: 'function',
-      function: { name: 'read_cache', arguments: JSON.stringify({ start: 0 }) },
+      function: { name: 'read_cache', arguments: JSON.stringify({ start_page: 0 }) },
     });
     assert.match(String(missing), /read_cache: entry is required/);
 
