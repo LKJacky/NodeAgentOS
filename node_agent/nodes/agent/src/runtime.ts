@@ -126,6 +126,7 @@ export type RuntimeOptions = {
   readonly maxCompletionTokens?: number;
   /** What the model is told when the oldest messages are cut away; the agent's own notice otherwise. */
   readonly compressionNotice?: string;
+  readonly continueNotice?: string;
   /** A provider handed in by the caller (a test, or an embedder that holds its own model). */
   readonly provider?: Provider;
   /** How a `provider` row is dialled when this process does it: the provider package's core, unless
@@ -460,6 +461,7 @@ export class AgentRuntime {
       maxCompletionTokens:
         this.settings.maxCompletionTokens > 0 ? this.settings.maxCompletionTokens : null,
       compressionNotice: this.settings.compressionNotice,
+      continueNotice: this.settings.continueNotice,
       radicalForget: this.settings.radicalForget,
       onCommit: this.options.onCommit ?? ((messages) => this.#announce(messages)),
       onDelta: (delta) => this.#announceDelta(delta),
@@ -772,6 +774,7 @@ export class AgentRuntime {
       // `NODE_AGENT_MAX_COMPLETION_TOKENS` was the way a deployment capped one answer before there
       // was a setting: it is still the fallback, and a saved value is laid over it.
       compressionNotice: this.options.compressionNotice ?? DEFAULT_SETTINGS.compressionNotice,
+      continueNotice: this.options.continueNotice ?? DEFAULT_SETTINGS.continueNotice,
       maxCompletionTokens:
         this.options.maxCompletionTokens ??
         envNumber('NODE_AGENT_MAX_COMPLETION_TOKENS') ??
@@ -832,6 +835,7 @@ export class AgentRuntime {
         settings.maxCompletionTokens > 0 ? settings.maxCompletionTokens : null,
       );
       this.model.setCompressionNotice(settings.compressionNotice);
+      this.model.setContinueNotice(settings.continueNotice);
       this.model.setRadicalForget(settings.radicalForget);
     }
     // The two switches are read per round (the tools the model is offered) and per call (the refusal

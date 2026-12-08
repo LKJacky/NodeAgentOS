@@ -12,7 +12,7 @@
 // - a value read back from history is checked exactly like one a caller sent, so a unit written by
 //   hand, or by an older release, cannot put the agent in a state its own validation refuses.
 import { DEFAULT_CACHE_PAGE_SIZE, DEFAULT_CACHE_SIZE } from './cache.js';
-import { COMPRESSION_NOTICE, COMPRESSION_THRESHOLD, COMPRESSION_TOKENS } from './model.js';
+import { COMPRESSION_NOTICE, COMPRESSION_THRESHOLD, COMPRESSION_TOKENS, CONTINUE_TEXT } from './model.js';
 
 /** The history unit one agent's settings live in. The runtime prefixes it for a sub-agent, so one
  *  identity's agents keep one set each (`agent.settings`, `sub.agent.settings`). */
@@ -43,6 +43,8 @@ export type AgentSettings = {
   /** What the model is told when the oldest messages are cut away: `{count}` is where the number
    *  of messages that go is put. */
   compressionNotice: string;
+  /** What the model is told when a round ran into the output cap: go on from where it stopped. */
+  continueNotice: string;
   /** Whether the model is offered `create_agent` / `destroy_agent` at all. A sub-agent never is,
    *  whatever this says: an agent that was started by another may not start one of its own. */
   allowSpawn: boolean;
@@ -70,6 +72,7 @@ export type SettingsPatch = {
   max_steps?: number;
   maxCompletionTokens?: number;
   compressionNotice?: string;
+  continueNotice?: string;
   allowSpawn?: boolean;
   allowAskUser?: boolean;
   allowSearchCache?: boolean;
@@ -95,6 +98,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   // The notice the model already read: a deployment that names nothing writes exactly what every
   // release before this setting wrote.
   compressionNotice: COMPRESSION_NOTICE,
+  continueNotice: CONTINUE_TEXT,
   allowSpawn: true,
   allowAskUser: true,
   allowSearchCache: true,
@@ -134,6 +138,11 @@ const STRINGS: Record<string, { max: number; must: RegExp; because: string }> = 
     must: /\{count\}/,
     because: 'it must say {count}, the number of messages that go',
   },
+  continueNotice: {
+    max: 4_000,
+    must: /\S/,
+    because: 'it must not be empty',
+  },
 };
 
 /** Every name a caller may use, for the sentence that refuses the one it did not. */
@@ -147,6 +156,7 @@ export const SETTINGS_NAMES: readonly string[] = [
   'max_steps',
   'maxCompletionTokens',
   'compressionNotice',
+  'continueNotice',
   'allowSpawn',
   'allowAskUser',
   'allowSearchCache',
@@ -254,7 +264,7 @@ export function parseSettingsPatch(
         reject(`${name} cannot be saved: ${rule.because}`);
         continue;
       }
-      values[name as 'compressionNotice'] = value;
+      values[name as 'compressionNotice' | 'continueNotice'] = value;
       continue;
     }
     if ((BOOLEANS as readonly string[]).includes(name)) {
@@ -288,6 +298,7 @@ export function effectiveSettings(base: AgentSettings, stored: SettingsPatch): A
     max_steps: stored.max_steps ?? base.max_steps,
     maxCompletionTokens: stored.maxCompletionTokens ?? base.maxCompletionTokens,
     compressionNotice: stored.compressionNotice ?? base.compressionNotice,
+    continueNotice: stored.continueNotice ?? base.continueNotice,
     allowSpawn: stored.allowSpawn ?? base.allowSpawn,
     allowAskUser: stored.allowAskUser ?? base.allowAskUser,
     allowSearchCache: stored.allowSearchCache ?? base.allowSearchCache,

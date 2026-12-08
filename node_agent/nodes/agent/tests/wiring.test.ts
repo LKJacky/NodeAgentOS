@@ -9,6 +9,7 @@ import {
   CachedModel,
   COMPRESSION_THRESHOLD,
   COMPRESSION_TOKENS,
+  CONTINUE_TEXT,
   EMPTY_TOOL,
   FORGET_MESSAGE,
   wireTools,
@@ -28,6 +29,27 @@ class LengthProvider implements Provider {
     this.requests += 1;
     yield { type: 'content', text: 'x' };
     yield { type: 'finish', reason: 'length' };
+    yield { type: 'end', previous_response_id: null };
+  }
+}
+
+/** A provider cut off once by its output cap, then answering: the second request is the continuation. */
+class CutOnceProvider implements Provider {
+  seen: ChatRequest[] = [];
+
+  async chat(_request: ChatRequest): Promise<ChatReply> {
+    return { content: '' };
+  }
+
+  async *stream(request: ChatRequest): AsyncGenerator<StreamEvent> {
+    this.seen.push(request);
+    if (this.seen.length === 1) {
+      yield { type: 'content', text: 'half an answer' };
+      yield { type: 'finish', reason: 'length' };
+    } else {
+      yield { type: 'content', text: ', and the rest' };
+      yield { type: 'finish', reason: 'stop' };
+    }
     yield { type: 'end', previous_response_id: null };
   }
 }
@@ -156,6 +178,7 @@ test('the settings defaults are the numbers the model and the cache were already
       'compressionNotice',
       'compressionThreshold',
       'compressionTokens',
+      'continueNotice',
       'maxAgents',
       'maxCompletionTokens',
       'maxInputLengthPerTurn',
@@ -227,4 +250,20 @@ test('a continuation round spends the turn step budget like any other request', 
   assert.equal(provider.requests, 2, 'the first request and one continuation were made');
   assert.equal(spent, 2, 'both requests were charged to the turn');
   assert.equal(round.message.finish_reason, 'length', 'the cap-cut line is what the turn keeps');
+});
+
+test("a round cut off at the cap is asked to go on in the agent's own words", async () => {
+  const provider = new CutOnceProvider();
+  const model = new CachedModel(provider, { continueNotice: 'go on from where it stopped' });
+  await model.chatStream([]);
+
+  assert.equal(provider.seen.length, 2, 'the cut round was asked to go on');
+  const second = provider.seen[1]!.messages.map((line) => String(line.content ?? ''));
+  assert.ok(second.includes('go on from where it stopped'), 'the setting is what the model reads');
+  assert.ok(!second.includes(CONTINUE_TEXT), 'and not the package default');
+
+  const blank = new CachedModel(new QuietProvider());
+  assert.equal(blank.continueNotice, CONTINUE_TEXT, 'a model that names none keeps the default');
+  blank.setContinueNotice('still going');
+  assert.equal(blank.continueNotice, 'still going', 'a save reaches a model already built');
 });
