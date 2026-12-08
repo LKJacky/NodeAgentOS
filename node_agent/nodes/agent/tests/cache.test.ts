@@ -154,6 +154,47 @@ test('the read_cache and search_cache tools answer the model', async () => {
       function: { name: 'read_cache', arguments: JSON.stringify({ entry: 99 }) },
     });
     assert.match(String(none), /no cache entry 99/);
+
+    // The schema is the contract: an argument it does not name, or one of the wrong type, is
+    // refused with the field named rather than dropped in silence.
+    const stray = await runtime.env?.execute({
+      id: 'call_4',
+      type: 'function',
+      function: { name: 'read_cache', arguments: JSON.stringify({ entry: id, start: 0, end: 1 }) },
+    });
+    assert.match(String(stray), /read_cache: unknown argument end/);
+    assert.match(String(stray), /read_cache takes entry, start, length/);
+
+    // A number written as a string is the number it spells, and the call goes through.
+    const asText = await runtime.env?.execute({
+      id: 'call_5',
+      type: 'function',
+      function: { name: 'read_cache', arguments: JSON.stringify({ entry: String(id), start: '0' }) },
+    });
+    assert.match(String(asText), /cache entry 1: 1 page; this read covers pages 0\.\.0/);
+
+    // A string that is not a number is still refused, and the value is quoted back.
+    const wrongType = await runtime.env?.execute({
+      id: 'call_5b',
+      type: 'function',
+      function: { name: 'read_cache', arguments: JSON.stringify({ entry: 'the first one' }) },
+    });
+    assert.match(String(wrongType), /read_cache: entry must be an integer, not "the first one"/);
+
+    const missing = await runtime.env?.execute({
+      id: 'call_6',
+      type: 'function',
+      function: { name: 'read_cache', arguments: JSON.stringify({ start: 0 }) },
+    });
+    assert.match(String(missing), /read_cache: entry is required/);
+
+    const noArgs = await runtime.env?.execute({
+      id: 'call_7',
+      type: 'function',
+      function: { name: 'read_all_tools', arguments: JSON.stringify({ verbose: true }) },
+    });
+    assert.match(String(noArgs), /read_all_tools: unknown argument verbose/);
+    assert.match(String(noArgs), /no arguments/);
   } finally {
     await agent.stop();
   }
