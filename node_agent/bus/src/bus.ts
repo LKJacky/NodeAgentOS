@@ -928,7 +928,7 @@ class Connection {
     // A late frame from a user that has just been destroyed must not recreate its space: every
     // ordinary frame used to create one on demand, so a result/event arriving after destroy_user
     // left an empty user behind, and enough of them exhausted the quota.
-    return this.bus.user(id);
+    return this.bus.user(id, this.isControl);
   }
 
   private onClose(): void {
