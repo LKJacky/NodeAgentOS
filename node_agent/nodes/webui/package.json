@@ -27,17 +27,22 @@
   "dependencies": {
     "@divkitframework/divkit": "^33.15.0",
     "@node-agent/sdk": "^0.1.1",
-    "node-agent-bus": "^0.1.0"
+    "node-agent-bus": "^0.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "publisher": "node-agent",
   "scripts": {
     "prepack": "node ../../../scripts/sync-licenses.mjs",
-    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-ui.mjs && node scripts/copy-assets.mjs",
     "pretest": "npm run build",
     "test": "node --import ./test/ts-resolve.mjs --test test/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   },
   "license": "MIT",

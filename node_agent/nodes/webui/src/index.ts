@@ -249,6 +249,21 @@ const DIVKIT_ASSETS: Record<string, { body: string | null; type: string }> = {
   },
 };
 
+/** The shell's React bundle, built by `scripts/build-ui.mjs` next to the served HTML. */
+const WEBUI_BUNDLE = ((): string | null => {
+  for (const url of [
+    new URL('./webui.js', import.meta.url),
+    new URL('../dist/webui.js', import.meta.url),
+  ]) {
+    try {
+      return readFileSync(url, 'utf8');
+    } catch {
+      // try the next location: src/ while a test imports the source, dist/ once built
+    }
+  }
+  return null;
+})();
+
 /** Fill the DivKit wrapper with this node's card and the arguments the node needs to refresh itself. */
 function divkitPage(ui: DivKitUi, node: string, language?: string, onboarding = false): string {
   const uiArgs: Record<string, unknown> = {};
@@ -635,6 +650,12 @@ export class WebuiNode {
       if (asset.body === null)
         return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
       return this.send(res, 200, asset.type, asset.body, 'no-cache');
+    }
+
+    if (req.method === 'GET' && url === '/webui/webui.js') {
+      if (WEBUI_BUNDLE === null)
+        return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
+      return this.send(res, 200, 'text/javascript; charset=utf-8', WEBUI_BUNDLE, 'no-cache');
     }
 
     // The SDK's own i18n, for a page that wants to translate itself: the catalog a node uses on the

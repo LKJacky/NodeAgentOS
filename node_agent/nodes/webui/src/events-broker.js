@@ -23,7 +23,13 @@
   const subscribers = new Map();
   let panels = new Set();
   let connected = false, revision = 0, epoch = 0, syncing = false, retry, delay = 1000;
-  const frames = ['pinned-view', 'view', 'onboarding-frame'].map((id) => document.getElementById(id)).filter(Boolean);
+  // React mounts the frames after this script runs, so resolve them at use time rather than caching
+  // whatever happened to be in the document at parse time.
+  function shellFrames() {
+    return ['pinned-view', 'view', 'onboarding-frame']
+      .map((id) => document.getElementById(id))
+      .filter(Boolean);
+  }
   let stream = window.NodeAgentEvents.transport();
   function send(sub, op, data) {
     if (sub.source) sub.source.postMessage({ kind: KIND, id: sub.id, documentId: sub.documentId, op, data }, location.origin);
@@ -79,7 +85,7 @@
     };
   }
   bindStream();
-  function frameOf(source) { return frames.find((frame) => frame.contentWindow === source); }
+  function frameOf(source) { return shellFrames().find((frame) => frame.contentWindow === source); }
   function nodeOf(frame) {
     try {
       const url = new URL(frame.src, location.href);
@@ -99,7 +105,9 @@
     }
     if (dirty) changed();
   }
-  for (const frame of frames) frame.addEventListener('load', prune);
+  // Load events on elements do not bubble, but they do capture on the document. A tiny test
+  // document may not carry the listener API; in that world there are no frames to prune anyway.
+  if (typeof document.addEventListener === 'function') document.addEventListener('load', prune, true);
   window.addEventListener('message', (event) => {
     const data = event.data;
     if (event.origin !== location.origin || data?.kind !== KIND || typeof data.id !== 'string' || typeof data.documentId !== 'string') return;

@@ -8,14 +8,14 @@
 // tabs for nodes that have left. Answering nothing is stronger than answering carefully, so the
 // worker does not even look at them — offline they fail the way the page already knows how to show.
 //
-// What is cached is the static shell: the page itself (one file, styles and scripts inline), the
+// What is cached is the static shell: the page itself (one file, styles inline) and its React bundle, the
 // drawings its tile is made of (the vector, and the two PNGs the build draws from it), and the
 // manifest. Network first — a redeployed shell is never stale —
 // and the cached copy answers only when the network does not. The cache name carries VERSION, so a
 // worker that replaces this one deletes the shell it left behind instead of piling up copies; bump it
 // when the SHELL list changes (the shell's own bytes do not need it: every online load refreshes the
 // cached copy).
-const VERSION = '2';
+const VERSION = '3';
 
 /** Every cache this worker has ever made starts with this, and only those are ever deleted. */
 const PREFIX = 'node-agent-webui-';
@@ -31,7 +31,14 @@ const CACHE = `${PREFIX}${VERSION}`;
  *  rasterizer the machine may not have. An `install` that cannot fetch one of them is the failure
  *  described just below — the worker does not take over a page that works — and not a half-cached
  *  shell nobody notices. */
-const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const SHELL = [
+  '/',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/webui/webui.js',
+];
 
 /** The cache key of a shell path. */
 const pathOf = (url) => (url.pathname === '/index.html' ? '/' : url.pathname);

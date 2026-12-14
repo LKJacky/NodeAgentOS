@@ -125,7 +125,7 @@ test('test_the_worker_keeps_the_two_tiles_and_adds_nothing_else', () => {
   const shell = /const SHELL = \[([^\]]*)\]/.exec(readFileSync(source('sw.js'), 'utf8'))[1];
   assert.deepEqual(
     shell.split(',').map((path) => path.trim().replaceAll("'", '')),
-    ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'],
+    ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/webui/webui.js'],
     'the two tiles, and no widening of what the worker answers for',
   );
 });
