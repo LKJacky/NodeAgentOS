@@ -22,6 +22,8 @@ function copyPackage(source, target) {
     mkdirSync(join(target, 'src'), { recursive: true });
     cpSync(icon, join(target, 'src', 'icon.svg'));
   }
+  const devDoc = join(source, 'dev_doc.md');
+  if (existsSync(devDoc)) cpSync(devDoc, join(target, 'dev_doc.md'));
 }
 
 
@@ -70,6 +72,7 @@ for (const name of [
   'introduce',
   'notes',
   'provider',
+  'nodes',
   'search',
   'system',
   'timer',

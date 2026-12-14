@@ -1,0 +1,165 @@
+{
+  "label": {
+    "node": "节点",
+    "desc": "history 里的文件、这个进程启动的节点，以及两者的页面",
+    "caps": {
+      "read": "读取文件",
+      "write": "写入文件",
+      "edit": "编辑文件",
+      "delete": "删除文件",
+      "list": "列出目录",
+      "glob": "按名查找",
+      "grep": "搜索内容",
+      "files-tree": "文件树（页面）",
+      "files-read": "读取文件（页面）",
+      "files-write": "保存文件（页面）",
+      "run-node": "运行节点",
+      "list-nodes": "列出运行中的节点",
+      "publish": "发布节点",
+      "kill-node": "停止节点",
+      "read-dev-doc": "开发指南",
+      "ui": "节点页面"
+    },
+    "args": {
+      "read": {
+        "path": "路径",
+        "offset": "起始行",
+        "limit": "行数"
+      },
+      "write": {
+        "path": "路径",
+        "content": "内容"
+      },
+      "edit": {
+        "path": "路径",
+        "old": "原文",
+        "new": "新文",
+        "replaceAll": "全部替换"
+      },
+      "delete": {
+        "path": "路径"
+      },
+      "list": {
+        "path": "路径"
+      },
+      "glob": {
+        "pattern": "模式",
+        "path": "路径"
+      },
+      "grep": {
+        "pattern": "模式",
+        "path": "路径",
+        "glob": "文件模式"
+      },
+      "files-tree": {
+        "path": "路径",
+        "depth": "深度"
+      },
+      "files-read": {
+        "path": "路径"
+      },
+      "files-write": {
+        "path": "路径",
+        "content": "内容",
+        "expectedRevision": "期望版本"
+      },
+      "run-node": {
+        "path": "路径",
+        "args": "参数",
+        "name": "名称",
+        "yield_ms": "等待（毫秒）",
+        "timeout_ms": "超时（毫秒）",
+        "max_output": "最多输出"
+      },
+      "publish": {
+        "node": "节点",
+        "version": "版本",
+        "overwrite": "覆盖"
+      },
+      "kill-node": {
+        "name": "名称",
+        "session_id": "会话 ID",
+        "signal": "信号"
+      }
+    }
+  },
+  "page": {
+    "tab": {
+      "doc": "文档",
+      "nodes": "节点",
+      "files": "文件"
+    },
+    "doc": {
+      "usage": "用法与接口",
+      "loading": "正在加载指南……",
+      "unreadable": "指南读取失败。",
+      "refresh": "刷新",
+      "reloadGuide": "重新加载指南"
+    },
+    "reload": {
+      "short": "刷新",
+      "tree": "刷新文件树"
+    },
+    "nodes": {
+      "projects": "个项目",
+      "emptyTitle": "还没有节点项目。",
+      "emptyBody": "把一个项目写进 history，它就会出现在这里。"
+    },
+    "files": {
+      "title": "文件",
+      "toggle": "☰ 文件"
+    },
+    "preview": {
+      "none": "未打开文件",
+      "dirty": "有未保存的修改",
+      "mode": "如何阅读这个文件",
+      "source": "源码",
+      "preview": "预览",
+      "save": "保存",
+      "pick": "在左侧选择一个文件。",
+      "notAnswer": "失败：节点的回答不是可预览内容",
+      "notPreviewable": "无法预览",
+      "noPreview": "这个文件没有预览"
+    },
+    "conflict": {
+      "text": "打开之后，这个文件在磁盘上被修改过。",
+      "reload": "重新载入",
+      "keep": "保留我的"
+    },
+    "loading": "加载中……",
+    "loadingShort": "加载中……",
+    "failed": "失败：{error}",
+    "entry": {
+      "none": "没有约定入口",
+      "noFile": "没有约定的入口文件"
+    },
+    "status": {
+      "runningOwn": "从这份检出以你自己的节点运行",
+      "notRunning": "这里没有运行",
+      "running": "运行中",
+      "stopped": "已停止"
+    },
+    "publish": {
+      "about": "发布",
+      "publishing": "正在发布……",
+      "failed": "发布失败：{error}",
+      "published": "已发布。",
+      "publishedAs": "已发布 {name}@{version}，发布者 {who}。",
+      "note": "发布出来的副本在你连接它之后，会作为一个共享节点加入。"
+    },
+    "start": "启动",
+    "stop": "停止",
+    "stopFailed": "停止失败：{error}",
+    "startFailed": "启动失败：{error}",
+    "empty": "（空）",
+    "truncated": "……（已截断）",
+    "lines": "{lines} 行 · {meta}",
+    "save": {
+      "unsavedNode": "保存失败：节点没有返回保存结果",
+      "saved": "已保存"
+    },
+    "row": {
+      "title": "{path} — {type}，{size} 字节"
+    }
+  }
+}

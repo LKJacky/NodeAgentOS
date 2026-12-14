@@ -112,7 +112,7 @@ const INTRODUCE = 'node-agent-introduce';
 const API_SERVER = 'node-agent-api-server';
 
 const DEFAULT_NODES =
-  '@node-agent/provider,node-agent-api-server,node-agent-notes,node-agent-files,node-agent-todo,node-agent-timer,node-agent-search,node-agent-introduce';
+  '@node-agent/provider,node-agent-api-server,node-agent-notes,node-agent-files,node-agent-todo,node-agent-timer,node-agent-search,node-agent-introduce,node-agent-nodes';
 
 interface NodeSpec {
   module: string;

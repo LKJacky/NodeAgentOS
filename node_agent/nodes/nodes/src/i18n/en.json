@@ -1,0 +1,165 @@
+{
+  "label": {
+    "node": "Nodes",
+    "desc": "History-backed files, the nodes this process started, and the pages for both",
+    "caps": {
+      "read": "Read file",
+      "write": "Write file",
+      "edit": "Edit file",
+      "delete": "Delete file",
+      "list": "List directory",
+      "glob": "Find paths",
+      "grep": "Search contents",
+      "files-tree": "Files tree (page)",
+      "files-read": "Read file (page)",
+      "files-write": "Save file (page)",
+      "run-node": "Run node",
+      "list-nodes": "List running nodes",
+      "publish": "Publish node",
+      "kill-node": "Stop node",
+      "read-dev-doc": "Developer guide",
+      "ui": "Nodes page"
+    },
+    "args": {
+      "read": {
+        "path": "Path",
+        "offset": "Offset",
+        "limit": "Limit"
+      },
+      "write": {
+        "path": "Path",
+        "content": "Content"
+      },
+      "edit": {
+        "path": "Path",
+        "old": "Old text",
+        "new": "New text",
+        "replaceAll": "Replace all"
+      },
+      "delete": {
+        "path": "Path"
+      },
+      "list": {
+        "path": "Path"
+      },
+      "glob": {
+        "pattern": "Pattern",
+        "path": "Path"
+      },
+      "grep": {
+        "pattern": "Pattern",
+        "path": "Path",
+        "glob": "File glob"
+      },
+      "files-tree": {
+        "path": "Path",
+        "depth": "Depth"
+      },
+      "files-read": {
+        "path": "Path"
+      },
+      "files-write": {
+        "path": "Path",
+        "content": "Content",
+        "expectedRevision": "Expected revision"
+      },
+      "run-node": {
+        "path": "Path",
+        "args": "Arguments",
+        "name": "Name",
+        "yield_ms": "Yield (ms)",
+        "timeout_ms": "Timeout (ms)",
+        "max_output": "Max output"
+      },
+      "publish": {
+        "node": "Node",
+        "version": "Version",
+        "overwrite": "Overwrite"
+      },
+      "kill-node": {
+        "name": "Name",
+        "session_id": "Session id",
+        "signal": "Signal"
+      }
+    }
+  },
+  "page": {
+    "tab": {
+      "doc": "Doc",
+      "nodes": "Nodes",
+      "files": "Files"
+    },
+    "doc": {
+      "usage": "usage and interface",
+      "loading": "Loading the guide…",
+      "unreadable": "The guide could not be read.",
+      "refresh": "Refresh",
+      "reloadGuide": "reload the guide"
+    },
+    "reload": {
+      "short": "reload",
+      "tree": "reload the tree"
+    },
+    "nodes": {
+      "projects": "projects",
+      "emptyTitle": "No node projects yet.",
+      "emptyBody": "Write a project into history and it will appear here."
+    },
+    "files": {
+      "title": "files",
+      "toggle": "☰ Files"
+    },
+    "preview": {
+      "none": "no file open",
+      "dirty": "unsaved changes",
+      "mode": "how to read this file",
+      "source": "Source",
+      "preview": "Preview",
+      "save": "Save",
+      "pick": "Pick a file on the left.",
+      "notAnswer": "Failed: the node's answer was not a preview",
+      "notPreviewable": "not previewable",
+      "noPreview": "this file has no preview"
+    },
+    "conflict": {
+      "text": "The file was modified on disk since it was opened.",
+      "reload": "Reload",
+      "keep": "Keep mine"
+    },
+    "loading": "Loading…",
+    "loadingShort": "loading…",
+    "failed": "Failed: {error}",
+    "entry": {
+      "none": "no conventional entry",
+      "noFile": "no conventional entry file"
+    },
+    "status": {
+      "runningOwn": "running from this checkout, as your own node",
+      "notRunning": "not running here",
+      "running": "running",
+      "stopped": "stopped"
+    },
+    "publish": {
+      "about": "Publish",
+      "publishing": "Publishing…",
+      "failed": "Publish failed: {error}",
+      "published": "Published.",
+      "publishedAs": "Published {name}@{version} as {who}.",
+      "note": "The published copy joins as a shared node when you connect it."
+    },
+    "start": "Start",
+    "stop": "Stop",
+    "stopFailed": "Stop failed: {error}",
+    "startFailed": "Start failed: {error}",
+    "empty": "(empty)",
+    "truncated": "… (truncated)",
+    "lines": "{lines} lines · {meta}",
+    "save": {
+      "unsavedNode": "Save failed: the node did not answer with a save",
+      "saved": "Saved"
+    },
+    "row": {
+      "title": "{path} — {type}, {size} bytes"
+    }
+  }
+}
