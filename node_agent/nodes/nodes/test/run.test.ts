@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ToolArgs } from '@node-agent/sdk';
 import { Bus, HistoryNode } from './support.ts';
-import { caller, closeNodesService, control, hosted, tenant, token, withEnv } from './support.ts';
+import { caller, control, hosted, tenant, token, withEnv } from './support.ts';
 
 /** One bus, one history node, one hosted `nodes`, and a caller that speaks to it by capability. */
 async function opened(t: { after: (fn: () => Promise<void>) => void }, name: string) {
@@ -73,6 +73,44 @@ test('run-node materialises a history project and kill-node takes it back', asyn
   ]);
 });
 
+test('a short-lived run reports its exit and leaves an exited badge', async (t) => {
+  const { call } = await opened(t, 'nodes-exit-test-');
+  await call('write', {
+    path: 'short/src/index.mjs',
+    content: 'console.log("done");\n',
+  });
+
+  const started = String(
+    await call('run-node', { path: 'short/src/index.mjs', name: 'short', yield_ms: 2_000 }),
+  );
+  assert.match(started, /exit 0/);
+  assert.match(started, /done/);
+  assert.deepEqual(JSON.parse(String(await call('list-nodes'))), [
+    { node_name: 'short', status: 'exited', entry: 'short/src/index.mjs' },
+  ]);
+});
+
+test('timeout_ms stops a long-lived run and records timeout', async (t) => {
+  const { call } = await opened(t, 'nodes-timeout-test-');
+  await call('write', {
+    path: 'slow/src/index.mjs',
+    content: 'setInterval(() => {}, 1000);\n',
+  });
+
+  const started = String(
+    await call('run-node', {
+      path: 'slow/src/index.mjs',
+      name: 'slow',
+      yield_ms: 5_000,
+      timeout_ms: 100,
+    }),
+  );
+  assert.match(started, /exit 124/);
+  assert.deepEqual(JSON.parse(String(await call('list-nodes'))), [
+    { node_name: 'slow', status: 'timeout', entry: 'slow/src/index.mjs' },
+  ]);
+});
+
 test('run-node without a bus in the environment says so', async (t) => {
   const { call } = await opened(t, 'nodes-run-nobus-');
   const before = process.env.NODE_AGENT_BUS_URL;
@@ -85,15 +123,15 @@ test('run-node without a bus in the environment says so', async (t) => {
   process.env.NODE_AGENT_BUS_URL = before;
 });
 
-test('a running project is started again after the nodes process restarts', async (t) => {
+test('a running project survives a nodes host restart and is still listed by pid', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'nodes-restart-test-'));
   const bus = await new Bus(token, control).listen(0);
   const url = `ws://127.0.0.1:${bus.port}`;
   const history = new HistoryNode(join(root, 'history.sqlite'), 'maker');
   withEnv(t, { NODE_AGENT_BUS_URL: url, NODE_AGENT_TOKEN: token });
 
-  // The same tenant twice: a restart is a new host and a new service, with the history unit the
-  // first one left behind as the only thing that remembers what was running.
+  // The same tenant twice: a restart is a new host reading the same history; the detached process
+  // and its persisted pid in `state/runs` are all the second host needs.
   const id = tenant();
   const first = await hosted(t, url, id);
   await history.join(url, id);
@@ -115,7 +153,6 @@ test('a running project is started again after the nodes process restarts', asyn
 
   await node1.close();
   await first.host.stop();
-  closeNodesService(first.id);
 
   await hosted(t, url, id);
   const node2 = await caller(url, id);

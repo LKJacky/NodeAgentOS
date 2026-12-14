@@ -12,16 +12,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import {
-  Bus,
-  MemoryHistory,
-  NodesNode,
-  closeNodesService,
-  context,
-  tenant,
-  token,
-  withEnv,
-} from './support.ts';
+import { Bus, MemoryHistory, NodesNode, context, tenant, token, withEnv } from './support.ts';
 import type { ToolArgs } from '@node-agent/sdk';
 
 /** A project that registers itself with the environment it was started with, then waits: what it
@@ -72,12 +63,11 @@ async function probe(
   const history = new MemoryHistory();
   // `run-node` hands the child the bus the host itself was started with, read from the environment.
   withEnv(t, { NODE_AGENT_BUS_URL: url, NODE_AGENT_TOKEN: credential });
-  t.after(() => closeNodesService(who));
   t.after(() => bus.close());
   // `ctx.call(node, cap, args)` is the only door to history; the double is a table in memory.
   const call = async (_node: string, cap: string, args: ToolArgs): Promise<unknown> =>
     await history.call(cap, args);
-  const node = new NodesNode(context(who, { call }), { restore: false });
+  const node = new NodesNode(context(who, { call }));
   await node.handle('write', { path: 'probe/src/probe.mjs', content: PROBE });
   await node.handle('run-node', { path: 'probe/src/probe.mjs', name: 'probe', yield_ms: 300 });
   return { bus, url, node };

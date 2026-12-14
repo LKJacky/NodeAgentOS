@@ -239,20 +239,19 @@ export class VirtualFiles {
     return paths[0] ?? null;
   }
 
-  /** Read one non-file history unit (the run registry). */
-  async readUnit(unitId: string): Promise<string | null> {
+  /** Read one JSON history unit (the run registry), with the revision needed for a safe write. */
+  async readState<T = unknown>(unitId: string): Promise<{ revision: number; value: T } | null> {
     const value = record(await this.history('load', { unitId }));
     const unit = record(value?.unit);
     if (unit === null) return null;
-    const meta = record(unit.meta);
-    if (meta === null || typeof meta.content !== 'string')
-      throw new Error(`history unit ${unitId} has no text content`);
-    return meta.content;
+    return { revision: Number(unit.revision) || 0, value: unit.meta as T };
   }
 
-  /** Write one non-file history unit (the run registry). */
-  async writeUnit(unitId: string, content: string): Promise<void> {
-    await this.history('save', { unitId, meta: { content } });
+  /** Write one JSON history unit, optionally refusing a write when it changed underneath us. */
+  async saveState(unitId: string, meta: unknown, expectedRevision?: number): Promise<void> {
+    const args: ToolArgs = { unitId, meta };
+    if (expectedRevision !== undefined) args.expectedRevision = expectedRevision;
+    await this.history('save', args);
   }
 
   /** The files under a directory, without loading their contents. */

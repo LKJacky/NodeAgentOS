@@ -46,7 +46,7 @@ test('the manifest in package.json describes exactly the handlers', () => {
 });
 
 test('a node instance is one invocation: the page and the guide need no bus', async (t) => {
-  const node = new NodesNode(context(tenant()), { restore: false });
+  const node = new NodesNode(context(tenant()));
   assert.equal(typeof node.handle, 'function');
   const page = await node.handle('ui');
   assert.equal((page as { format?: unknown }).format, 'divkit');

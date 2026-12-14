@@ -158,6 +158,6 @@ test('the nodes bus abilities write one history unit per file', async (t) => {
 // The unit tests above drive `VirtualFiles` directly; this one pins the wiring they cannot:
 // a node with no history node behind it says so instead of pretending to save.
 test('a node without a bus says so instead of pretending to save', async () => {
-  const node = new NodesNode(context(tenant()), { restore: false });
+  const node = new NodesNode(context(tenant()));
   await assert.rejects(node.handle('write', { path: 'demo/a.ts', content: 'a\n' }), /no bus/);
 });

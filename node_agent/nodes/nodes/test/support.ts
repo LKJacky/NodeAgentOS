@@ -1,9 +1,8 @@
 // One nodes node for a test, driven the way the bus drives it.
 //
-// The SDK host makes a node per invocation, so the processes a `run-node` call started -- and the
-// history registry that brings them back -- live in the tenant's process-level `NodesService`, not on
-// the instance. A test therefore asks for a tenant of its own, and `t.after` closes it: without that a
-// leaked process group would outlive the test that started it.
+// The SDK host makes a node per invocation; the run registry lives in history (`state/runs`) and
+// child processes are detached. A test kills any process it started explicitly, or its throwaway
+// process group would outlive the test.
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
@@ -15,10 +14,10 @@ import {
 } from '@node-agent/sdk';
 import { Bus } from 'node-agent-bus';
 import { HistoryNode as HistoryNodeClass } from 'node-agent-history';
-import NodesNode, { closeNodesService } from '../src/index.ts';
+import NodesNode from '../src/index.ts';
 import type { HistoryCall } from '../src/vfs.ts';
 
-export { Bus, NodesNode, closeNodesService };
+export { Bus, NodesNode };
 
 export const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 export const token = 'nodes-test-token';
@@ -48,15 +47,9 @@ export function context(id: string, over: Partial<NodeContext> = {}): NodeContex
   };
 }
 
-/** A node over a tenant of its own, with nothing to restore: this is the per-invocation instance the
- *  host would make, not the process-level service. */
-export function nodes(
-  t: { after: (fn: () => void | Promise<void>) => void },
-  over: Partial<NodeContext> = {},
-): NodesNode {
-  const id = tenant();
-  t.after(() => closeNodesService(id));
-  return new NodesNode(context(id, over), { restore: false });
+/** A node over a tenant of its own: the per-invocation instance the host makes. */
+export function nodes(_t: unknown, over: Partial<NodeContext> = {}): NodesNode {
+  return new NodesNode(context(tenant(), over));
 }
 
 /** Set environment variables for one test, and put them back afterwards: `run-node` reads the bus it
@@ -101,7 +94,6 @@ export async function hosted(
     } catch {
       // already stopped
     }
-    closeNodesService(id);
   });
   return { host, id };
 }
@@ -261,7 +253,7 @@ export class MemoryHistory {
     if (cap === 'save') {
       const current = this.units.get(id);
       const expected = args.expectedRevision;
-      if (expected !== undefined && current?.revision !== expected)
+      if (expected !== undefined && (current?.revision ?? 0) !== expected)
         throw new Error('revision conflict');
       const revision = (current?.revision ?? 0) + 1;
       const now = new Date(Date.now() + revision).toISOString();
