@@ -1,25 +1,17 @@
 // What a node this one starts joins as.
 //
-// The bus has two identities and they are not interchangeable:
+// run-node hands the child the bus credential this `nodes` process holds instead of minting a new
+// private token. In the normal stack that credential is the shared bus token
+// (`link.token === bus.token`): the child registers in `bus.envelopeNodes` (`scope: 'shared'`), which
+// is what lets it use shared services such as `history` through the SDK's Unit persistence. The
+// caller's tenant still travels in `NODE_AGENT_TENANT`, so the child's outbound calls land in that
+// user's space.
 //
-//   shared   a registration made with the bus's own token (`link.token === bus.token`): it lives in
-//            `bus.envelopeNodes` (`scope: 'shared'`), and a user space reaches it only after the
-//            runtime's control connection `connect`s the name (`bus.users[id].nodes`). A published
-//            package is started that way and connected to the user's table.
-//   private  a registration made with `<tenant>.<HMAC-SHA256(busToken, 'private-node:' + tenant)>`
-//            (`privateNodeToken`): it lives in `bus.privateNodes[tenant]` (`scope: 'private'`), that
-//            tenant reaches it with no `connect`, nobody else sees it, and it goes when the space does.
-//
-// A name is one or the other, never both: a private node holding a name makes the shared
-// registration of that name fail ('already taken by a private node'), and the other way round. So a
-// node `run-node` starts must join as the calling user's own node: it must never inherit the
-// credential this node was started with (either the bus token, which would be an unconnected shared
-// registration nobody can reach, or the private credential of whoever started `nodes`), and it must
-// never squat the shared name the published copy of the same project has to take.
+// A name is either shared or private, never both: a shared registration holding a name makes a
+// private registration of that name fail, and the other way round.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { privateNodeToken } from 'node-agent-bus';
 import {
   Bus,
   MemoryHistory,
@@ -152,33 +144,40 @@ async function register(
   }
 }
 
-test('a created node joins as the calling user own node, not as a shared one', async (t) => {
+test('run-node starts a shared node with the bus credential', async (t) => {
   const who = tenant();
   // The stack's normal case: `nodes` itself holds the bus token, so it is a shared node.
-  const { bus } = await probe(t, who, token);
+  const { bus, node } = await probe(t, who, token);
 
   assert.equal(
-    await settled(() => bus.privateNodes.get(who)?.has('probe') === true),
+    await settled(() => bus.envelopeNodes.has('probe')),
     true,
-    'the node run-node started is in the calling user space, where that user reaches it',
+    'the node run-node started joins the shared table with the bus credential',
   );
+  assert.notEqual(
+    bus.privateNodes.get(who)?.has('probe'),
+    true,
+    'a created node is not a private registration of the calling user',
+  );
+
+  await node.handle('kill-node', { name: 'probe' });
   assert.equal(
-    bus.envelopeNodes.has('probe'),
-    false,
-    'a created node is not a shared registration: the bus token must not be handed on',
+    await settled(() => !bus.envelopeNodes.has('probe')),
+    true,
+    'the stopped process releases its shared name',
   );
 });
 
-test('a published copy joins with the shared identity while no created node holds the name', async (t) => {
+test('a published copy joins with the shared identity after the created node stops', async (t) => {
   const who = tenant();
   const { bus, url, node } = await probe(t, who, token);
-  await settled(() => bus.privateNodes.get(who)?.has('probe') === true);
+  await settled(() => bus.envelopeNodes.has('probe'));
 
-  // A name is one identity or the other: the development process has to go before the runtime can
-  // start the published package, which it starts with the bus token and connects to the user table.
+  // The run-node child and the published package both use the shared bus token, so the name must
+  // be released before the runtime can start the published copy.
   await node.handle('kill-node', { name: 'probe' });
   assert.equal(
-    await settled(() => bus.privateNodes.get(who)?.has('probe') !== true),
+    await settled(() => !bus.envelopeNodes.has('probe')),
     true,
     'the stopped development process leaves the name',
   );
@@ -186,31 +185,4 @@ test('a published copy joins with the shared identity while no created node hold
   const published = await register(url, token, 'probe');
   assert.equal(published.ok, true, `the published copy could not join: ${published.error ?? ''}`);
   assert.notEqual(bus.envelopeNodes.get('probe'), undefined, 'and it joined the shared table');
-});
-
-test('a nodes node that joined as one user own node hands that same identity on', async (t) => {
-  const who = tenant();
-  // An outside `nodes` (the reader's own machine, joined with their private credential): the only
-  // credential it can mint for its own user is the one it already has.
-  const { bus } = await probe(t, who, privateNodeToken(token, who));
-  assert.equal(
-    await settled(() => bus.privateNodes.get(who)?.has('probe') === true),
-    true,
-    'the created node joins the same user space as the nodes node that started it',
-  );
-});
-
-test('a created node never inherits another user private credential', async (t) => {
-  const owner = tenant();
-  const caller = tenant();
-  // The `nodes` node joined as `owner`'s own node; a different user calls it.
-  const { bus } = await probe(t, caller, privateNodeToken(token, owner));
-
-  await sleep(1_500);
-  assert.notEqual(
-    bus.privateNodes.get(owner)?.has('probe'),
-    true,
-    'the node joined under the credential of whoever started nodes, not of the user who called it',
-  );
-  assert.equal(bus.envelopeNodes.has('probe'), false, 'and it is not a shared registration either');
 });

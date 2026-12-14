@@ -88,7 +88,7 @@
   "home": {
     "kicker": "A NODE IN ONE SENTENCE",
     "title": "What node do you want?",
-    "subtitle": "Tell the agent what it should do. It writes the files, wires the capabilities and starts it as your own node.",
+    "subtitle": "Tell the agent what it should do. It writes the files, wires the capabilities and starts it for you.",
     "prompt": "I want",
     "hint": "e.g. a node that reminds me of the weather every morning",
     "send": "✨ Create with Agent",

@@ -11,7 +11,6 @@
 // `NodesService`, made once for the process. There is no `dispose()` override: nothing here is
 // invocation-local, and clearing the runs there would kill a node between two calls.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHmac } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -88,8 +87,8 @@ const MAX_YIELD_MS = 30_000;
 const MAX_OUTPUT = 4_000;
 const MAX_BUFFER = 1_000_000;
 const RUNS_UNIT = 'state/runs';
-/** What a started process is, in one clause: it is the calling user's own node, not a shared one. */
-const IDENTITY = "as this user's own node";
+/** What a started process is, in one clause: it joins the bus with the shared credential. */
+const IDENTITY = 'as a shared node';
 
 type PersistedRun = { node_name: string; path: string; args: string[] };
 
@@ -179,24 +178,6 @@ function agentPrompt(nodeId: string, want: string, t: Translate): string {
     t('home.agentPrompt.capsNote', { node: nodeId }),
     t('home.agentPrompt.request', { want }),
   ].join('\n\n');
-}
-
-/** The credential a node joins one user's space with: `<tenant>.<HMAC-SHA256(busCredential,
- *  "private-node:" + tenant)>`, base64url - the bus's own `privateNodeToken` (bus/src/bus.ts, and
- *  `serve/runtime/join.py` on the python side). A connection that presents it registers in
- *  `privateNodes[tenant]`: that user reaches the node with no control-plane `connect`, no other user
- *  sees it, and it goes when the user space does. The shared table (and the bus credential that owns
- *  it) is deliberately not what a node this one starts joins with.
- *
- *  A credential that already names this tenant is that credential: minting one from it would sign
- *  with the wrong secret (the bus signs with its own token, not with one of its users' tokens). */
-function credentialFor(credential: string, tenant: string): string {
-  const split = credential.lastIndexOf('.');
-  if (split > 0 && credential.slice(0, split) === tenant) return credential;
-  const signature = createHmac('sha256', credential)
-    .update(`private-node:${tenant}`)
-    .digest('base64url');
-  return `${tenant}.${signature}`;
 }
 
 /** One tenant's nodes in this process: the project files it is serving and the processes it started.
@@ -475,23 +456,24 @@ export class NodesService {
     });
   }
 
-  /** The bus address and the credential a node started for `tenant` joins with. The SDK host owns
-   *  this node's own connection, so the address and the credential it was started with come from the
-   *  environment - but the credential is *this node's*, not the caller's: handing it on would make the
-   *  child a second registration of this node's identity (a shared node nobody connected, or another
-   *  user's private node), so the child's own credential is minted for the tenant being served. */
-  private busOf(tenant: string): { url: string; token: string } {
+  /** The bus address and credential a node started here joins with. It reuses the credential this
+   *  `nodes` node was started with rather than minting a private token: in the normal stack that is
+   *  the shared bus token, so the child registers as a shared node and can use shared services such
+   *  as `history` for persistence. `runNode` still passes the caller's tenant in
+   *  `NODE_AGENT_TENANT`, so the child's calls are made in that user's space. */
+  private busOf(): { url: string; token: string } {
     const url = (process.env.NODE_AGENT_BUS_URL ?? '').trim();
     const credential = (process.env.NODE_AGENT_TOKEN ?? '').trim();
     if (url === '' || credential === '') {
       throw new Error('run-node needs this nodes node to be joined to a bus');
     }
-    return { url, token: credentialFor(credential, tenant) };
+    return { url, token: credential };
   }
 
   /** Materialise the project and start its entry. No build step: run-node runs what history holds.
    *
-   *  The child joins `tenant` - the user whose call started it - as that user's own node. */
+   *  The child joins with this node's shared bus credential and answers in `tenant` - the user whose
+   *  call started it. */
   private async runNode(tenant: string, args: ToolArgs): Promise<string> {
     const path = pathParts(text(args.path)).join('/');
     const parts = pathParts(path);
@@ -504,7 +486,7 @@ export class NodesService {
     const yieldMs = Math.min(count(args.yield_ms) ?? DEFAULT_YIELD_MS, MAX_YIELD_MS);
     const maxOutput = count(args.max_output) ?? MAX_OUTPUT;
     const timeoutMs = count(args.timeout_ms) ?? 0;
-    const bus = this.busOf(tenant);
+    const bus = this.busOf();
 
     const root = await mkdtemp(join(tmpdir(), 'nodes-run-'));
     const cwd = join(root, project);
