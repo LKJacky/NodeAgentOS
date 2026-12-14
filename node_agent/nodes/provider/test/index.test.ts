@@ -84,6 +84,7 @@ function chatCompletionsStream(contents: string[]): { fetch: typeof fetch; calls
     const events = contents.map((content) =>
       JSON.stringify({ choices: [{ index: 0, delta: { content } }] }),
     );
+    events.push(JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
     const body = events.map((event) => `data: ${event}\n\n`).join('');
     return new Response(`${body}data: [DONE]\n\n`, {
       status: 200,
@@ -129,7 +130,7 @@ test('a fresh node offers one blank provider and hides API keys', async () => {
   assert.equal(state.persistent, true);
   assert.equal(state.providers.length, 1);
   assert.equal(state.providers[0]?.name, 'default');
-  assert.equal(state.providers[0]?.config.type, 'openai');
+  assert.equal(state.providers[0]?.config.type, 'ai-sdk');
   assert.equal(state.providers[0]?.has_api_key, false);
 });
 
@@ -197,10 +198,7 @@ test('a row is handed over whole, with the key, for a caller that dials it itsel
     () => run(new ProviderNode(ctx), 'row', { name: 'nope' }),
     /no provider "nope"/,
   );
-  await assert.rejects(
-    () => run(new ProviderNode(ctx), 'row', {}),
-    /provider name must use/,
-  );
+  await assert.rejects(() => run(new ProviderNode(ctx), 'row', {}), /provider name must use/);
 });
 
 test('chat dispatches through the saved row, and the page carries the node id', async () => {
@@ -255,7 +253,7 @@ test('start_stream answers with an id and dials nothing; the stream begins at st
   assert.ok(published.every((entry) => entry.topic === `provider.stream.${started.stream_id}`));
   assert.deepEqual(
     published.map(eventOf),
-    ['chunk', 'chunk', 'done'],
+    ['chunk', 'chunk', 'chunk', 'done'],
     'both deltas survive: the room was open before the model was dialled',
   );
   assert.deepEqual(
@@ -264,7 +262,7 @@ test('start_stream answers with an id and dials nothing; the stream begins at st
       .map(
         (entry) => (entry.value as { chunk: { delta: { content?: string } } }).chunk.delta.content,
       ),
-    ['he', 'llo'],
+    ['he', 'llo', undefined],
   );
 });
 
@@ -411,7 +409,7 @@ test('a bus that goes away mid-stream cannot take the provider process with it',
   await until(() => published.slice(before).some((entry) => eventOf(entry) === 'done'));
   assert.deepEqual(
     published.slice(before).map(eventOf),
-    ['chunk', 'chunk', 'done'],
+    ['chunk', 'chunk', 'chunk', 'done'],
     'the next stream is served as if nothing happened',
   );
 });
@@ -519,4 +517,35 @@ test('local mode keeps its rows in a file, not in the bus history', async () => 
     process.env = before;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('AI SDK row retains its selection without copying a cloud key to a local endpoint', async () => {
+  const ctx = context(async () => new Response('{}'));
+  const node = new ProviderNode(ctx);
+  const save = (config: Record<string, unknown>) =>
+    run(node, 'providers', {
+      action: 'save',
+      name: 'sdk',
+      config: { type: 'ai-sdk', model_name: 'model', ...config },
+    });
+  await save({ upstream: 'openai', api_key: 'cloud-key' });
+  await assert.rejects(save({ upstream: 'anthropic' }), /API key/);
+  await save({ upstream: 'auto', base_url: 'http://localhost:11434/v1' });
+  const row = await run<{ config: Record<string, unknown> }>(new ProviderNode(ctx), 'row', {
+    name: 'sdk',
+  });
+  assert.equal(row.config.upstream, 'auto');
+  assert.equal(row.config.api_key, null);
+});
+
+test('AI SDK selector receives public route metadata from the server', async () => {
+  const page = await run<string>(
+    new ProviderNode(context(async () => Response.json({}))),
+    'ui',
+    {},
+  );
+  assert.doesNotMatch(page, /__AI_UPSTREAMS__/);
+  assert.match(page, /"id":"amazon-bedrock"/);
+  assert.match(page, /"id":"vertex-anthropic"/);
+  assert.match(page, /"id":"open-responses"/);
 });

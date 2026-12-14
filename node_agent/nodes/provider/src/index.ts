@@ -4,7 +4,7 @@
 // The node keeps no conversation. A caller sends the whole transcript, gets an answer, and the node
 // remembers nothing between requests. Named rows live in history - or, in local mode, in the file
 // `mode.ts` names, because that node serves this stack's own endpoint - and, without either, in this
-// process; each row picks one of three wires: openai, anthropic or responses.
+// process; each row selects its own protocol.
 //
 //   providers {action: list | save | delete, name?, config?}
 //   chat {name, messages, tools?, max_completion_tokens?, previous_response_id?}
@@ -40,8 +40,10 @@ import type {
   StreamOutput,
   ToolSpec,
 } from './core.js';
+import { resolveUpstream, upstreamChoices } from './providers/ai-upstream.js';
 import {
   buildProvider,
+  sdkRow,
   localConfigPath,
   providerRequest,
   providerRow,
@@ -57,7 +59,10 @@ export type ProviderState = { providers: InstalledProvider[]; persistent: boolea
 
 const PANEL = 'ui';
 
-const PAGE = readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
+const PAGE = readFileSync(new URL('./ui.html', import.meta.url), 'utf8').replace(
+  '"__AI_UPSTREAMS__"',
+  () => JSON.stringify(upstreamChoices),
+);
 
 /** The page's words, read from beside the compiled JS (`npm run build` copies src/i18n there). */
 const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
@@ -135,7 +140,9 @@ class ProviderManager {
   async load(): Promise<void> {
     const saved = await this.store.read();
     this.persistence = this.store.persistent;
-    this.providers = saved ?? seededRows();
+    this.providers = Object.fromEntries(
+      Object.entries(saved ?? seededRows()).map(([name, row]) => [name, sdkRow(row)]),
+    );
   }
 
   /** The rows as the provider's own `dump()`, which is the shape both stores hold. */
@@ -172,13 +179,15 @@ class ProviderManager {
       const raw = args.config;
       if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
         throw new Error('saving a provider needs a config object');
-      const config = { ...(raw as ProviderConfig) };
+      const config = { ...sdkRow(raw as ProviderConfig) };
       delete config.has_api_key;
       const existing = this.providers[name];
-      if (!config.api_key && existing) config.api_key = existing['api_key'];
+      const sdk = resolveUpstream(config);
+      if (!config.api_key && existing && sdk.baseURL === resolveUpstream(existing).baseURL)
+        config.api_key = existing.api_key;
       if (!String(config.model_name ?? '').trim())
         throw new Error('provider model_name must be set');
-      if (!config.api_key)
+      if (!config.api_key && !sdk?.anonymous)
         throw new Error(
           'this provider needs an API key: leave the field blank only to keep the one it has',
         );

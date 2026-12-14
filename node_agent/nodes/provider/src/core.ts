@@ -47,7 +47,8 @@ export function environmentProvider(): JsonObject | null {
   const model = (process.env.NODE_AGENT_MODEL_NAME ?? '').trim();
   if (!url || !key || !model) return null;
   return {
-    type: 'openai',
+    type: 'ai-sdk',
+    upstream: 'openai-compatible',
     api_key: key,
     model_name: model,
     base_url: url.replace(/\/$/, '').replace(/\/chat\/completions$/, ''),
@@ -60,14 +61,17 @@ export function environmentProvider(): JsonObject | null {
  *  row the page can fill in. The node shows these and the agent dials them, so they must agree. */
 export function seededRows(): ProviderRows {
   const env = environmentProvider();
-  return env ? { default: env } : { default: { type: 'openai' } };
+  return env ? { default: env } : { default: { type: 'ai-sdk', upstream: 'auto' } };
 }
 
 /** One row, checked and named: the config a caller dials and the name it is known by.
  *
  * The node's `row` capability and its own `chat` both come through here, so "which row" is answered
  * once - and a caller that dials the model itself is handed exactly what the node would have used. */
-export function providerRow(rows: ProviderRows, args: ToolArgs): { name: string; config: JsonObject } {
+export function providerRow(
+  rows: ProviderRows,
+  args: ToolArgs,
+): { name: string; config: JsonObject } {
   const name = validateName(args.name);
   const config = rows[name];
   if (!config) throw new Error(missingProvider(name, Object.keys(rows)));

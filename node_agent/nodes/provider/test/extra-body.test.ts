@@ -84,6 +84,7 @@ async function endpoint(): Promise<{
       const deltas = ['he', 'llo'].map((content) =>
         JSON.stringify({ choices: [{ index: 0, delta: { content } }] }),
       );
+      deltas.push(JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.end(`${deltas.map((delta) => `data: ${delta}\n\n`).join('')}data: [DONE]\n\n`);
     });
@@ -220,7 +221,11 @@ test('chat and chatStream post the extra fields a local endpoint reads', async (
       .map(
         (entry) => (entry.value as { chunk: { delta: { content?: string } } }).chunk.delta.content,
       );
-    assert.deepEqual(deltas, ['he', 'llo'], 'the extra fields did not cost the stream its deltas');
+    assert.deepEqual(
+      deltas.filter(Boolean),
+      ['he', 'llo'],
+      'the extra fields did not cost the stream its deltas',
+    );
   } finally {
     await server.close();
   }
@@ -241,13 +246,9 @@ test('a row saved before extra_body existed sends exactly the body it used to', 
     }
 
     const [chat, streamed] = server.seen;
-    assert.deepEqual(Object.keys(chat ?? {}).sort(), [
-      'max_completion_tokens',
-      'messages',
-      'model',
-    ]);
+    assert.deepEqual(Object.keys(chat ?? {}).sort(), ['max_tokens', 'messages', 'model']);
     assert.deepEqual(Object.keys(streamed ?? {}).sort(), [
-      'max_completion_tokens',
+      'max_tokens',
       'messages',
       'model',
       'stream',
@@ -359,8 +360,47 @@ test('a protocol with no chat-completions body refuses extra_body instead of dro
     // Nothing extra is still nothing extra: a row without it, or with null, builds as before.
     assert.equal(
       buildProvider({ type, api_key: 'sk-test', model_name: 'm', extra_body: null }, fetch).dump()
-        .type,
+        .upstream,
       type,
     );
   }
+});
+
+for (const type of ['openai', 'deepseek']) {
+  test(`legacy ${type} preserves extra_body through SDK migration and reload`, async () => {
+    const server = await endpoint();
+    try {
+      const migrated = buildProvider({ ...row(server.baseUrl, EXTRA), type }, fetch).dump();
+      assert.equal(migrated.upstream, type === 'openai' ? 'openai-compatible' : 'deepseek');
+      assert.deepEqual(migrated.extra_body, EXTRA);
+      const sdk = buildProvider(migrated, fetch);
+      const messages = [{ role: 'user' as const, content: 'hi' }];
+      await sdk.chat(messages);
+      await Array.fromAsync(sdk.chatStream(messages));
+      assert.equal(server.seen.length, 2);
+      for (const body of server.seen) {
+        for (const [key, value] of Object.entries(EXTRA)) assert.deepEqual(body[key], value);
+      }
+    } finally {
+      await server.close();
+    }
+  });
+}
+
+test('legacy openai organization survives reload as an HTTP header, not a body field', async () => {
+  const migrated = buildProvider(
+    { ...row('https://api.openai.com/v1'), organization: 'org-test' },
+    fetch,
+  ).dump();
+  const calls: RequestInit[] = [];
+  const provider = buildProvider(migrated, async (_, init) => {
+    calls.push(init ?? {});
+    return Response.json({
+      choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    });
+  });
+  await provider.chat([{ role: 'user', content: 'hi' }]);
+  assert.equal(calls.length, 1);
+  assert.equal(new Headers(calls[0]?.headers).get('OpenAI-Organization'), 'org-test');
+  assert.equal('organization' in JSON.parse(String(calls[0]?.body)), false);
 });

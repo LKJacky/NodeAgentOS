@@ -59,12 +59,10 @@
       <h2 data-text-key="heading">LLM provider</h2>
       <form id="provider-form" class="form" novalidate>
         <label><span data-text-key="form.name">Name</span><input id="provider-name" required maxlength="64" autocomplete="off" /></label>
-        <label><span data-text-key="form.protocol">Protocol</span><select id="provider-type">
-          <option value="openai" data-text-key="type.openai">OpenAI-compatible</option>
-          <option value="deepseek" data-text-key="type.deepseek">DeepSeek</option>
-          <option value="anthropic" data-text-key="type.anthropic">Anthropic (Claude)</option>
-          <option value="responses" data-text-key="type.responses">OpenAI (Responses API)</option>
+        <label id="provider-upstream-field" hidden><span data-text-key="form.upstream">Upstream protocol</span><select id="provider-upstream">
+          <option value="auto" data-text-key="form.auto">Auto-detect from Base URL</option>
         </select></label>
+        <label id="provider-workspace-field" hidden><span>Anthropic AWS Workspace ID</span><input id="provider-workspace" autocomplete="off" /></label>
         <label><span data-text-key="form.model">Model</span><input id="provider-model" required autocomplete="off" /></label>
         <label><span data-text-key="form.baseUrl">Base URL</span><input id="provider-url" autocomplete="url" /></label>
         <label><span data-text-key="form.apiKey">API key</span><input id="provider-key" type="password" autocomplete="new-password" placeholder="API key" data-text-placeholder-key="form.keyNew" /></label>
@@ -123,7 +121,8 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   const model = byId('provider-model');
   const url = byId('provider-url');
   const key = byId('provider-key');
-  const type = byId('provider-type');
+
+  const upstream = byId('provider-upstream');
   const organization = byId('provider-organization');
   const organizationField = byId('provider-organization-field');
   const hint = byId('provider-hint');
@@ -134,7 +133,7 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   const extraBody = byId('provider-extra-body');
   const advanced = byId('provider-advanced');
   // The protocols whose wire is a chat-completions body, and so the only ones `extra_body` reaches.
-  const EXTRA_BODY_PROTOCOLS = ['openai', 'deepseek'];
+  const EXTRA_BODY_PROTOCOLS = ['openai', 'openai-compatible', 'deepseek'];
   const THINKING_PRESETS = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   const CUSTOM_THINKING = 'custom';
   const error = byId('provider-error');
@@ -144,41 +143,36 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   let state = null;
   let selected = null;
 
-  // What each protocol asks of the form: the endpoint somebody is most likely to have, and the
-  // sentence about it they would otherwise have to guess — a resource key, so it is drawn in the
-  // reader's language and redrawn when that language changes.
-  const TYPES = {
-    openai: {
-      url:'https://api.openai.com/v1',
-      hint:'hint.openai',
-    },
-    deepseek: {
-      url:'https://api.deepseek.com',
-      hint:'hint.deepseek',
-    },
-    anthropic: {
-      url:'https://api.anthropic.com',
-      hint:'hint.anthropic',
-    },
-    responses: {
-      url:'https://api.openai.com/v1',
-      hint:'hint.responses',
-    },
-  };
-  const protocol = () => (TYPES[type.value] ? type.value : 'openai');
+  // The provider embeds only public, static route metadata, never saved rows or keys.
+  const choices = "__AI_UPSTREAMS__";
+  for (const {id,label} of choices) upstream.add(new Option(label,id));
+  const sdkChoice = () => choices.find(choice => choice.id === upstream.value);
+  const workspace = byId('provider-workspace');
+  function applyWorkspace() {
+    const autoAws = upstream.value === 'auto' && /^https?:\/\/aws-external-anthropic\.[a-z0-9-]+\.api\.aws(?:[:/]|$)/i.test(url.value.trim());
+    byId('provider-workspace-field').hidden = !(autoAws || upstream.value === 'anthropic-aws');
+  }
+
 
   function applyThinking() {
     thinkingCustomField.hidden = thinking.value !== CUSTOM_THINKING;
   }
 
   function applyType() {
-    organizationField.hidden = protocol() !== 'openai';
+    byId('provider-upstream-field').hidden = false;
+    organizationField.hidden = !['openai','openai-compatible'].includes(upstream.value);
     // Only a chat-completions row has a body to add to: the node refuses `extra_body` on the other
     // two wires, so the whole advanced section is not offered there rather than offered and rejected.
-    advanced.hidden = !EXTRA_BODY_PROTOCOLS.includes(protocol());
-    url.placeholder = TYPES[protocol()].url;
+    advanced.hidden = !EXTRA_BODY_PROTOCOLS.includes(upstream.value);
+    const choice = sdkChoice();
+    applyWorkspace();
+    url.placeholder = !choice ? 'https://ai-gateway.vercel.sh/v4/ai'
+      : choice.url ?? (choice.id.startsWith('azure') ? 'https://RESOURCE.openai.azure.com/openai/v1'
+      : choice.anonymous ? 'http://localhost:11434/v1' : 'https://…');
     // The key travels on the element, so a language change redraws this sentence in place.
-    const hintKey = TYPES[protocol()].hint;
+    const hintKey = upstream.value === 'gateway' ? 'hint.ai-sdk'
+      : upstream.value === 'auto' ? 'hint.auto'
+      : choice?.anonymous ? 'hint.compatible' : !choice?.url ? 'hint.custom' : 'hint.direct';
     hint.dataset.textKey = hintKey;
     hint.textContent = t(hintKey);
   }
@@ -205,7 +199,9 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     const config = provider?.config ?? {};
     name.value = provider?.name ?? '';
     name.readOnly = Boolean(provider);
-    type.value = TYPES[config.type] ? config.type : 'openai';
+
+    upstream.value = config.type === 'ai-sdk' ? config.upstream ?? config.ai_provider ?? 'gateway' : 'auto';
+    workspace.value = config.workspace_id ?? '';
     model.value = config.model_name ?? '';
     url.value = config.base_url ?? '';
     key.value = '';
@@ -256,7 +252,9 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   }
 
   byId('provider-new').addEventListener('click', () => show(null));
-  type.addEventListener('change', applyType);
+
+  upstream.addEventListener('change', applyType);
+  url.addEventListener('input', applyWorkspace);
   thinking.addEventListener('change', applyThinking);
   const save = form.querySelector('button[type="submit"]');
   form.addEventListener('submit', async (event) => {
@@ -271,6 +269,10 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
       return;
     }
     const savedUrl = url.value.trim();
+    if (sdkChoice()?.url === null && !savedUrl) {
+      error.textContent = t('error.urlRequired');
+      return;
+    }
     // Checked here too: a scheme-less address is a gateway typed from memory, and the request it
     // would produce fails later with something that does not name the field.
     if (savedUrl && !/^https?:\/\//i.test(savedUrl)) {
@@ -281,7 +283,7 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     // the sentence that says why, instead of being saved as a string every later call would reject.
     let savedExtraBody = null;
     const extraText = extraBody.value.trim();
-    if (extraText !== '' && EXTRA_BODY_PROTOCOLS.includes(protocol())) {
+    if (extraText !== '' && EXTRA_BODY_PROTOCOLS.includes(upstream.value)) {
       let parsed;
       try {
         parsed = JSON.parse(extraText);
@@ -299,9 +301,11 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     try {
       const saved = await call({
         action:'save', name:savedName,
-        config:{type:protocol(), model_name:savedModel, base_url:savedUrl || null,
+        config:{type:'ai-sdk', model_name:savedModel, base_url:savedUrl || null,
+          upstream:upstream.value,
+          ...(!byId('provider-workspace-field').hidden ? {workspace_id:workspace.value.trim()} : {}),
           api_key:key.value || null,
-          organization:protocol() === 'openai' ? organization.value.trim() || null : null,
+          organization:!organizationField.hidden ? organization.value.trim() || null : null,
           timeout:timeoutValue === '' ? null : Number(timeoutValue),
           thinking_effort:(thinking.value === CUSTOM_THINKING
             ? thinkingCustom.value.trim()

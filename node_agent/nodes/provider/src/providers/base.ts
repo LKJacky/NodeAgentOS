@@ -1,12 +1,5 @@
-// Provider-neutral chat types and the OpenAI-compatible implementation.
-//
-// The three protocols share these shapes. A caller sends a transcript in the neutral message shape,
-// the provider translates it to its wire, and the answer comes back in the same neutral shape. The
-// node, the page and an agent therefore never learn which protocol answered.
+// Neutral chat types, retry policy and error mapping.
 import { setTimeout as sleep } from 'node:timers/promises';
-import OpenAI from 'openai';
-
-import { scrubSurrogates } from './wellformed.js';
 
 export type JsonPrimitive = null | boolean | number | string;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -253,7 +246,7 @@ export function codeOf(error: unknown): string {
 
 /** Read one response header without assuming which SDK shape carries it. */
 function headerOf(error: object, name: string): string {
-  const headers = (error as { headers?: unknown }).headers;
+  const headers = (error as JsonObject).headers ?? (error as JsonObject).responseHeaders;
   if (headers instanceof Headers) return headers.get(name) ?? '';
   if (headers !== null && typeof headers === 'object') {
     const value = (headers as Record<string, unknown>)[name];
@@ -307,7 +300,7 @@ function textOfValue(value: unknown): string {
  *  An SDK error keeps the endpoint's own words in one of those, and which one differs per SDK. */
 function textOfLink(link: object): string {
   const parts: string[] = [];
-  for (const key of ['message', 'code', 'type', 'body', 'detail'] as const) {
+  for (const key of ['message', 'code', 'type', 'body', 'responseBody', 'detail'] as const) {
     const text = textOfValue((link as Record<string, unknown>)[key]);
     if (text !== '') parts.push(text);
   }
@@ -377,7 +370,7 @@ export function failureKind(error: unknown): FailureKind {
   if (isAbortFailure(error)) return 'aborted';
   if (isRateLimitFailure(error)) return 'rate_limit';
   if (isServerFailure(error)) return 'server';
-  if (statusOf(error) !== null) return 'http';
+  if ((statusOf(error) ?? 0) >= 300) return 'http';
   if (isConnectionFailure(error)) return 'connection';
   return 'unknown';
 }
@@ -418,7 +411,15 @@ function typeOf(error: unknown): string {
  *  `param` as JSON while `message` says only "Request Error". That buried sentence is the only part a
  *  person reading the failure can act on, so it is read back out and shown beside the type. */
 function buriedDetail(error: object): string {
-  const param = (error as { param?: unknown }).param;
+  let param = (error as JsonObject).param;
+  const raw = (error as JsonObject).responseBody;
+  if (!param && typeof raw === 'string') {
+    try {
+      param = JSON.parse(raw)?.error?.param;
+    } catch {
+      return '';
+    }
+  }
   if (typeof param !== 'string' || param.trim().startsWith('{') === false) return '';
   try {
     const parsed = JSON.parse(param) as { error?: { message?: unknown; code?: unknown } } | null;
@@ -439,7 +440,7 @@ function requestIdOf(error: object): string {
     const value = (error as Record<string, unknown>)[key];
     if (typeof value === 'string' && value !== '') return value;
   }
-  return '';
+  return headerOf(error, 'x-request-id');
 }
 
 /** One link of the cause chain, with everything a caller would need to identify it. */
@@ -603,6 +604,7 @@ export type ChatOutput = {
 };
 export type StreamOutput = {
   delta: Message;
+  finish_reason?: string;
   usage?: Usage | null;
   previous_response_id?: string | null;
   provider_state?: JsonObject;
@@ -739,88 +741,6 @@ export function messageOf(value: unknown): Message {
   return message as Message;
 }
 
-export function usageFromOpenAI(value: unknown): Usage | null {
-  if (value === null || value === undefined) return null;
-  const u = value as JsonObject;
-  return {
-    prompt_tokens: Number(u.prompt_tokens ?? 0),
-    completion_tokens: Number(u.completion_tokens ?? 0),
-    total_tokens: Number(u.total_tokens ?? 0),
-  };
-}
-
-/** POST a JSON body and return its JSON answer, raising an HttpError for a non-2xx status. */
-export async function postJson(
-  fetcher: Fetcher,
-  url: string,
-  headers: Record<string, string>,
-  body: JsonObject,
-  signal?: AbortSignal,
-): Promise<JsonObject> {
-  const response = await fetcher(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!response.ok) {
-    const text = await response.text();
-    throw new HttpError(
-      response.status,
-      `HTTP ${response.status}: ${text}`,
-      retryAfterMsFromHeader(response.headers.get('retry-after')),
-    );
-  }
-  return (await response.json()) as JsonObject;
-}
-
-/** Read a server-sent-event body and yield each JSON `data:` payload. */
-export async function* sseEvents(response: Response): AsyncGenerator<JsonObject, void, unknown> {
-  if (!response.ok) {
-    const text = await response.text();
-    throw new HttpError(
-      response.status,
-      `HTTP ${response.status}: ${text}`,
-      retryAfterMsFromHeader(response.headers.get('retry-after')),
-    );
-  }
-  if (response.body === null) throw new Error('the model stream had no body');
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let data: string[] = [];
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
-      let boundary = buffer.indexOf('\n');
-      while (boundary >= 0) {
-        let line = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 1);
-        if (line.endsWith('\r')) line = line.slice(0, -1);
-        if (line === '') {
-          if (data.length > 0) {
-            const payload = data.join('\n');
-            data = [];
-            if (payload !== '[DONE]') yield JSON.parse(payload) as JsonObject;
-          }
-        } else if (line.startsWith('data:')) {
-          data.push(line.slice(5).trimStart());
-        }
-        boundary = buffer.indexOf('\n');
-      }
-      if (done) break;
-    }
-    if (data.length > 0) {
-      const payload = data.join('\n');
-      if (payload !== '[DONE]') yield JSON.parse(payload) as JsonObject;
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-}
-
-/** What a retried request may be told: the policy to run under, and the caller's cancel. */
 export type RetryOptions = {
   policy?: RetryPolicy;
   /** A request the caller aborted is never retried, and neither is the wait before the next try. */
@@ -934,188 +854,4 @@ export abstract class Provider {
   async close(): Promise<void> {}
 }
 
-/** The OpenAI chat-completions provider. */
-export class OpenAIProvider extends Provider {
-  readonly apiKey: string | null;
-  readonly organization: string | null;
-  readonly modelName: string;
-  readonly baseUrl: string | null;
-  readonly timeout: number | null;
-  readonly effort: string | null;
-  /** The row's own fields for the wire, merged into every request body it sends; null means none. */
-  readonly extraBody: JsonObject | null;
-  readonly fetcher: Fetcher;
-  readonly client: OpenAI | null;
-  readonly host: string;
-
-  static build(data: JsonObject, fetcher: Fetcher): OpenAIProvider {
-    return new OpenAIProvider({
-      apiKey: optionalString(data, 'api_key'),
-      organization: optionalString(data, 'organization'),
-      modelName: optionalString(data, 'model_name') ?? '',
-      baseUrl: optionalString(data, 'base_url'),
-      timeout: timeoutOf(data, 'OpenAI'),
-      effort: thinkingEffort(data),
-      extraBody: extraBodyOf(data, 'OpenAI'),
-      fetcher,
-    });
-  }
-
-  constructor(options: {
-    apiKey?: string | null;
-    organization?: string | null;
-    modelName?: string;
-    baseUrl?: string | null;
-    timeout?: number | null;
-    effort?: string | null;
-    extraBody?: JsonObject | null;
-    fetcher: Fetcher;
-  }) {
-    super();
-    this.apiKey = options.apiKey ?? null;
-    this.organization = options.organization ?? null;
-    this.modelName = options.modelName ?? '';
-    this.baseUrl = options.baseUrl ?? null;
-    this.timeout = options.timeout ?? null;
-    this.effort = options.effort ?? null;
-    this.extraBody = options.extraBody ?? null;
-    this.fetcher = options.fetcher;
-    this.host = endpointHost(this.baseUrl, OPENAI_BASE_URL);
-    this.client = this.apiKey
-      ? new OpenAI({
-          apiKey: this.apiKey,
-          ...(this.organization ? { organization: this.organization } : {}),
-          ...(this.baseUrl ? { baseURL: this.baseUrl } : {}),
-          ...(this.timeout !== null ? { timeout: this.timeout * 1000 } : {}),
-          maxRetries: 0,
-          fetch: this.fetcher,
-        })
-      : null;
-  }
-
-  dump(): JsonObject {
-    return {
-      type: 'openai',
-      api_key: this.apiKey,
-      organization: this.organization,
-      model_name: this.modelName,
-      base_url: this.baseUrl,
-      timeout: this.timeout,
-      thinking_effort: this.effort,
-      extra_body: this.extraBody,
-    };
-  }
-
-  /** One transcript line as the endpoint reads it. Split out so a subclass can speak a wire whose
-   *  house rules differ from the generic one (DeepSeek, for instance, insists on a field a plain
-   *  chat-completions endpoint never heard of). */
-  protected wireMessage(message: Message): JsonObject {
-    const row = { ...message };
-    delete row.usage;
-    delete row.at;
-    delete row.took_ms;
-    return row;
-  }
-
-  protected body(
-    messages: Message[],
-    tools?: ToolSpec[] | null,
-    limit?: number | null,
-  ): JsonObject {
-    if (this.modelName === '' || this.apiKey === null) throw new Error(blankProviderMessage());
-    const body: JsonObject = {
-      model: this.modelName,
-      messages: messages.map((message) => this.wireMessage(message)),
-    };
-    if (tools && tools.length > 0) body.tools = tools;
-    if (limit !== null && limit !== undefined) body.max_completion_tokens = limit;
-    if (this.effort) body.reasoning_effort = this.effort;
-    return body;
-  }
-
-  /** One request body as the wire gets it: what `body` built, then the row's `extra_body` on top.
-   *
-   *  The merge is last so a private field an upstream wants (`top_k`, `for_training`,
-   *  `chat_template_kwargs`, …) reaches the request exactly as the row spelled it; the fields the
-   *  provider itself writes are protected, because `extra_body` naming one is refused when the row
-   *  is built (see `extraBodyOf`). `chat` and `chatStream` both go through here, so a stream carries
-   *  the same extra fields a plain chat does, and `stream`/`stream_options` stay the provider's. */
-  protected requestBody(
-    messages: Message[],
-    tools?: ToolSpec[] | null,
-    limit?: number | null,
-    stream?: { stream: true; stream_options: JsonObject },
-  ): JsonObject {
-    const body = this.body(messages, tools, limit);
-    if (stream !== undefined) {
-      body.stream = stream.stream;
-      body.stream_options = stream.stream_options;
-    }
-    // Every string in the body is made valid Unicode here, on the way to the wire: a lone
-    // surrogate fails the whole request with a 400 the retry policy then repeats eight times.
-    return scrubSurrogates(mergeExtraBody(body, this.extraBody));
-  }
-
-  async chat(
-    messages: Message[],
-    tools?: ToolSpec[] | null,
-    maxCompletionTokens?: number | null,
-    _previousResponseId?: string | null,
-  ): Promise<ChatOutput> {
-    const body = this.requestBody(messages, tools, maxCompletionTokens);
-    if (this.client === null) throw new Error(blankProviderMessage());
-    const client = this.client;
-    const response = await this.attempt(() => client.chat.completions.create(body as never));
-    const payload = JSON.parse(JSON.stringify(response)) as JsonObject;
-    const choices = payload.choices as JsonObject[] | undefined;
-    const message = messageOf((choices?.[0] as JsonObject | undefined)?.message);
-    return {
-      message,
-      usage: usageFromOpenAI(payload.usage),
-      previous_response_id: null,
-    };
-  }
-
-  async *chatStream(
-    messages: Message[],
-    tools?: ToolSpec[] | null,
-    maxCompletionTokens?: number | null,
-    _previousResponseId?: string | null,
-    signal?: AbortSignal,
-  ): AsyncGenerator<StreamOutput, void, unknown> {
-    const body = this.requestBody(messages, tools, maxCompletionTokens, {
-      stream: true,
-      stream_options: { include_usage: true },
-    });
-    if (this.client === null) throw new Error(blankProviderMessage());
-    const client = this.client;
-    yield* this.attemptStream(async function* () {
-      const stream = await client.chat.completions.create(body as never, { signal });
-      try {
-        for await (const chunk of stream as unknown as AsyncIterable<unknown>) {
-          const payload = JSON.parse(JSON.stringify(chunk)) as JsonObject;
-          const usage = usageFromOpenAI(payload.usage);
-          const choices = payload.choices as JsonObject[] | undefined;
-          if (!choices || choices.length === 0) {
-            yield { delta: {}, usage, previous_response_id: null };
-            continue;
-          }
-          for (const choice of choices) {
-            const reason = choice.finish_reason;
-            yield {
-              delta: messageOf(choice.delta),
-              usage,
-              previous_response_id: null,
-              ...(typeof reason === 'string' && reason !== '' ? { finish_reason: reason } : {}),
-            };
-          }
-        }
-      } finally {
-        (stream as { controller?: AbortController }).controller?.abort();
-      }
-    }, signal);
-  }
-}
-
-/** The same class under the name the retry policy talks about. */
 export { Provider as BaseProvider };

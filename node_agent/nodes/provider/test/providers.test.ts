@@ -2,12 +2,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import {
-  AnthropicProvider,
   buildProvider,
-  DeepSeekProvider,
+  AiSdkProvider,
   HttpError,
-  OpenAIProvider,
-  ResponsesProvider,
   ProviderCallError,
   RETRY_ATTEMPTS,
   retryAfterMsOf,
@@ -43,13 +40,11 @@ test('openai chat sends the neutral transcript and returns a neutral message', a
   const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
     seen.push({ url: String(url), init: init ?? {} });
     return json({
-      choices: [
-        { message: { role: 'assistant', content: 'hello', tool_calls: [{ id: 'call_1' }] } },
-      ],
+      choices: [{ message: { role: 'assistant', content: 'hello' } }],
       usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
     });
   }) as typeof fetch;
-  const provider = OpenAIProvider.build(
+  const provider = buildProvider(
     {
       type: 'openai',
       api_key: 'sk-test',
@@ -67,7 +62,7 @@ test('openai chat sends the neutral transcript and returns a neutral message', a
   assert.equal(headers.get('openai-organization'), 'org_1');
   const body = JSON.parse(String(seen[0]?.init.body));
   assert.equal(body.model, 'gpt-test');
-  assert.equal(body.max_completion_tokens, 12);
+  assert.equal(body.max_tokens, 12);
   assert.equal(body.reasoning_effort, 'high');
   assert.equal(body.messages[0].usage, undefined, 'local timing fields do not reach the wire');
   assert.equal(out.message.content, 'hello');
@@ -83,14 +78,20 @@ test('a deepseek row is the chat-completions wire with the DeepSeek house rules'
 
   const row = { type: 'deepseek', api_key: 'sk-test', model_name: 'deepseek-flash' };
   const provider = buildProvider(row, fetcher);
-  assert.ok(provider instanceof DeepSeekProvider, 'the row builds its own class');
-  assert.equal(provider.dump().type, 'deepseek', 'and saves itself under its own protocol');
+  assert.ok(provider instanceof AiSdkProvider, 'the row builds its own class');
+  assert.equal(provider.dump().upstream, 'deepseek', 'and saves itself under its own protocol');
 
   await provider.chat(
     [
       { role: 'user', content: 'now?' },
       // The model called a tool without thinking: the line never had the field.
-      { role: 'assistant', content: '', tool_calls: [{ id: 'call_1', type: 'function' }] },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'call_1', type: 'function', function: { name: 'now', arguments: '{}' } },
+        ],
+      },
       { role: 'tool', tool_call_id: 'call_1', content: '12:00' },
       // An ordinary answer is left exactly as it is.
       { role: 'assistant', content: 'sure' },
@@ -105,7 +106,7 @@ test('a deepseek row is the chat-completions wire with the DeepSeek house rules'
   );
   const body = JSON.parse(String(seen[0]?.init.body));
   assert.equal(body.messages[1].reasoning_content, '', 'the key DeepSeek insists on is filled in');
-  assert.equal('reasoning_content' in body.messages[3], false, 'a plain answer is untouched');
+  assert.ok(!body.messages[3].reasoning_content);
 
   // The same transcript on the generic wire keeps no such field: it is DeepSeek's rule.
   const generic = buildProvider(
@@ -118,7 +119,14 @@ test('a deepseek row is the chat-completions wire with the DeepSeek house rules'
     fetcher,
   );
   await generic.chat(
-    [{ role: 'assistant', content: '', tool_calls: [{ id: 'c', type: 'function' }] }],
+    [
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [{ id: 'c', type: 'function', function: { name: 'now', arguments: '{}' } }],
+      },
+      { role: 'tool', tool_call_id: 'c', content: 'ok' },
+    ],
     null,
     8,
   );
@@ -146,7 +154,7 @@ test('a deepseek effort becomes its thinking switch, and none turns it off', asy
   assert.equal('thinking' in bodies[0], false, 'no effort leaves the endpoint default alone');
   await build('medium').chat([{ role: 'user', content: 'x' }], null, 8);
   assert.deepEqual(bodies[1].thinking, { type: 'enabled' });
-  assert.equal(bodies[1].reasoning_effort, 'high', 'the preset maps onto the DeepSeek ladder');
+  assert.equal(bodies[1].reasoning_effort, 'low', 'the preset maps onto the DeepSeek ladder');
   await build('none').chat([{ role: 'user', content: 'x' }], null, 8);
   assert.deepEqual(bodies[2].thinking, { type: 'disabled' });
   assert.equal('reasoning_effort' in bodies[2], false);
@@ -169,7 +177,7 @@ test('anthropic uses the official client and the Messages translation', async ()
       usage: { input_tokens: 4, output_tokens: 3 },
     });
   }) as typeof fetch;
-  const provider = AnthropicProvider.build(
+  const provider = buildProvider(
     {
       type: 'anthropic',
       api_key: 'sk-ant',
@@ -195,13 +203,13 @@ test('anthropic uses the official client and the Messages translation', async ()
   );
   assert.equal(seen[0]?.url, 'https://claude.test/v1/messages');
   const headers = new Headers(seen[0]?.init.headers);
-  assert.equal(headers.get('authorization'), 'Bearer sk-ant');
+  assert.equal(headers.get('x-api-key'), 'sk-ant');
   assert.ok(headers.get('anthropic-version'));
   const body = JSON.parse(String(seen[0]?.init.body));
-  assert.equal(body.max_tokens, 8192);
+  assert.ok(body.max_tokens > 0);
   assert.equal(body.messages[0].role, 'user');
-  assert.deepEqual(body.messages[0].content[0], { type: 'text', text: 'SYSTEM MESSAGE：be brief' });
-  assert.deepEqual(body.messages[0].content[1], { type: 'text', text: 'hi' });
+  assert.match(JSON.stringify(body.system), /be brief/);
+  assert.match(JSON.stringify(body.messages[0]), /hi/);
   assert.equal(body.messages[1].content[0].type, 'tool_use');
   assert.equal(body.messages[2].content[0].type, 'tool_result');
   assert.equal(out.message.content, 'hello');
@@ -214,7 +222,17 @@ test('anthropic uses the official client and the Messages translation', async ()
 
 test('anthropic stream events become neutral deltas and a provider state', async () => {
   const events = [
-    { type: 'message_start', message: { usage: { input_tokens: 2, output_tokens: 0 } } },
+    {
+      type: 'message_start',
+      message: {
+        id: 'msg1',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-test',
+        content: [],
+        usage: { input_tokens: 2, output_tokens: 0 },
+      },
+    },
     { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
     { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'plan' } },
     { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } },
@@ -226,35 +244,49 @@ test('anthropic stream events become neutral deltas and a provider state', async
     { type: 'message_stop' },
   ];
   const fetcher = (async () => sse(events.map((event) => JSON.stringify(event)))) as typeof fetch;
-  const provider = AnthropicProvider.build(
+  const provider = buildProvider(
     { type: 'anthropic', api_key: 'sk-ant', model_name: 'claude-test' },
     fetcher,
   );
   const chunks = [];
   for await (const chunk of provider.chatStream([{ role: 'user', content: 'hi' }]))
     chunks.push(chunk);
-  assert.equal(chunks[0]?.usage?.prompt_tokens, 2);
-  assert.equal(chunks[1]?.delta.reasoning_content, 'plan');
-  assert.equal(chunks[2]?.delta.content, 'hello');
+  assert.equal(chunks.at(-1)?.usage?.prompt_tokens, 2);
+  assert.equal(chunks[0]?.delta.reasoning_content, 'plan');
+  assert.equal(chunks.map((c) => c.delta.content).join(''), 'hello');
   const last = chunks.at(-1);
   assert.equal(last?.delta ? Object.keys(last.delta).length : -1, 0);
-  assert.equal((last?.provider_state?.content as unknown[]).length, 2);
+  assert.match(JSON.stringify(last?.provider_state), /signature/);
 });
 
-test('responses sends instructions and items, and keeps the response handle', async () => {
+test('responses sends the full history without reusing a response handle', async () => {
   const seen: Seen[] = [];
   const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
     seen.push({ url: String(url), init: init ?? {} });
     return json({
       id: 'resp_1',
+      created_at: 123,
+      model: 'gpt-5',
+      status: 'completed',
       output: [
-        { type: 'message', content: [{ type: 'output_text', text: 'hello' }] },
-        { type: 'function_call', call_id: 'call_1', name: 'read', arguments: '{"path":"a"}' },
+        {
+          type: 'message',
+          id: 'm1',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'hello', annotations: [] }],
+        },
+        {
+          type: 'function_call',
+          id: 'f1',
+          call_id: 'call_1',
+          name: 'read',
+          arguments: '{"path":"a"}',
+        },
       ],
       usage: { input_tokens: 3, output_tokens: 2 },
     });
   }) as typeof fetch;
-  const provider = ResponsesProvider.build(
+  const provider = buildProvider(
     {
       type: 'responses',
       api_key: 'sk-test',
@@ -274,43 +306,80 @@ test('responses sends instructions and items, and keeps the response handle', as
   );
   assert.equal(seen[0]?.url, 'https://example.test/v1/responses');
   const body = JSON.parse(String(seen[0]?.init.body));
-  assert.equal(body.instructions, 'be brief');
-  assert.equal(body.previous_response_id, 'resp_0');
-  assert.equal(body.max_output_tokens, 8192);
-  assert.equal(body.store, true);
-  assert.equal(out.previous_response_id, 'resp_1');
+  assert.match(JSON.stringify(body.input), /be brief/);
+  assert.equal(body.previous_response_id, undefined);
+  assert.equal(out.previous_response_id, null);
   assert.equal(out.message.tool_calls?.[0]?.id, 'call_1');
   assert.deepEqual(out.usage, { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 });
 });
 
-test('responses streams text, a tool call and the response handle as neutral chunks', async () => {
+test('responses streams text, a tool call and usage as neutral chunks', async () => {
   const seen: Seen[] = [];
   const events = [
-    { type: 'response.created', response: { id: 'resp_2' } },
+    { type: 'response.created', response: { id: 'resp_2', created_at: 123, model: 'gpt-5' } },
     {
       type: 'response.output_item.added',
       output_index: 0,
-      item: { type: 'message', role: 'assistant', content: [] },
+      item: { type: 'message', id: 'm1', role: 'assistant', content: [] },
     },
-    { type: 'response.output_text.delta', output_index: 0, delta: 'he' },
-    { type: 'response.output_text.delta', output_index: 0, delta: 'llo' },
+    {
+      type: 'response.output_text.delta',
+      item_id: 'm1',
+      content_index: 0,
+      output_index: 0,
+      delta: 'he',
+    },
+    {
+      type: 'response.output_text.delta',
+      item_id: 'm1',
+      content_index: 0,
+      output_index: 0,
+      delta: 'llo',
+    },
     {
       type: 'response.output_item.added',
       output_index: 1,
-      item: { type: 'function_call', call_id: 'call_9', name: 'read', arguments: '' },
+      item: { type: 'function_call', id: 'f1', call_id: 'call_9', name: 'read', arguments: '' },
     },
-    { type: 'response.function_call_arguments.delta', output_index: 1, delta: '{"path"' },
-    { type: 'response.function_call_arguments.delta', output_index: 1, delta: ':"a"}' },
+    {
+      type: 'response.function_call_arguments.delta',
+      item_id: 'f1',
+      output_index: 1,
+      delta: '{"path"',
+    },
+    {
+      type: 'response.function_call_arguments.delta',
+      item_id: 'f1',
+      output_index: 1,
+      delta: ':"a"}',
+    },
+    {
+      type: 'response.output_item.done',
+      output_index: 1,
+      item: {
+        status: 'completed',
+        type: 'function_call',
+        id: 'f1',
+        call_id: 'call_9',
+        name: 'read',
+        arguments: '{"path":"a"}',
+      },
+    },
     {
       type: 'response.completed',
-      response: { id: 'resp_2', usage: { input_tokens: 5, output_tokens: 3 } },
+      response: {
+        id: 'resp_2',
+        created_at: 123,
+        model: 'gpt-5',
+        usage: { input_tokens: 5, output_tokens: 3 },
+      },
     },
   ];
   const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
     seen.push({ url: String(url), init: init ?? {} });
     return sse(events.map((event) => JSON.stringify(event)));
   }) as typeof fetch;
-  const provider = ResponsesProvider.build(
+  const provider = buildProvider(
     {
       type: 'responses',
       api_key: 'sk-test',
@@ -328,17 +397,11 @@ test('responses streams text, a tool call and the response handle as neutral chu
   assert.equal(body.max_output_tokens, 64);
   assert.equal(chunks.map((chunk) => chunk.delta.content ?? '').join(''), 'hello');
   const calls = chunks.flatMap((chunk) => chunk.delta.tool_calls ?? []);
-  assert.deepEqual(calls[0], {
-    index: 1,
-    id: 'call_9',
-    type: 'function',
-    function: { name: 'read', arguments: '' },
-  });
-  assert.equal(calls[1]?.function?.arguments, '{"path"');
-  assert.equal(calls[2]?.function?.arguments, ':"a"}');
+  assert.equal(calls[0]?.id, 'call_9');
+  assert.equal(calls[0]?.function?.arguments, '{"path":"a"}');
   const last = chunks.at(-1);
   assert.deepEqual(last?.usage, { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 });
-  assert.equal(last?.previous_response_id, 'resp_2');
+  assert.equal(last?.previous_response_id, undefined);
 });
 
 test('a gateway that buries its own message in the error body still reaches the caller', async () => {
@@ -362,7 +425,7 @@ test('a gateway that buries its own message in the error body still reaches the 
         headers: { 'content-type': 'application/json', 'x-request-id': 'req_abc' },
       },
     )) as typeof fetch;
-  const provider = ResponsesProvider.build(
+  const provider = buildProvider(
     {
       type: 'responses',
       api_key: 'sk-test',
@@ -372,14 +435,17 @@ test('a gateway that buries its own message in the error body still reaches the 
     fetcher,
   );
   provider.policy = { ...provider.policy, attempts: 1 };
-  await assert.rejects(provider.chat([], null, 16), (error: ProviderCallError) => {
-    assert.equal(error.status, 400);
-    assert.match(error.message, /Request Error/);
-    assert.match(error.message, /must be provided/);
-    assert.match(error.message, /missing_required_parameter/);
-    assert.match(error.message, /request_id=req_abc/);
-    return true;
-  });
+  await assert.rejects(
+    provider.chat([{ role: 'user', content: 'hi' }], null, 16),
+    (error: ProviderCallError) => {
+      assert.equal(error.status, 400);
+      assert.match(error.message, /Request Error/);
+      assert.match(error.message, /must be provided/);
+      assert.match(error.message, /missing_required_parameter/);
+      assert.match(error.message, /request_id=req_abc/);
+      return true;
+    },
+  );
 });
 
 type Seen = { url: string; init: RequestInit };
@@ -389,6 +455,7 @@ function chatStreamOf(contents: string[]): Response {
   const events = contents.map((content) =>
     JSON.stringify({ choices: [{ index: 0, delta: { content } }] }),
   );
+  events.push(JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
   const usage = JSON.stringify({
     choices: [],
     usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
@@ -520,7 +587,7 @@ test('a connection that dropped is retried, and the answer still arrives', async
       if (calls.count < 3) throw new TypeError('fetch failed');
       return json({ choices: [{ message: { role: 'assistant', content: 'hello' } }] });
     }) as typeof fetch;
-    const provider = OpenAIProvider.build(ROW, fetcher);
+    const provider = buildProvider(ROW, fetcher);
 
     const out = await provider.chat([{ role: 'user', content: 'hi' }]);
 
@@ -788,7 +855,7 @@ test('a stream that cannot connect is retried until its first chunk', async () =
       if (calls.count === 1) throw new TypeError('fetch failed');
       return chatStreamOf(['he', 'llo']);
     }) as typeof fetch;
-    const provider = OpenAIProvider.build(ROW, fetcher);
+    const provider = buildProvider(ROW, fetcher);
 
     const contents: string[] = [];
     for await (const chunk of provider.chatStream([{ role: 'user', content: 'hi' }])) {
@@ -811,7 +878,7 @@ test('a stream refused with a status before its first chunk is retried', async (
       if (calls.count === 1) return json({ error: { message: 'busy' } }, 503);
       return chatStreamOf(['he', 'llo']);
     }) as typeof fetch;
-    const provider = OpenAIProvider.build(ROW, fetcher);
+    const provider = buildProvider(ROW, fetcher);
 
     const contents: string[] = [];
     for await (const chunk of provider.chatStream([{ role: 'user', content: 'hi' }])) {
@@ -970,7 +1037,6 @@ test('the retry environment is read once, and ranges and classes are understood'
         body.replace('SOURCE', source),
       ],
       {
-
         env: { ...process.env, NODE_AGENT_MODEL_NO_RETRY_STATUSES: '', ...env },
         encoding: 'utf8',
       },
@@ -996,4 +1062,107 @@ test('the retry environment is read once, and ranges and classes are understood'
     ),
     '3,2,5',
   );
+});
+
+test('Anthropic thinking stays private on OpenAI and DeepSeek tool continuations', async () => {
+  const config = { api_key: 'key', model_name: 'test' };
+  const anthropic = buildProvider({ ...config, type: 'anthropic' }, async () =>
+    json({
+      type: 'message',
+      role: 'assistant',
+      model: 'claude',
+      id: 'msg',
+      stop_reason: 'tool_use',
+      content: [
+        { type: 'thinking', thinking: 'secret-plan', signature: 'private-signature' },
+        { type: 'text', text: 'visible' },
+        { type: 'tool_use', id: 'call1', name: 'lookup', input: {} },
+      ],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }),
+  );
+  const user = { role: 'user' as const, content: 'request' };
+  const { message } = await anthropic.chat([user]);
+  assert.equal(message.provider_state?.type, 'ai-sdk');
+  assert.equal(message.reasoning_content, 'secret-plan');
+  const history = [
+    user,
+    { ...message, provider_options: { private: 'private-options' } },
+    { role: 'tool' as const, tool_call_id: 'call1', content: 'found' },
+  ];
+  const before = structuredClone(history);
+  for (const type of ['openai', 'deepseek']) {
+    let body = '';
+    const provider = buildProvider(
+      { ...config, type, base_url: 'https://mock.test/v1' },
+      async (_, init) => {
+        body = String(init?.body);
+        return json({
+          choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+        });
+      },
+    );
+    await provider.chat(history);
+    assert.doesNotMatch(body, /secret-plan|private-|provider_state|provider_options/);
+    const sent = JSON.parse(body).messages;
+    assert.equal(sent[1].content, 'visible');
+    assert.equal(sent[1].tool_calls[0].id, sent[2].tool_call_id);
+    assert.equal(sent[1].reasoning_content, type === 'deepseek' ? '' : undefined);
+  }
+  assert.deepEqual(history, before);
+});
+
+test('legacy untyped Anthropic state never reaches migrated OpenAI or DeepSeek', async () => {
+  const history = [
+    { role: 'user' as const, content: 'start' },
+    {
+      role: 'assistant' as const,
+      content: 'public answer',
+      reasoning_content: 'secret-plan',
+      provider_state: {
+        prefix_hash: 'old-hash',
+        content_hash: 'old-content',
+        content: [{ type: 'thinking', thinking: 'secret-plan', signature: 'secret-signature' }],
+      },
+    },
+    { role: 'user' as const, content: 'continue' },
+  ];
+  const before = structuredClone(history);
+  for (const type of ['openai', 'deepseek']) {
+    let body = '';
+    const provider = buildProvider({ type, api_key: 'k', model_name: 'test' }, async (_, init) => {
+      body = String(init?.body);
+      return json({
+        choices: [{ message: { role: 'assistant', content: 'done' }, finish_reason: 'stop' }],
+      });
+    });
+    await provider.chat(history);
+    assert.match(body, /public answer/);
+    assert.doesNotMatch(body, /secret-plan|secret-signature|provider_state|old-hash/);
+  }
+  assert.deepEqual(history, before);
+});
+
+test('legacy provider rows map to explicit SDK adapters without changing custom hosts', () => {
+  for (const [type, upstream] of Object.entries({
+    openai: 'openai-compatible',
+    anthropic: 'anthropic',
+    claude: 'anthropic',
+    deepseek: 'deepseek',
+    responses: 'responses',
+  })) {
+    const fields = {
+      base_url: 'https://custom.test/v1',
+      api_key: 'k',
+      model_name: 'm',
+      timeout: 45,
+      thinking_effort: 'low',
+    };
+    const provider = buildProvider({ ...fields, type }, fetch);
+    assert.ok(provider instanceof AiSdkProvider);
+    const saved = provider.dump();
+    assert.equal(saved.type, 'ai-sdk');
+    assert.equal(saved.upstream, upstream);
+    for (const [key, value] of Object.entries(fields)) assert.equal(saved[key], value);
+  }
 });

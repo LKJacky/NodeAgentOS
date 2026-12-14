@@ -2,6 +2,8 @@
   "new": "New provider",
   "heading": "LLM provider",
   "form": {
+    "upstream": "Upstream protocol",
+    "auto": "Auto-detect from Base URL",
     "name": "Name",
     "protocol": "Protocol",
     "model": "Model",
@@ -21,12 +23,18 @@
   },
   "type": {
     "openai": "OpenAI-compatible",
+    "ai-sdk": "AI SDK",
     "deepseek": "DeepSeek",
     "anthropic": "Anthropic (Claude)",
     "responses": "OpenAI (Responses API)"
   },
   "hint": {
+    "auto": "Blank Base URL uses Vercel AI Gateway. Known hosts and paths are matched locally, without probes. For unknown URLs select a protocol manually.",
+    "compatible": "Enter the API prefix (usually ending in /v1) and model ID. Leave the key blank for anonymous endpoints.",
+    "custom": "Enter the API prefix and deployment/model ID. Azure requires a resource endpoint and key. Vertex OAuth requires an access token in the API key field.",
+    "direct": "Use the vendor key and model ID. Leave Base URL blank for the official API or enter a proxy API prefix. Re-enter the key when changing endpoints.",
     "openai": "OpenAI-compatible: any server that speaks /v1/chat/completions, a gateway included.",
+    "ai-sdk": "Use a Vercel AI Gateway key and vendor/model ID (e.g. openai/gpt-4o). Leave the base URL blank for Vercel. Not an OpenAI-compatible endpoint.",
     "deepseek": "DeepSeek: the native chat-completions API, with its thinking switch handled for you. Leave the base URL blank to use api.deepseek.com; a gateway in front of DeepSeek takes its own address.",
     "anthropic": "Anthropic (Claude): the native Messages API. A gateway that routes Claude only there needs its own address (what comes before /v1/messages) and a model id as that gateway lists it.",
     "responses": "OpenAI (Responses API): posts to /responses instead of /chat/completions, for a deployment or gateway that serves a model there (e.g. MIOFFICE azure_openai/gpt-5.6-sol). The base URL is what comes before /responses.",
@@ -48,6 +56,7 @@
     "volatile": "Provider settings are kept until this node stops."
   },
   "error": {
+    "urlRequired": "This upstream requires a base URL.",
     "call": "Provider operation failed",
     "callFailed": "Provider call failed",
     "required": "A name and a model are both required.",
