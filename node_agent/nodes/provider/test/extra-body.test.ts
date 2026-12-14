@@ -119,8 +119,8 @@ test('a saved extra_body is read back as saved, and clearing it clears the row',
   const ctx = context(async () => new Response('{}'));
   const saved = await run<{ providers: { name: string; config: JsonObject }[] }>(
     new ProviderNode(ctx),
-    'providers',
-    { action: 'save', name: 'work', config: row('https://x.test/v1', EXTRA) },
+    'save_provider',
+    { name: 'work', config: row('https://x.test/v1', EXTRA) },
   );
   assert.deepEqual(
     saved.providers.find((provider) => provider.name === 'work')?.config.extra_body,
@@ -142,8 +142,8 @@ test('a saved extra_body is read back as saved, and clearing it clears the row',
   // Clearing the box saves null, and nothing of the old object is left behind.
   const cleared = await run<{ providers: { name: string; config: JsonObject }[] }>(
     new ProviderNode(ctx),
-    'providers',
-    { action: 'save', name: 'work', config: { ...row('https://x.test/v1'), extra_body: null } },
+    'save_provider',
+    { name: 'work', config: { ...row('https://x.test/v1'), extra_body: null } },
   );
   assert.equal(
     cleared.providers.find((provider) => provider.name === 'work')?.config.extra_body,
@@ -165,8 +165,7 @@ test('chat and chatStream post the extra fields a local endpoint reads', async (
   const published: Published[] = [];
   const ctx = context(fetch, published);
   try {
-    await run(new ProviderNode(ctx), 'providers', {
-      action: 'save',
+    await run(new ProviderNode(ctx), 'save_provider', {
       name: 'work',
       config: row(server.baseUrl, EXTRA),
     });
@@ -316,8 +315,7 @@ test('the fields the provider writes itself cannot be set from extra_body', asyn
   // The same row is refused before it is saved, so the page can say why.
   const ctx = context(async () => new Response('{}'));
   await assert.rejects(
-    run(new ProviderNode(ctx), 'providers', {
-      action: 'save',
+    run(new ProviderNode(ctx), 'save_provider', {
       name: 'work',
       config: row('https://x.test/v1', { model: 'someone-elses' }),
     }),

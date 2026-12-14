@@ -6,7 +6,7 @@
 // `mode.ts` names, because that node serves this stack's own endpoint - and, without either, in this
 // process; each row selects its own protocol.
 //
-//   providers {action: list | save | delete, name?, config?}
+//   providers {} | save_provider {name, config} | delete_provider {name}
 //   chat {name, messages, tools?, max_completion_tokens?, previous_response_id?}
 //   start_stream {name, messages, tools?, max_completion_tokens?, previous_response_id?} -> {stream_id, topic}
 //   stream_ready {stream_id} -> {started}
@@ -171,10 +171,14 @@ class ProviderManager {
     );
   }
 
-  async handle(args: ToolArgs): Promise<ProviderState> {
+  async list(args: ToolArgs): Promise<ProviderState> {
+    if (args.action !== undefined && args.action !== 'list')
+      throw new Error('providers is read-only');
     await this.load();
-    const action = String(args.action ?? 'list');
-    if (action === 'list') return this.state();
+    return this.state();
+  }
+
+  async mutate(action: 'save' | 'delete', args: ToolArgs): Promise<ProviderState> {
     return await withMutation(async () => {
       await this.load();
       const name = validateName(args.name);
@@ -187,7 +191,6 @@ class ProviderManager {
         await this.persist();
         return this.state();
       }
-      if (action !== 'save') throw new Error(`unknown provider action "${action}"`);
       const raw = args.config;
       if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
         throw new Error('saving a provider needs a config object');
@@ -389,7 +392,9 @@ export class ProviderNode extends Node {
     );
     this.handlers = {
       connection: (args) => manager.connection(args),
-      providers: (args) => manager.handle(args),
+      providers: (args) => manager.list(args),
+      save_provider: (args) => manager.mutate('save', args),
+      delete_provider: (args) => manager.mutate('delete', args),
       row: (args) => manager.row(args),
       chat: (args) => manager.chat(args),
       start_stream: (args) => manager.startStream(args),

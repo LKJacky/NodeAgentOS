@@ -73,27 +73,13 @@
     "caps": {
       "providers": {
         "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "list",
-              "save",
-              "delete"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "config": {
-            "type": "object"
-          }
-        },
-        "description": "list, save, or delete named LLM providers",
+        "properties": {},
+        "description": "List named providers without credentials",
         "callers": [
           "agent"
         ],
-        "allow_edit_permission": false
+        "allow_edit_permission": false,
+        "expose": true
       },
       "row": {
         "type": "object",
@@ -240,6 +226,40 @@
         ],
         "allow_edit_permission": false,
         "expose": false
+      },
+      "save_provider": {
+        "type": "object",
+        "required": [
+          "name",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object"
+          }
+        },
+        "description": "save a named provider",
+        "callers": [],
+        "expose": false,
+        "allow_edit_permission": false
+      },
+      "delete_provider": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "description": "delete a named provider",
+        "callers": [],
+        "expose": false,
+        "allow_edit_permission": false
       }
     }
   },

@@ -131,12 +131,15 @@ export interface EnvHost {
  *  are the ones a schema uses; anything the schema leaves out is not checked. */
 function typeProblem(value: unknown, type: unknown): string | null {
   if (type === 'integer') return Number.isSafeInteger(value) ? null : 'an integer';
-  if (type === 'number') return typeof value === 'number' && Number.isFinite(value) ? null : 'a number';
+  if (type === 'number')
+    return typeof value === 'number' && Number.isFinite(value) ? null : 'a number';
   if (type === 'string') return typeof value === 'string' ? null : 'a string';
   if (type === 'boolean') return typeof value === 'boolean' ? null : 'a boolean';
   if (type === 'array') return Array.isArray(value) ? null : 'an array';
   if (type === 'object') {
-    return typeof value === 'object' && value !== null && !Array.isArray(value) ? null : 'an object';
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? null
+      : 'an object';
   }
   return null;
 }
@@ -225,6 +228,8 @@ export class AgentBusEnv {
     const shown: CapabilityEntry[] = [];
     for (const cap of caps) {
       if (cap.cap === 'ui') continue;
+      // Runtime inference uses the bus directly. Models may only list provider rows.
+      if ((name === 'provider' || name === 'local-provider') && cap.cap !== 'providers') continue;
       const {
         callers: _callers,
         expose,
@@ -351,8 +356,10 @@ export class AgentBusEnv {
 
     const unknown = Object.keys(args).filter((key) => !(key in properties));
     if (unknown.length > 0) {
-      return `${name}: unknown argument${unknown.length === 1 ? '' : 's'} ` +
-        `${unknown.join(', ')} -- ${name} ${list}`;
+      return (
+        `${name}: unknown argument${unknown.length === 1 ? '' : 's'} ` +
+        `${unknown.join(', ')} -- ${name} ${list}`
+      );
     }
     for (const key of schema.required ?? []) {
       if (args[key] === undefined || args[key] === null) {
@@ -485,6 +492,10 @@ export class AgentBusEnv {
       typeof toolArgs === 'object' && toolArgs !== null && !Array.isArray(toolArgs)
         ? (toolArgs as Record<string, unknown>)
         : {};
+    // Older provider nodes also accepted mutations on the listing capability.
+    if ((node === 'provider' || node === 'local-provider') && tool === 'providers') {
+      if (passed.action !== undefined && passed.action !== 'list') return 'providers is read-only';
+    }
     try {
       // An agent is called like every other node: the frame goes on the bus and the node answers
       // it. The one thing this family refuses is a call that would act on the agent making it -

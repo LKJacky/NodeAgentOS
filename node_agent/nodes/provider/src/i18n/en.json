@@ -89,19 +89,16 @@
     "node": "Provider",
     "desc": "Named LLM serving: OpenAI, Anthropic and Responses behind one row",
     "caps": {
-      "providers": "Providers",
+      "providers": "List providers",
       "chat": "Chat",
       "start_stream": "Start a stream",
       "stream_ready": "Stream ready",
       "cancel_stream": "Cancel a stream",
-      "ui": "Providers page"
+      "ui": "Providers page",
+      "save_provider": "Save provider",
+      "delete_provider": "Delete provider"
     },
     "args": {
-      "providers": {
-        "action": "Action",
-        "name": "Name",
-        "config": "Configuration"
-      },
       "chat": {
         "name": "Provider",
         "messages": "Messages",
@@ -121,6 +118,13 @@
       },
       "cancel_stream": {
         "stream_id": "Stream id"
+      },
+      "save_provider": {
+        "name": "Name",
+        "config": "Configuration"
+      },
+      "delete_provider": {
+        "name": "Name"
       }
     }
   }

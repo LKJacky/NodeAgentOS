@@ -66,3 +66,35 @@ test('allowSearchCache off hides search_cache and refuses it if called', async (
   });
   assert.match(answer, /switched off/);
 });
+
+test('models may only list shared and local providers, even on legacy nodes', async () => {
+  const agent = env();
+  const calls: string[] = [];
+  const nodes = ['provider', 'local-provider'];
+  Object.assign(agent.host.bus, {
+    listNodes: async () => nodes.map((name) => ({ name })),
+    listCapabilities: async () =>
+      ['providers', 'row', 'chat', 'start_stream', 'future'].map((cap) => ({
+        cap,
+        parameters: {},
+      })),
+    call: async (node: string, cap: string) => {
+      calls.push(`${node}.${cap}`);
+      return 'ok';
+    },
+  });
+  assert.deepEqual(
+    (await agent.usable()).map((e) => e.tool),
+    ['providers', 'providers'],
+  );
+  for (const node of nodes) {
+    assert.match(await agent.runOnNode({ node, tool_name: 'row' }), /not in the usable list/);
+    for (const action of ['save', 'delete'])
+      assert.match(
+        await agent.runOnNode({ node, tool_name: 'providers', tool_args: { action } }),
+        /read-only/,
+      );
+    await agent.runOnNode({ node, tool_name: 'providers', tool_args: { action: 'list' } });
+  }
+  assert.deepEqual(calls, ['provider.providers', 'local-provider.providers']);
+});

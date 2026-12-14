@@ -9,7 +9,8 @@ npm start runs it against the bus.
 
 Capabilities:
 
-- `provider.providers({ action: list | save | delete, name, config })` — the named rows, never the keys
+- `provider.providers({})` — the named rows, never the keys
+- `provider.save_provider({ name, config })` and `provider.delete_provider({ name })` — private page operations
 - `provider.row({ name })` — one row exactly as it is stored, key included, for a caller that dials the
   model in its own process (declared for `agent` alone; the rows are filed in history under this
   node's name, so this is the one way to them)

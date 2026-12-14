@@ -64,8 +64,7 @@ async function until(test: () => boolean, ms = 2000): Promise<void> {
 
 /** One saved row called `work`, so a stream test never repeats the same four lines. */
 async function saveWork(node: ProviderNode): Promise<void> {
-  await run(node, 'providers', {
-    action: 'save',
+  await run(node, 'save_provider', {
     name: 'work',
     config: {
       type: 'openai',
@@ -139,8 +138,7 @@ test('save keeps a blank key, persists the row, and a new instance loads it', as
   const node = new ProviderNode(ctx);
   const saved = await run<{
     providers: { name: string; config: Record<string, unknown>; has_api_key: boolean }[];
-  }>(node, 'providers', {
-    action: 'save',
+  }>(node, 'save_provider', {
     name: 'work',
     config: {
       type: 'openai',
@@ -166,8 +164,7 @@ test('save keeps a blank key, persists the row, and a new instance loads it', as
 
 test('a row is handed over whole, with the key, for a caller that dials it itself', async () => {
   const ctx = context(async () => new Response('{}'));
-  await run(new ProviderNode(ctx), 'providers', {
-    action: 'save',
+  await run(new ProviderNode(ctx), 'save_provider', {
     name: 'work',
     config: {
       type: 'openai',
@@ -209,8 +206,7 @@ test('chat dispatches through the saved row, and the page carries the node id', 
     )) as typeof fetch;
   const ctx = context(fetcher);
   const node = new ProviderNode(ctx);
-  await run(node, 'providers', {
-    action: 'save',
+  await run(node, 'save_provider', {
     name: 'work',
     config: {
       type: 'openai',
@@ -484,8 +480,7 @@ test('local mode keeps its rows in a file, not in the bus history', async () => 
       return await busCall<T>(node, cap, args);
     };
 
-    const saved = await run<{ persistent: boolean }>(new ProviderNode(ctx), 'providers', {
-      action: 'save',
+    const saved = await run<{ persistent: boolean }>(new ProviderNode(ctx), 'save_provider', {
       name: 'near',
       config: { type: 'openai', api_key: 'k', model_name: 'm', timeout: 3 },
     });
@@ -523,8 +518,7 @@ test('AI SDK row retains its selection without copying a cloud key to a local en
   const ctx = context(async () => new Response('{}'));
   const node = new ProviderNode(ctx);
   const save = (config: Record<string, unknown>) =>
-    run(node, 'providers', {
-      action: 'save',
+    run(node, 'save_provider', {
       name: 'sdk',
       config: { type: 'ai-sdk', model_name: 'model', ...config },
     });
@@ -548,4 +542,25 @@ test('AI SDK selector receives public route metadata from the server', async () 
   assert.match(page, /"id":"amazon-bedrock"/);
   assert.match(page, /"id":"vertex-anthropic"/);
   assert.match(page, /"id":"open-responses"/);
+});
+
+test('only listing is exposed among configuration operations; legacy actions cannot mutate', async () => {
+  const { readFileSync } = await import('node:fs');
+  const caps = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).node
+    .caps;
+  assert.equal(caps.providers.expose, true);
+  const node = new ProviderNode(context(async () => Response.json({})));
+  const names = async () =>
+    (await run<{ providers: { name: string }[] }>(node, 'providers', {})).providers.map(
+      (row) => row.name,
+    );
+  const before = await names();
+  for (const action of ['save', 'delete']) {
+    assert.equal(caps[action + '_provider'].expose, false);
+    await assert.rejects(run(node, 'providers', { action, name: 'work' }), /read-only/);
+  }
+  await saveWork(node);
+  assert.ok((await names()).includes('work'));
+  await run(node, 'delete_provider', { name: 'work' });
+  assert.deepEqual(await names(), before);
 });

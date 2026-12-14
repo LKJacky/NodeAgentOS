@@ -186,10 +186,10 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     return response.json();
   }
 
-  async function call(args) {
+  async function call(cap, args = {}) {
     error.textContent = '';
     status.textContent = '';
-    const reply = await post(`${NODE}.providers`, args);
+    const reply = await post(`${NODE}.${cap}`, args);
     if (!reply.ok) { error.textContent = reply.error || t('error.call'); return null; }
     state = reply.value;
     return state;
@@ -249,7 +249,7 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   }
 
   async function load() {
-    if (!(await call({action:'list'}))) return;
+    if (!(await call('providers'))) return;
     show(state.providers.find((item) => item.name === selected) ?? state.providers[0]);
   }
 
@@ -301,8 +301,8 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     }
     save.disabled = true;
     try {
-      const saved = await call({
-        action:'save', name:savedName,
+      const saved = await call('save_provider', {
+        name:savedName,
         config:{type:'ai-sdk', model_name:savedModel, base_url:savedUrl || null,
           upstream:upstream.value,
           ...(!byId('provider-workspace-field').hidden ? {workspace_id:workspace.value.trim()} : {}),
@@ -385,7 +385,7 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   });
   remove.addEventListener('click', async () => {
     if (!selected || !confirm(t('confirm.delete', { name: selected }))) return;
-    if (await call({action:'delete', name:selected})) show(state.providers[0]);
+    if (await call('delete_provider', {name:selected})) show(state.providers[0]);
   });
   void load();
 })();
