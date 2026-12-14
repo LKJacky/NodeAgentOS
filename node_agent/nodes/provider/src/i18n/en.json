@@ -19,7 +19,8 @@
     "keyKeep": "Leave blank to keep the current key",
     "save": "Save",
     "test": "Test connection",
-    "delete": "Delete"
+    "delete": "Delete",
+    "workspace": "Anthropic AWS Workspace ID"
   },
   "type": {
     "openai": "OpenAI-compatible",
@@ -63,10 +64,12 @@
     "baseUrl": "The base URL starts with http:// or https://.",
     "extraBodyJson": "The extra request body is not valid JSON.",
     "extraBodyObject": "The extra request body must be a JSON object, such as {\"top_k\": -1}.",
-    "selectFirst": "Save or select a provider first."
+    "selectFirst": "Save or select a provider first.",
+    "timeout": "Timeout must be a number."
   },
   "status": {
-    "saved": "Saved provider “{name}”."
+    "saved": "Saved provider “{name}”.",
+    "deleted": "Deleted provider “{name}”."
   },
   "test": {
     "testing": "Testing…",
