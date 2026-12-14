@@ -239,6 +239,8 @@ export const upstreamChoices = Object.entries(routes).map(([id, { label, url, an
   anonymous,
 }));
 
+export class UnknownEndpoint extends Error {}
+
 // Resolve locally, without probing, retrying another protocol or inspecting the model ID.
 function detect(url: URL): Protocol {
   const path = url.pathname.replace(/\/+$/, '');
@@ -270,7 +272,8 @@ function detect(url: URL): Protocol {
   if (path.endsWith('/v1beta')) return 'google';
   if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && path === '/v1')
     return 'openai-compatible';
-  throw new Error(
+  if (path.endsWith('/responses')) return 'open-responses';
+  throw new UnknownEndpoint(
     'Cannot detect AI SDK upstream from base_url; select an explicit upstream protocol',
   );
 }

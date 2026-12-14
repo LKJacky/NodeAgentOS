@@ -274,12 +274,19 @@ export class AiSdkProvider extends Provider {
       timeout: timeoutOf(data, 'AI SDK'),
       thinking_effort: reasoningOf(data) ?? null,
     };
+    // Keep legacy settings round-trippable, but never send an OpenAI organization to a proxy.
+    const sendOrganization =
+      ['openai', 'openai-compatible', 'responses', 'openai-completion'].includes(
+        this.upstream.protocol,
+      ) &&
+      new URL(this.upstream.baseURL).origin === 'https://api.openai.com' &&
+      organization;
     this.fetcher =
-      !extra && !organization
+      !extra && !sendOrganization
         ? fetcher
         : (input, init) => {
             const headers = new Headers(init?.headers);
-            if (organization) headers.set('OpenAI-Organization', organization);
+            if (sendOrganization) headers.set('OpenAI-Organization', sendOrganization);
             const body =
               extra && typeof init?.body === 'string'
                 ? JSON.stringify(mergeExtraBody(JSON.parse(init.body), extra))

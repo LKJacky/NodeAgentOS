@@ -9,7 +9,7 @@
     "model": "Model",
     "baseUrl": "Base URL",
     "apiKey": "API key",
-    "organization": "Organization",
+    "organization": "Organization (sent only to https://api.openai.com; ignored for custom endpoints)",
     "timeout": "Timeout (seconds)",
     "thinking": "Thinking effort",
     "thinkingCustom": "Custom effort",
@@ -18,7 +18,7 @@
     "keyNew": "API key",
     "keyKeep": "Leave blank to keep the current key",
     "save": "Save",
-    "test": "Test",
+    "test": "Test connection",
     "delete": "Delete"
   },
   "type": {
@@ -70,9 +70,17 @@
   },
   "test": {
     "testing": "Testing…",
-    "usage": " ({prompt} in / {completion} out)",
-    "ok": "{reply}{usage} — tested “{name}” with its saved config.",
-    "empty": "Provider call succeeded (empty reply).{usage} Tested “{name}” with its saved config."
+    "preview": "Detected: {protocol}",
+    "unknown": "Unknown address. Select a protocol or test the connection.",
+    "invalid": "Check the model, address and protocol settings.",
+    "multiple": "Unknown protocol. Send up to 4 potentially billed requests without chat history?",
+    "single": "Send one potentially billed {protocol} request without chat history?",
+    "key": "Enter the API key for this endpoint.",
+    "auth": "Check the API key and permissions.",
+    "limit": "Rate limited. Try again later.",
+    "timeout": "Connection timed out.",
+    "failed": "Connection failed. Check the endpoint and model.",
+    "success": "Connected via {protocol}. No settings were saved."
   },
   "confirm": {
     "delete": "Delete provider “{name}”?"

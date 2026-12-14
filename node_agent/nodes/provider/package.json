@@ -209,6 +209,37 @@
         "callers": [],
         "allow_edit_permission": false,
         "expose": false
+      },
+      "connection": {
+        "type": "object",
+        "required": [
+          "mode",
+          "config"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "preview",
+              "test"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "discover": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        },
+        "description": "Preview a route or test an unsaved connection with a fixed, potentially billed prompt",
+        "callers": [
+          "agent"
+        ],
+        "allow_edit_permission": false,
+        "expose": false
       }
     }
   },

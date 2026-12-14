@@ -19,6 +19,7 @@
 // `stream_ready`, so not one delta can be published into a room nobody is in yet. The id is the
 // whole address - never the caller's name, which would mix two agents' deltas and outlive the
 // request - and it is forgotten as soon as the stream ends, fails or is cancelled.
+import { connection } from './providers/connection.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
@@ -157,6 +158,17 @@ class ProviderManager {
 
   async persist(): Promise<void> {
     await this.store.write(this.dumped());
+  }
+
+  async connection(args: ToolArgs) {
+    if (args.mode !== 'test' || !args.name) return connection(args, this.ctx.fetch);
+    await this.load();
+    const name = validateName(args.name);
+    return connection(
+      args,
+      this.ctx.fetch,
+      Object.hasOwn(this.providers, name) ? this.providers[name] : undefined,
+    );
   }
 
   async handle(args: ToolArgs): Promise<ProviderState> {
@@ -376,6 +388,7 @@ export class ProviderNode extends Node {
       providerStore(ctx, localConfigPath(ctx.nodeId, process.env, ctx.home)),
     );
     this.handlers = {
+      connection: (args) => manager.connection(args),
       providers: (args) => manager.handle(args),
       row: (args) => manager.row(args),
       chat: (args) => manager.chat(args),

@@ -39,7 +39,7 @@ Legacy `type` values migrate on read: `openai` → `openai-compatible` (default 
 `responses` → `responses`. The persisted shape on save is `{type: "ai-sdk", upstream, ...}`.
 Send full transcripts, including tool results; Responses no longer uses `previous_response_id`.
 Old private state is not replayed. Use `extra_body` only on Chat Completions (`openai`,
-`openai-compatible`, `deepseek`). The SDK controls reasoning presets and token field names.
+`openai-compatible`, `deepseek`). Legacy `organization` is retained, but its header is sent only to the official HTTPS OpenAI origin, not proxies. The SDK controls reasoning presets and token field names.
 
 Select an **Upstream protocol**. New rows in the UI default to `auto`.
 For example, to use an Ollama server reachable from the process making the model call:
@@ -81,3 +81,13 @@ This covers language generation, not every community plugin or non-language SDK 
 Features vary by endpoint. Traditional text Completions are not tool-calling chat models. For
 Gemini, Bedrock and text Completions, initial system instructions are joined and later system
 notices are sent as labeled user messages in place because these wires reject mid-turn system roles.
+
+### Test connection
+
+The page previews the route via `connection` (no upstream request). Test uses the current
+form's endpoint, credentials and model without saving. A saved key is reused only for the same
+row and endpoint. The test uses a fixed prompt, not history, tools or custom body fields.
+Explicit/recognized routes get one request. For unknown prefixes, confirmation permits up to
+four potentially billed requests: Chat Completions, Messages, Gemini and Open Responses.
+Only HTTP 404/405 advances to another protocol. Redirects are not followed. A successful
+probe selects the protocol in the form; click Save to persist it.

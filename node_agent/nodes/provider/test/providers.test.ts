@@ -59,7 +59,12 @@ test('openai chat sends the neutral transcript and returns a neutral message', a
   assert.equal(seen[0]?.url, 'https://example.test/v1/chat/completions');
   const headers = new Headers(seen[0]?.init.headers);
   assert.equal(headers.get('authorization'), 'Bearer sk-test');
-  assert.equal(headers.get('openai-organization'), 'org_1');
+  assert.equal(
+    headers.get('openai-organization'),
+    null,
+    'custom endpoints never receive the organization',
+  );
+  assert.equal(provider.dump().organization, 'org_1');
   const body = JSON.parse(String(seen[0]?.init.body));
   assert.equal(body.model, 'gpt-test');
   assert.equal(body.max_tokens, 12);

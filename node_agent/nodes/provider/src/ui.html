@@ -62,6 +62,7 @@
         <label id="provider-upstream-field" hidden><span data-text-key="form.upstream">Upstream protocol</span><select id="provider-upstream">
           <option value="auto" data-text-key="form.auto">Auto-detect from Base URL</option>
         </select></label>
+        <div class="note" id="provider-preview" role="status"></div>
         <label id="provider-workspace-field" hidden><span>Anthropic AWS Workspace ID</span><input id="provider-workspace" autocomplete="off" /></label>
         <label><span data-text-key="form.model">Model</span><input id="provider-model" required autocomplete="off" /></label>
         <label><span data-text-key="form.baseUrl">Base URL</span><input id="provider-url" autocomplete="url" /></label>
@@ -228,6 +229,7 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     advanced.open = Object.keys(config.extra_body ?? {}).length > 0;
     remove.disabled = !provider || (state?.providers.length ?? 0) <= 1;
     applyType();
+    invalidate();
     render();
   }
 
@@ -322,43 +324,64 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
       save.disabled = false;
     }
   });
-  byId('provider-test').addEventListener('click', async (event) => {
-    error.textContent = '';
-    status.textContent = '';
-    if (!selected) {
-      error.textContent = t('error.selectFirst');
-      return;
-    }
-    const button = event.currentTarget;
-    button.disabled = true;
-    button.textContent = t('test.testing');
-    status.textContent = t('test.testing');
+  const preview = byId('provider-preview');
+  const testButton = byId('provider-test');
+  const routeFields = () => ({upstream:upstream.value, base_url:url.value.trim() || null,
+    workspace_id:workspace.value.trim()});
+  const label = id => choices.find(choice => choice.id === id)?.label ?? id;
+  let revision = 0;
+  let pending;
+  function invalidate() {
+    revision++;
+    clearTimeout(pending);
+    status.textContent = error.textContent = preview.textContent = '';
+    if (upstream.value !== 'auto') return;
+    const current = revision;
+    pending = setTimeout(async () => {
+      try {
+        const reply = await post(`${NODE}.connection`, {mode:'preview', config:routeFields()});
+        if (revision !== current) return;
+        const result = reply.value;
+        preview.textContent = !reply.ok || !result?.ok ? t('test.invalid') : result.protocol
+          ? t('test.preview', {protocol:label(result.protocol)}) : t('test.unknown');
+      } catch { if (revision === current) preview.textContent = t('error.call'); }
+    }, 300);
+  }
+  form.addEventListener('input', invalidate);
+  form.addEventListener('change', invalidate);
+  testButton.addEventListener('click', async () => {
+    const current = ++revision;
+    clearTimeout(pending);
+    status.textContent = error.textContent = '';
+    const config = {...routeFields(), model_name:model.value.trim(), api_key:key.value || null,
+      organization:organizationField.hidden ? null : organization.value.trim() || null};
+    if (!config.model_name) { error.textContent = t('test.invalid'); return; }
+    testButton.disabled = true;
     try {
-      // The saved row, not the form: an edit nobody saved is not what this button is asked about.
-      const reply = await post(`${NODE}.chat`, {
-        name: selected,
-        messages: [{role:'user', content:'Reply with the single word OK.'}],
-        max_completion_tokens: 512,
-      });
-      if (!reply.ok) {
-        error.textContent = reply.error || t('error.callFailed');
+      const plan = await post(`${NODE}.connection`, {mode:'preview', config:routeFields()});
+      if (current !== revision) return;
+      if (!plan.ok || !plan.value?.ok) { error.textContent = t('test.invalid'); return; }
+      const discover = !plan.value.protocol;
+      if (!confirm(t(discover ? 'test.multiple' : 'test.single', {protocol:label(plan.value.protocol)}))) return;
+      status.textContent = t('test.testing');
+      const reply = await post(`${NODE}.connection`, {mode:'test', discover, config,
+        ...(selected ? {name:selected} : {})});
+      if (current !== revision) return;
+      const result = reply.value;
+      status.textContent = '';
+      if (!reply.ok || !result?.ok) {
+        error.textContent = t('test.' + (result?.reason || 'failed')) + (result?.status ? ` (HTTP ${result.status})` : '');
         return;
       }
-      const content = reply.value?.message?.content;
-      const text = typeof content === 'string' ? content.trim() : '';
-      const usage = reply.value?.usage;
-      const counts = usage
-        ? t('test.usage', { prompt: usage.prompt_tokens, completion: usage.completion_tokens })
-        : '';
-      status.textContent = text
-        ? t('test.ok', { reply: text, usage: counts, name: selected })
-        : t('test.empty', { usage: counts, name: selected });
-    } catch (failure) {
-      error.textContent = String(failure?.message || failure);
-    } finally {
-      button.disabled = false;
-      button.textContent = t('form.test');
-    }
+      if (result.discovered) {
+        upstream.value = result.protocol;
+        applyType();
+        preview.textContent = '';
+      }
+      status.textContent = t('test.success', {protocol:label(result.protocol)});
+    } catch {
+      if (current === revision) { status.textContent = ''; error.textContent = t('error.call'); }
+    } finally { testButton.disabled = false; }
   });
   remove.addEventListener('click', async () => {
     if (!selected || !confirm(t('confirm.delete', { name: selected }))) return;

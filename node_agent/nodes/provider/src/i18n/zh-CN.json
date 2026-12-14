@@ -9,7 +9,7 @@
     "model": "模型",
     "baseUrl": "基础 URL",
     "apiKey": "API 密钥",
-    "organization": "组织",
+    "organization": "组织（仅发送至 https://api.openai.com，自定义端点忽略）",
     "timeout": "超时（秒）",
     "thinking": "思考强度",
     "thinkingCustom": "自定义强度",
@@ -18,7 +18,7 @@
     "keyNew": "API 密钥",
     "keyKeep": "留空则保留现有密钥",
     "save": "保存",
-    "test": "测试",
+    "test": "测试连接",
     "delete": "删除"
   },
   "type": {
@@ -70,9 +70,17 @@
   },
   "test": {
     "testing": "测试中…",
-    "usage": "（输入 {prompt} / 输出 {completion}）",
-    "ok": "{reply}{usage} — 已用其保存的配置测试“{name}”。",
-    "empty": "服务商调用成功（回复为空）。{usage} 已用其保存的配置测试“{name}”。"
+    "preview": "自动识别：{protocol}",
+    "unknown": "无法识别，请选择协议或点击测试连接。",
+    "invalid": "请检查模型名称、地址和协议设置。",
+    "multiple": "未知协议。最多发送 4 次真实请求，可能计费，不含对话历史。继续？",
+    "single": "使用 {protocol} 发送一次真实请求，可能计费，不含对话历史。继续？",
+    "key": "请填写当前地址的 API 密钥。",
+    "auth": "认证失败，请检查密钥和权限。",
+    "limit": "请求受限，请稍后再试。",
+    "timeout": "连接超时。",
+    "failed": "连接测试失败，请检查地址和模型。",
+    "success": "连接成功：{protocol}。配置尚未写入。"
   },
   "confirm": {
     "delete": "删除服务商“{name}”？"
