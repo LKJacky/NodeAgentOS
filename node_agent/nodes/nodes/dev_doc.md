@@ -7,21 +7,20 @@ without a single change to the agent.
 
 There are two halves to this document. The first is how to *use* this node: its page, and the
 capabilities it answers. The rest is the practical guide to *writing* one — the contract, where the
-files go, how to run and test it, and how to publish it. The `nodes` node serves this file through its
-`read-dev-doc` capability, so the page's **Doc** tab shows exactly what you are reading, and an agent
-can read it without a checkout.
+files go, how to build a DivKit page, where state lives, and how to run and test it. The `nodes` node
+serves this file through its `read-dev-doc` capability, so the page's **Doc** tab shows exactly what
+you are reading, and an agent can read it without a checkout.
 
 1. [Using this node](#1-using-this-node)
 2. [The node contract](#2-the-node-contract)
-3. [A minimal node](#3-a-minimal-node)
+3. [A minimal DivKit node](#3-a-minimal-divkit-node)
 4. [Where the files go](#4-where-the-files-go)
-5. [The page](#5-the-page)
-6. [Calling other nodes, and events](#6-calling-other-nodes-and-events)
+5. [The page: DivKit and its words](#5-the-page-divkit-and-its-words)
+6. [Calling other nodes, events and bindings](#6-calling-other-nodes-events-and-bindings)
 7. [Persistence: history in the cloud, the disk at the edge](#7-persistence-history-in-the-cloud-the-disk-at-the-edge)
 8. [Running it](#8-running-it)
 9. [Testing it](#9-testing-it)
-10. [Publishing it](#10-publishing-it)
-11. [Checklist](#11-checklist)
+10. [Checklist](#10-checklist)
 
 ---
 
@@ -31,16 +30,16 @@ can read it without a checkout.
 and no `exec`: everything it reads and writes is a history unit, and everything it starts is a project
 it materialised itself.
 
-The page is one HTML document with three tabs:
+The page is a DivKit card with four tabs:
 
 | tab | what it is |
 | --- | --- |
-| **Doc** | this guide, rendered from `read-dev-doc`. The page opens here. |
-| **Nodes** | one card per project: its entry file, its process status (`running`, `exited`, `failed`, `killed`, `timeout`, `stopped`), and its Start / Stop / Publish buttons. |
-| **Files** | the history browser: the tree, the editor, the markdown preview, and Save. |
+| **Home** | one central input — prompt **I want** / **我 想要** — that sends a localized, detailed prompt (what `nodes` is, its environment, and all its capability interfaces) plus the request to `agent.chat_no_wait`. It opens here. |
+| **Nodes** | one card per project: its entry file, its process status (`running`, `exited`, `failed`, `killed`, `timeout`, `stopped`), and its Start / Stop buttons. |
+| **Files** | the history browser: the tree, the editor, and Save. |
+| **Doc** | this guide, rendered from `read-dev-doc`. |
 
-The open tab lives in the address bar — `#doc`, `#nodes`, `#files` — so a reload comes back to it and a
-link can point at one tab; a missing or unknown hash is Doc.
+Each tab is a custom action back to `nodes.ui`; no page state is kept outside the node.
 
 Every capability, as the bus dispatches it (a project is a directory in history, `<node>/<file>` or
 `<node>/src/<file>`):
@@ -60,53 +59,28 @@ Every capability, as the bus dispatches it (a project is a directory in history,
 | `nodes.run-node` | `{path, args?, name?, yield_ms?, timeout_ms?, max_output?}` | the session line and the first output, or the exit line |
 | `nodes.list-nodes` | `{}` | JSON: `[{node_name, status, entry}]`, running first |
 | `nodes.kill-node` | `{name?, session_id?, signal?}` | which process was stopped |
-| `nodes.publish` | `{node, version?, overwrite?}` | JSON: what the store answered, plus `files` and the `publisher` it filed the node under |
 | `nodes.read-dev-doc` | `{}` | this document |
-| `nodes.ui` | `{}` | the page above |
+| `nodes.ui` | `{tab?, action?, …}` | the DivKit page above; actions come back here |
 
 So a model (or a shell) develops a node the same way a person does in the page:
 
 ```console
 nodes.write {"path":"hello/package.json", "content":"…"}
 nodes.write {"path":"hello/src/index.ts", "content":"…"}
+nodes.write {"path":"hello/src/ui.ts", "content":"…"}
 nodes.run-node {"path":"hello/src/index.ts", "name":"hello", "yield_ms":200}
 nodes.list-nodes {}
-nodes.publish {"node":"hello"}
 ```
-
-A project is `README.md`, `package.json` and `src/` — source only, never `dist/` (section 4).
-
-### Which identity a node joins with
-
-The bus has two kinds of registration and they are not interchangeable (`node_agent/bus/src/bus.ts`):
-
-| | joins with | lives in | who reaches it |
-| --- | --- | --- | --- |
-| **shared** | the bus's own token | `envelopeNodes`, `scope: "shared"` | a user space only after the runtime's control connection `connect`s the name into it |
-| **private** | `<tenant>.<HMAC-SHA256(busToken, "private-node:" + tenant)>` | `privateNodes[tenant]`, `scope: "private"` | that tenant, with no control-plane call; nobody else; it goes with the space |
-
-`run-node` starts the project as **the calling user's own node**: the child gets a credential minted
-for the tenant the call was served for (not the credential `nodes` itself was started with, which would
-be a second registration of *its* identity), plus `NODE_AGENT_TENANT` so its own outbound calls stay in
-that space. The session line says so. A **published** node is the other half: the runtime downloads the
-package and starts it with the bus token, then connects it to the user's table — which is why a
-published node is reachable from every tool and a development run is not. `nodes.publish` answers with
-the `publisher` the store recorded (the name in front of the dot of the caller's credential), so a
-publish is never mistaken for a local run.
-
-A name is one identity or the other, never both. While a development run holds `hello` privately, the
-runtime cannot register the published `hello` as shared (`the name is already taken by a private
-node`): stop the run (`nodes.kill-node`) before connecting the published version.
 
 ## 2. The node contract
 
-A node is a subclass of `Node` from the **`node-agent-sdk`** package, and everything else about it is
+A node is a subclass of `Node` from the **`@node-agent/sdk`** package, and everything else about it is
 in its `package.json`:
 
 | piece | what it is |
 | --- | --- |
-| `package.json#node` | the manifest: `id`, `desc`, `entry`, `caps`, `icon`. This one block *is* the identity — `node.id` is the bus name, and the package id the store publishes, with no second field to drift from it |
-| `class X extends Node` | `constructor(ctx: NodeContext)`, a `handlers` map from capability name to `(args) => value`, and an optional `dispose()` |
+| `package.json#node` | the manifest: `id`, `desc`, `entry`, `caps`, `icon`, plus optional `bindings` and `i18n`. This one block *is* the identity — `node.id` is the bus name and the package id, with no second `packageId` field to drift from it |
+| `class X extends Node` | `constructor(ctx: NodeContext)`, a `handlers` map from capability name to `(args) => value`, an optional `dispose()`, and an optional `onEvent(topic, value, from)` |
 | the default export | the runtime imports the module `node.entry` names and takes its default export as that class |
 
 The bus prefixes each capability with the node id: a package whose `node.id` is `hello` serving `greet`
@@ -118,27 +92,29 @@ Five rules matter more than they look:
 
 - **The runtime owns the host.** A package does not build a `NodeHost`, dial a bus, or read the bus
   address itself. `servePackage()` / `node-agent-sdk <dir>` do that, and a test can host the same
-  class with a fake `BusSession`.
+  class through `NodeHost` with a fake `BusSession` or a real `WebSocketBusSession`.
 - **One instance per invocation.** The host makes a node, calls one handler, and calls `dispose()` in a
-  `finally`. Request state belongs on the instance or in `this.ctx`, never in a module-level variable;
-  anything that must outlive the call goes to history (section 7) or to a tenant-level service.
-- **Every request should be as stateless as possible.** One instance, one call: do not keep what a
-  later call needs in a module variable, a field, or a socket. What must survive the call goes where
-  the user's data lives — history in the cloud, the disk at the edge (section 7).
-- **`ctx` is the only door in and out.** `ctx.call`, `ctx.publish`, `ctx.fetch`, `ctx.deadline`,
-  `ctx.signal`, `ctx.tenantId`, `ctx.from`. There is no `this.id`, no `this.call`, and no host
-  directory to fall back on.
-- **A node package depends on the SDK, never the other way around**, and never on a sibling node
-  package: if it needs something from another node, it calls it.
+  `finally`. Request state belongs on the instance or in `this.ctx`, never in a module-level variable.
+  An event handler gets its own fresh instance too.
+- **Long-lived state is explicit.** A node that needs one object per tenant between invocations
+  declares a key in `node.bindings` and keeps it with `ctx.bind(key, create)`; durable values go to
+  `ctx.unit(...)` (section 7). Everything else stays in the invocation.
+- **`ctx` is the only door in and out.** It carries `tenantId`, `from`, `nodeId`, `nodeAgentHome`,
+  `home`, `deadline`, `signal`, `call`, `publish`, `fetch`, `unit`, `bind` / `unbind`,
+  `listNodes`, `listCapabilities`, `subscribe` / `unsubscribe`, and `createSubNode` / `destroySubNode`
+  (some are optional on a hand-built test context; a `NodeHost` context carries them). There is no
+  `this.id`, no `this.call`, and no ambient process directory to fall back on.
+- **A node package depends on `@node-agent/sdk`, never the other way around**, and never on a sibling
+  node package: if it needs something from another node, it calls it.
 
-## 3. A minimal node
+## 3. A minimal DivKit node
 
 ```ts
 // src/index.ts
-import { readFileSync } from 'node:fs';
-import { Node, type NodeHandlers, type ToolArgs } from 'node-agent-sdk';
+import { Node, pageLanguage, type NodeHandlers, type ToolArgs } from '@node-agent/sdk';
 
-const PAGE = readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
+const plain = (value: string): string =>
+  value.replace(/\\/g, '\\\\').replace(/@\{/g, '\\@{');
 
 export class HelloNode extends Node {
   readonly handlers: NodeHandlers = {
@@ -147,8 +123,59 @@ export class HelloNode extends Node {
       if (name === '') throw new Error('greet wants a name');
       return `hello, ${name}`;
     },
-    // The page carries `__NODE__` where its own name goes; `handle` fills it in for this package.
-    ui: () => PAGE.replace('__NODE__', () => 'hello'),
+
+    ui: (args: ToolArgs) => {
+      const zh = pageLanguage(args) === 'zh-CN';
+      const action = typeof args.action === 'string' ? args.action : '';
+      const name = String(args.name ?? '').trim();
+      const answer =
+        action === 'greet' && name !== ''
+          ? `${zh ? '你好' : 'hello'}, ${name}`
+          : zh
+            ? '你好'
+            : 'Hello';
+      return {
+        format: 'divkit' as const,
+        json: {
+          card: {
+            log_id: 'hello-ui',
+            variables: [{ name: 'name', type: 'string', value: '' }],
+            states: [
+              {
+                state_id: 0,
+                div: {
+                  type: 'container',
+                  orientation: 'vertical',
+                  item_spacing: 10,
+                  items: [
+                    { type: 'text', text: plain(answer), font_size: 20 },
+                    {
+                      type: 'input',
+                      text_variable: 'name',
+                      hint_text: zh ? '你的名字' : 'Your name',
+                    },
+                    {
+                      type: 'text',
+                      text: zh ? '打招呼' : 'Greet',
+                      text_alignment_horizontal: 'center',
+                      paddings: { top: 10, right: 14, bottom: 10, left: 14 },
+                      background: [{ type: 'solid', color: '#4f46e5' }],
+                      actions: [
+                        {
+                          url: 'node-agent://custom',
+                          payload: { cap: 'ui', args: { action: 'greet', name: '@{name}' } },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          templates: {},
+        },
+      };
+    },
   };
 }
 
@@ -157,15 +184,18 @@ export default HelloNode;
 
 Notes that matter in practice:
 
-- **Return text.** The caller (the agent, a page) renders what a handler returns. A structured answer
-  is fine too — it is sent as-is — but a string is the shape every existing node uses and every caller
-  knows how to show.
+- **Return text or structured data.** The caller (the agent, a page) renders what a handler returns. A
+  string is the shape every existing node uses for a direct answer; a JSON object is fine when the
+  caller needs fields. The `ui` capability returns the DivKit envelope described below.
 - **Refusals are one line.** Throw an `Error`; the host turns it into `{ ok: false, error }` and the
   agent prints it. A stack trace across the bus is noise; say what was wrong with the arguments.
 - **Validate as if the caller is foreign**, because it is: check types, trim, reject empty names, cap
   sizes. The schema is documentation, not enforcement.
 - **`ui` is a capability like any other**: it is how a page is fetched, and it is offered to the model
-  as a tool too. Its `node.caps.ui` entry carries the schema; `node.icon` carries the picture.
+  as a tool too. Its `node.caps.ui` entry carries the schema; `node.icon` carries the picture. For
+  new nodes, return DivKit JSON and do not return a hand-written HTML document.
+- **`pageLanguage(args)`** reads the visit's `language` (`en` by default; `zh-CN` is the other
+  supported locale). The webui passes it on the first `ui` call and keeps it on every action.
 
 ## 4. Where the files go
 
@@ -174,26 +204,26 @@ The same node has two shapes, and they are not the same depth.
 **In this repo, a package** — anything TypeScript needs:
 
 ```
-external/node-agent-nodes/
+node_agent/nodes/hello-node/
   package.json        name, version, publisher, type, scripts, deps, and the `node` block
   tsconfig.json       extends the workspace base config
-  src/index.ts        the Node subclass (above); its default export is what the runtime loads
-  src/serve.ts        optional: `servePackages([directory])`, for a launcher that knows only a file
-  src/ui.html         the page, if it has one
-  src/icon.svg        the tab icon, if it has a page
-  scripts/copy-assets.mjs  copies the page and the icon into dist/ after tsc
-  test/index.test.ts  the tests (node --test)
-  dev_doc.md          this guide — served, and packed on publish
+  src/index.ts        the Node subclass (default export)
+  src/ui.ts           pure functions that build the DivKit card
+  src/i18n/en.json    sentences and display labels in English
+  src/i18n/zh-CN.json sentences and display labels in Chinese
+  src/icon.svg        the tab icon
+  scripts/copy-assets.mjs
+  test/index.test.ts
 ```
 
 **In `nodes`, a project** (history, one unit per file) — **at most two directory levels**: `<node>/<file>`
-or `<node>/src/<file>`. `src` is the only subdirectory name there is; `test/`, `dist/`, `python/` and
+or `<node>/src/<file>`. `src` is the only subdirectory name there is; `test/`, `dist/`, `i18n/` and
 anything deeper are refused by the filesystem itself:
 
 ```
 hello/package.json     the `node` block and the deps (no lock file: history is the only copy)
-hello/src/index.ts     the Node subclass
-hello/src/ui.html      the page
+hello/src/index.ts     the Node subclass (the entry)
+hello/src/ui.ts        the DivKit card builder
 hello/src/icon.svg     the tab icon
 ```
 
@@ -207,10 +237,12 @@ The limit is deliberate. A project in history is written one file at a time by a
 `node[/src]/file` shape is what keeps a path unambiguous. It also fixes what `run-node` means:
 `run-node {"path":"hello/src/index.ts"}` reads `hello` as the project and `src/index.ts` as the entry,
 and starts it as it is (Node strips the types). Tests and `npm run build` therefore live in the
-checkout (section 9), not in the project — except when publishing, which builds a temporary copy of it.
+checkout (section 9), not in the project. A history project cannot keep `src/i18n/en.json` (that is a
+third path segment), so either inline its few `Text` values in `src/i18n.ts` or use one flat module;
+the packaged checkout uses the `src/i18n/*.json` folder described in section 5.
 
-The `node` block in `package.json` is the manifest the SDK validates and the store publishes, so it
-must agree with the code:
+The `node` block in `package.json` is the manifest the SDK validates, so it must agree with the
+code:
 
 ```json
 {
@@ -219,154 +251,272 @@ must agree with the code:
   "type": "module",
   "publisher": "node-agent",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "files": ["dist", "src/ui.html", "src/icon.svg", "dev_doc.md"],
-  "scripts": { "build": "tsc -p tsconfig.json", "start": "node-agent-sdk ." },
-  "dependencies": { "node-agent-sdk": "file:../../node_agent_sdk/typescript" },
+  "files": ["dist", "src/icon.svg", "dev_doc.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "start": "node-agent-sdk ."
+  },
+  "dependencies": { "@node-agent/sdk": "^0.1.3" },
   "node": {
     "id": "hello",
     "desc": "Say hello to a name",
     "entry": "dist/index.js",
     "icon": "src/icon.svg",
-    "caps": { "greet": { "type": "object" }, "ui": { "type": "object" } }
+    "i18n": "dist/i18n",
+    "bindings": ["sessions"],
+    "caps": {
+      "greet": {
+        "type": "object",
+        "properties": { "name": { "type": "string" } },
+        "required": ["name"],
+        "callers": ["agent"]
+      },
+      "ui": { "type": "object" }
+    }
   }
 }
 ```
 
-- `node.id` is what callers type before the dot; `node.entry` is the module the runtime imports, and
-  its default export must be the class; `node.caps` maps every capability to its argument JSON Schema
-  (an object with a `type`), because that is what the directory shows a model.
-- `node.icon` is an SVG path inside the package (or the SVG / a data URL itself). A publish inlines it,
-  so the archive carries the picture rather than a path only your machine can resolve.
-- `bin` is optional. An executable node keeps one, and then `node.entry` has to be one of its targets —
-  a published node cannot silently name a different file.
-- `version` must be semver (`1.2.3`); the SDK refuses anything else before the store ever sees it.
-- `dist/` is build output: a `nodes` project does not store it, `run-node` runs the source, and
-  `nodes.publish` builds a temporary copy before packing it.
+- `node.id` is what callers type before the dot and the package identity (`publisher/id`); there is no
+  separate `packageId`. `node.entry` is the module the runtime imports, and its default export must be
+  the class. `node.caps` maps every capability to its argument JSON Schema (an object with a `type`),
+  because that is what the directory shows a model. `callers` (node names, `*`, or `[]`),
+  `allow_edit_permission` and `expose` are optional policy fields the bus reads; the bus always marks
+  `ui` as hidden from sibling nodes and from the permission editor.
+- `node.icon` is an SVG path inside the package, or the SVG / a data URL itself. Keep it small; the
+  shell draws it in the tab strip.
+- `node.i18n` names the folder holding `en.json` and `zh-CN.json`; the SDK turns its `label.*` keys into
+  the manifest's `labels`. `node.bindings`, when present, must be a non-empty list of unique binding
+  names (`^[a-z][a-z0-9_-]{0,62}$`); omit it when the node keeps no bound objects.
+- `version` must be semver (`1.2.3`), `type` must be `module`, and `publisher` is a stable name; the
+  SDK refuses anything else. `bin` is optional; if present, its targets must include `node.entry`.
+- `dist/` is build output: a `nodes` project does not store it, and `run-node` runs the source. For a
+  history project, set `node.entry` to `src/index.ts`; for a packaged checkout, point it at the built
+  entry such as `dist/index.js`.
+- `scripts/copy-assets.mjs` is where `src/icon.svg` and `src/i18n/` are copied into `dist/` so the
+  built manifest and `node.i18n` point at files that exist in the package.
 
-## 5. The page
+## 5. The page: DivKit and its words
 
-A page is one complete HTML document returned by the `ui` capability. It is embedded in the webui's
-shell (an iframe at `/panel/<node>`), and the only API it needs is the shell's proxy:
+### Return a DivKit envelope
 
-```html
-<script>
-  // index.ts fills __NODE__ with this node's id when it hands the page out. Opened directly at
-  // /panel/hello, the id is the path segment instead.
-  const INJECTED = "__NODE__";
-  const NODE = INJECTED.startsWith('__') ? location.pathname.split('/')[2] || 'hello' : INJECTED;
+A `ui` capability returns a DivKit card. The webui shell embeds it in the panel iframe, loads the
+renderer from `/webui/divkit/client.js` and calls the node through `/call`; the node never ships HTML,
+CSS or JavaScript for its page.
 
-  async function call(cap, args) {
-    const res = await fetch('/call', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ tool: `${NODE}.${cap}`, args }),
-    });
-    const body = await res.json();   // { ok: true, value } | { ok: false, error }
-    if (!body.ok) throw new Error(body.error);
-    return body.value;
-  }
-</script>
+```ts
+{
+  format: 'divkit',
+  json: { card: { log_id: 'hello-ui', variables: [], states: [{ state_id: 0, div }] }, templates: {} },
+  theme: 'system', // optional: 'light' | 'dark' | 'system'
+}
 ```
 
-- Never hard-code the node id in the page: the same code runs under whatever name a deployment gave
-  it. Fill `__NODE__` in the `ui` handler, exactly as the example does.
-- The page talks to **`/call`**, whoever forwards it. It does not know the bus URL, the token, or which
-  node hosts it.
-- `node.icon` is the SVG the shell draws in the tab strip; keep it a few hundred bytes.
-- A page with more than one view puts it in the address bar (`#doc`, `#files`, …), so a reload comes
-  back to the tab that was open. That is what this package's page does.
+- `json` is the DivKit document: `card` with `variables`, `states` (state `0` is the initial state) and
+  optional `templates`; the shell passes it straight to `window.Ya.DivKit.render`.
+- `format: 'divkit'` and `json.card` are both required. A malformed or missing envelope is an error in
+  the panel, not a blank page.
+- Keep the card builder in `src/ui.ts` as plain functions over JSON. The SDK does not prescribe helper
+  types for DivKit; write `text`, `container`, `row` and `action` helpers for the parts you use.
+- `theme` is optional; `system` follows the shell. For responsive layouts, declare an integer variable
+  `{ type: 'integer', name: 'card_width', value: 0 }`, add
+  `extensions: [{ id: 'size_provider', params: { width_variable_name: 'card_width' } }]` to a container,
+  and use `@{card_width >= 820 ? 2 : 1}` for columns.
+- Return only the DivKit envelope from `ui`. The shell owns the page wrapper, the renderer assets and
+  the transport, so a node never ships HTML, CSS or JavaScript for its page.
 
-## 6. Calling other nodes, and events
+### Actions and variables
+
+Every click is a DivKit custom action back to a capability. The shell understands two payload shapes:
+
+```ts
+// A capability on this node (the shell prefixes boot.node):
+{
+  url: 'node-agent://custom',
+  payload: { cap: 'ui', args: { action: 'save', name: '@{name}' } },
+}
+
+// An absolute address on another node:
+{
+  url: 'node-agent://custom',
+  payload: { tool: 'todo.list', args: {} },
+}
+```
+
+- Inputs bind DivKit variables: an input uses `text_variable: 'name'` (and a select uses
+  `value_variable`). A payload string may interpolate a variable with `@{name}`; the client replaces
+  it with the current value when the action fires. The shell merges the visit's `uiArgs` (for example
+  `language`) into the action's `args`, with the action's own arguments winning.
+- DivKit treats `@{...}` and `\` in strings as expressions. Escape literal `@{` as `\@{` and a
+  literal backslash as `\\` in any text that could come from a user or a file; keep one `plain()`
+  helper and use it for every displayed string.
+- A custom action's answer is handled like this: if it is a DivKit envelope, the shell renders that
+  new card; otherwise the shell calls `<node>.ui` again with the visit's `uiArgs` unless the payload
+  says `refresh: false`. Return the next card from the action, or let the refresh call `ui` build it.
+- Each answer is a fresh card. The shell destroys the old renderer instance and renders the new
+  document, so variable defaults in the new card are what the reader sees. Do not depend on the
+  previous card's input values staying in the client; put the current values in `variables` or in the
+  new card's text.
+- Keep all rendering logic on the server: the card is plain JSON, and the same `ui` capability is
+  also how an action changes tabs, submits a form or reloads after an error. No module-level state:
+  the card is rebuilt from the node's current data on every call.
+
+### Words and labels
+
+Put sentences in the same per-language resource folder the manifest names (`node.i18n`):
+
+```json
+// src/i18n/en.json
+{
+  "title": "Hello",
+  "count": "{n} waiting",
+  "label": {
+    "node": "Hello",
+    "desc": "Say hello to a name",
+    "caps": { "greet": "Greet", "ui": "Hello page" },
+    "args": { "greet": { "name": "Name" } }
+  }
+}
+```
+
+`src/i18n/zh-CN.json` carries the same keys in Chinese. Nested objects are flattened with dots
+(`count`, `form.name`); every key must have a non-empty English value because English is the
+fallback. Load and use the resource in the handler:
+
+```ts
+import { loadResource, pageLanguage, resourceTexts } from '@node-agent/sdk';
+
+const RESOURCE = loadResource(new URL('./i18n/', import.meta.url));
+const TEXTS = resourceTexts(RESOURCE);
+
+ui: (args: ToolArgs) => {
+  const language = pageLanguage(args);
+  const t = (key: string, params?: Record<string, string | number>): string =>
+    TEXTS[key]?.get(language, params) ?? key;
+  return buildCard({ language, title: t('title') });
+}
+```
+
+- `pageLanguage(args)` returns the visit's language when it is `en` or `zh-CN`, and defaults to
+  English otherwise. The webui resolves the user's language and passes it as `args.language` on the
+  first call and on every custom action; do not read `Accept-Language` inside a node.
+- `resourceTexts()` returns one `Text` per key. `text.get(language, params)` fills `{name}` placeholders
+  and falls back to English. For a small or history-project page, `new Text({ en: 'Save', 'zh-CN': '保存' })`
+  does the same without a folder.
+- The `label.*` keys become the manifest `labels` (`label.node`, `label.desc`, `label.caps.<cap>`,
+  `label.args.<cap>.<arg>`); the bus and the directory show canonical identifiers but UI lists display
+  the translated label. Keep them in the same resource files; a missing label falls back to the
+  identifier.
+- A DivKit node needs only `loadResource`, `resourceTexts`, `pageLanguage` and `Text`; the webui
+  builds the page wrapper and sends the visit's language and actions back to the node.
+
+## 6. Calling other nodes, events and bindings
 
 From inside a handler:
 
 ```ts
-const rows = await this.ctx.call<{ units: { unitId: string }[] }>('history', 'list', {});
+const rows = await this.ctx.call<{ items: unknown[] }>('todo', 'list', {});
 this.ctx.publish('progress', { done: 3 });
 const res = await this.ctx.fetch('https://example.com/data.json');
+await this.ctx.subscribe?.('todo.changed', 'todo');
 ```
 
 - `ctx.call(node, cap, args)` takes the two halves of the address, resolves **the value**, and throws
-  when the other node refused or the deadline passed. There is no `{ ok }` to unwrap: a failure is
-  this call's failure. The host adds `from` and a deadline, so the callee knows who asked and for how
-  long.
+  when the other node refused or the call ran out of time. There is no `{ ok }` to unwrap: a failure is
+  this call's failure. The host fills in `from`, the tenant and a deadline, so the callee knows who
+  asked and for how long. A call with no caller deadline uses the host's `NODE_AGENT_CALL_DEADLINE_MS`
+  ceiling; a long streaming turn should carry its own deadline from the invocation.
 - `ctx.publish(topic, value)` is fire-and-forget: nobody answers, and nobody is told if there was no
-  listener. In this SDK events go *out* only; a node that needs to react to another node calls it.
+  listener. To receive events, implement `onEvent(topic, value, from)` on the `Node` class and call
+  `ctx.subscribe(topic, publisherNode)` for the node whose events you want; `ctx.unsubscribe` stops
+  it. The host makes a fresh node for every event, just as it does for every call. Events are not
+  replayed, so use a capability call when the answer matters.
 - `ctx.fetch` is the host's `fetch`, so a test can replace it and a deployment can put a proxy in
   front of it.
 - `ctx.deadline` and `ctx.signal` say how long the invocation may still run: check the deadline before
   a long loop, and pass `ctx.signal` down to anything that can be aborted.
+- `ctx.listNodes()` and `ctx.listCapabilities(node)` read the bus directory, when the transport offers
+  one. Both are optional and may reject on a transport without a directory; do not assume a sibling
+  node exists just because it is documented.
+- `ctx.createSubNode({ name, packageRoot?, definition? })` starts another node on the same bus under
+  this tenant, and `ctx.destroySubNode(name)` stops one this host started. The returned `SubNode` has
+  `name`, `tenantId` and `stop()`; a transport that cannot open a second session refuses instead.
+
+### Bindings: one object per tenant
+
+When a node needs something that outlives one invocation — a session table, a connection pool, a
+background manager — declare the key in `package.json` and keep the object with `ctx.bind`:
+
+```json
+{ "node": { "id": "hello", "bindings": ["sessions"], "caps": { "ui": { "type": "object" } } } }
+```
+
+```ts
+import { requireBindings } from '@node-agent/sdk';
+
+const sessions = requireBindings(this.ctx).bind('sessions', (scope) => new SessionPool(scope));
+```
+
+`ctx.bind(key, create)` runs `create(scope)` on the first call for a tenant and returns the same object
+for every later call with that key and tenant; another tenant gets another object. The host never
+inspects, serializes or disposes the object. `create` receives a `BindingScope` that has no invocation
+deadline: `tenantId`, `nodeId`, `nodeAgentHome`, `home`, `unit`, `call`, `publish`, `subscribe` /
+`unsubscribe`, `listNodes`, `listCapabilities`, `fetch`, `createSubNode` and `destroySubNode`. A factory
+that throws caches nothing. `ctx.unbind(key)` drops the reference — end the object yourself first,
+because the host does not call `dispose`. Keys not declared in `node.bindings` are refused.
 
 ## 7. Persistence: history in the cloud, the disk at the edge
 
 **A node must not keep anything it wants to keep in its process.** A process is replaced — a restart, a
 redeploy, a container recreated — and whatever it held only in the Node instance is gone with it. Every
 request should be as stateless as possible, so anything that has to outlive the call is written down
-before the handler returns. *Where* it is written depends on where the node runs:
+before the handler returns.
 
-- **In the cloud** (a container, a deployed node — anything the user does not own) the only durable
-  store is the **`history` node**. A working directory and `os.tmpdir()` are not storage: a container
-  starts from its image next time, and `run-node` materialises a project into a throwaway directory and
-  deletes it when the process ends. `dist/` is code, not storage.
-- **At the edge** (the user's own computer or phone — a node the local assistant runs) the **disk** is
-  the right store. It belongs to that person, outlives the process, and is theirs to back up or delete.
-  The node writes under a data directory of its own (never inside its own package files) and treats
-  history as unavailable: there is no server to hold the units.
-
-The rule of thumb is one line: **durable state lives where the user's data lives** — history for a cloud
-node, its own directory on disk for an edge node — and everything else stays in memory.
-
-In the cloud, the one durable API is the **`history` node**, a system-level storage service on the
-bus. Where it keeps the units — a SQLite file on this machine or a history server holding a whole
-fleet — is the deployment's decision and none of the node's business: the calls and the answers are
-the same either way, so a node never learns which backend it is talking to.
-
-A unit is scoped to `(user, calling node, unitId)`, and the caller names only the last one: the history
-node takes the user from the process it runs in, and the node name from who called. One node cannot
-read another's units (or another person's), so a node's unit ids only have to be unique among its own.
-
-| capability | args | answers |
-| --- | --- | --- |
-| `history.load` | `{unitId}` | `{unit: {revision, meta, createdAt, updatedAt}}`, or `{unit: null}` |
-| `history.save` | `{unitId, meta, expectedRevision?}` | `{unit: {...}}` — the new revision |
-| `history.delete` | `{unitId, expectedRevision}` | `"persistent unit deleted"` |
-| `history.list` | `{}` | `{units: [{unitId, revision, createdAt, updatedAt}]}` — ids only, never the values |
-
-`meta` is any JSON value; `unitId` is any name the owner chooses (dots and slashes included, as long as
-it is a string). The revision is the safety belt:
-
-- `save` **without** `expectedRevision` creates the unit or replaces what it holds;
-- `save` **with** it updates exactly that revision — a unit that has moved on is refused, so two
-  writers cannot silently overwrite each other;
-- `delete` always names a revision, so nothing is dropped without having been read first.
+The SDK gives a node **one persistence interface: `Unit`**. Define a `Unit` subclass, then make one with
+`ctx.unit(UnitClass, unitId)`. The SDK picks the store from the node's registration — a private local
+node and a shared cloud node use the same API — and handles revisions for you. A node does not branch
+on deployment type and does not choose between history and files.
 
 ```ts
-// A unit that must outlive the process: read the revision, write it back with that revision.
-const STATE = 'state/counter';
+import { Node, Unit, type NodeHandlers } from '@node-agent/sdk';
 
-async function bump(ctx: NodeContext): Promise<number> {
-  const before = await ctx.call<{ unit: { meta: { n?: number }; revision: number } | null }>(
-    'history', 'load', { unitId: STATE },
-  );
-  const n = (before.unit?.meta.n ?? 0) + 1;
+class Counter extends Unit<{ n: number }> {
+  meta = { n: 0 };
 
-  const args: ToolArgs = { unitId: STATE, meta: { n } };
-  if (before.unit !== null) args.expectedRevision = before.unit.revision;
-  await ctx.call('history', 'save', args);
-  return n;
+  async bump(): Promise<number> {
+    await this.load();
+    this.meta.n += 1;
+    await this.save();
+    return this.meta.n;
+  }
 }
+
+export class CounterNode extends Node {
+  readonly handlers: NodeHandlers = {
+    bump: async () => this.ctx.unit(Counter, 'state/counter').bump(),
+  };
+}
+
+export default CounterNode;
 ```
 
-Patterns that hold up:
+How `Unit` works:
 
-- **One unit per thing**, not one blob for everything: this package's virtual filesystem does exactly
-  that — `unitId` is `files/<path>` and `meta` is `{ content }` — so a save touches one file's bytes
-  instead of rewriting the project.
-- **Load at join, save at every mutation.** A process that comes back must be able to rebuild what it
-  had; the `nodes` node restores the processes it had started from a single `state/runs` unit.
-- **Keep what a user would miss in history, and only caches in memory.** A timer, a counter, a draft, a
-  list of installed things: history. A parsed page, an open socket, a directory listing: memory.
-- **Treat a conflict as "re-read and try again"**, not as a bug: it means someone else wrote first.
+- `meta` is the JSON-serializable value the unit keeps; give it a default on the class. The SDK stores it
+  under the current user and this node automatically, so a node's `unitId` only has to be unique among
+  its own units.
+- `load()` reads the saved unit into `meta` and `revision`, leaving `meta` untouched if the unit does
+  not exist yet. Call it before reading or changing state.
+- `save()` writes `meta` as the next revision; `delete()` removes the unit. If another writer changed
+  the unit first, the write is refused as a conflict — catch the error, `load()` again and retry.
+- Use one unit per thing, not one blob for everything: one for settings, one for a task list, one per
+  document. The unit boundary is what makes a save small and a conflict local.
+- Durable state means anything a user would miss after a restart: settings, drafts, counters, installed
+  items, task progress. Parsed pages, open sockets and directory listings stay in memory.
+
+Do not write application state to your own files, and do not call the `history` node directly for
+storage; `Unit` is the SDK's persistence contract and keeps the same node code working wherever the
+SDK runs it.
 
 ## 8. Running it
 
@@ -379,120 +529,129 @@ $ npx node-agent-sdk ../hello              # any package directory
 $ NODE_AGENT_BUS_URL=ws://127.0.0.1:8788 NODE_AGENT_TOKEN=demo-token node-agent-sdk ../hello
 ```
 
-The environment says the same things a command line would: `NODE_AGENT_BUS_URL`, `NODE_AGENT_TOKEN`,
-`NODE_AGENT_TENANT`, `NODE_AGENT_TRANSPORT` (`legacy`, or `websocket` for the SDK's own wire).
+The environment says the same things a command line would: `NODE_AGENT_BUS_URL`,
+`NODE_AGENT_TOKEN`, `NODE_AGENT_TENANT`, `NODE_AGENT_TRANSPORT` (`websocket` is the default;
+`legacy` is only for the Python bus and older deployments), and `NODE_AGENT_CALL_DEADLINE_MS` for the
+host's call ceiling. The runner loads `package.json`, validates the manifest, starts a `NodeHost` and
+keeps the capabilities registered until `SIGINT` / `SIGTERM`.
 
-`servePackage(directory, options)` is the same runtime as a function, and `options.id` registers the
-package under another name — one package can then serve as `provider` and `local_provider` on one bus.
-A package that ships its own entry (this one does, because the python launcher only knows a built
-file) is three lines:
+`servePackage(directory, options)` is the same runtime as a function. It returns a `NodeHost` after the
+node has joined; call `host.stop()` to unregister it. `options` can override `url`, `token`, `tenantId`,
+`transport`, and can set `id` (register the same package under another bus name, renaming both `name`
+and `packageId`) and `label` (a localized display name for the directory):
 
 ```ts
-// src/serve.ts
 import { fileURLToPath } from 'node:url';
-import { servePackages } from 'node-agent-sdk';
+import { servePackage, servePackages } from '@node-agent/sdk';
 
+// One package:
+const one = await servePackage(fileURLToPath(new URL('..', import.meta.url)), { id: 'hello-local' });
+console.log(`${one.manifest.name}: joined`);
+await one.stop();
+
+// Several packages in this process; all hosts are stopped if one fails to join.
 const hosts = await servePackages([fileURLToPath(new URL('..', import.meta.url))]);
-for (const host of hosts) console.log(`${host.manifest.name}: joined`);
+for (const host of hosts) await host.stop();
 ```
 
-Either way the node joins, registers its manifest, and answers calls; `SIGINT` / `SIGTERM` (or closing
-stdin) stops it and unregisters. A package never dials the bus itself, which is why none of this lives
-in `src/index.ts`.
+A package does not need its own `src/serve.ts`; `node-agent-sdk .` is enough. If a package ships a
+custom executable, make it both the executable and the module `node.entry` names: it must
+default-export the `Node` class, and it must guard its CLI code so importing it for `NodeHost` does not
+start a second host. `servePackages([...])` is the multi-package form of the same call.
 
 ## 9. Testing it
 
-A test that uses a real bus is the only kind that catches a wrong address or a schema the caller cannot
-use. The SDK host makes that cheap: give it the package's manifest and class, and drive it through a
-`LegacyBusSession` or a test double of `BusSession`.
+A test that uses the SDK host catches wrong addresses, missing manifest schemas and refusals the
+caller would hit. The SDK host makes that cheap: give it the package's manifest and class, and drive
+it through `NodeHost` with a fake `BusSession` (fast, no network) or a real `WebSocketBusSession`
+when the test needs the bus itself.
 
 ```ts
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { LegacyBusSession, NodeHost, nodeManifestOfPackage } from 'node-agent-sdk';
-import { Bus } from 'node-agent-bus';
+import {
+  NodeHost,
+  nodeManifestOfPackage,
+  type BusSession,
+} from '@node-agent/sdk';
 import HelloNode from '../src/index.ts';
 
-test('hello.greet answers over the bus', async () => {
-  const bus = await new Bus('test-token').listen(0);
+function memoryBus(): BusSession {
+  return {
+    async connect() {},
+    async close() {},
+    async register() {},
+    async unregister() {},
+    onCall() {},
+    async listNodes() { return []; },
+    async reply() {},
+    async call() { throw new Error('no outbound call in this test'); },
+    publish() {},
+  };
+}
+
+test('hello.greet answers and refuses over the host', async () => {
   const host = new NodeHost({
-    definition: { manifest: nodeManifestOfPackage(fileURLToPath(new URL('..', import.meta.url))), Node: HelloNode },
-    bus: new LegacyBusSession({ tenantId: 'test' }),
+    definition: {
+      manifest: nodeManifestOfPackage(fileURLToPath(new URL('..', import.meta.url))),
+      Node: HelloNode,
+    },
+    bus: memoryBus(),
   });
-  await host.start(`ws://127.0.0.1:${bus.port}`, 'test-token');
+  await host.start('ws://test', 'test-token');
   try {
-    const caller = await new Node('caller', []).join(`ws://127.0.0.1:${bus.port}`, 'test-token');
-    assert.deepEqual(await caller.call('hello.greet', { name: 'ada' }), { ok: true, value: 'hello, ada' });
-    assert.equal((await caller.call('hello.greet', {})).ok, false, 'a missing name is refused');
+    const answer = await host.invoke({
+      id: 'call-1', type: 'call', from: 'agent', to: 'hello', tenantId: 'test',
+      deadline: Date.now() + 5_000,
+      payload: { cap: 'greet', args: { name: 'ada' } },
+    });
+    assert.deepEqual(answer, { ok: true, value: 'hello, ada' });
+    const refused = await host.invoke({
+      id: 'call-2', type: 'call', from: 'agent', to: 'hello', tenantId: 'test',
+      deadline: Date.now() + 5_000,
+      payload: { cap: 'greet', args: {} },
+    });
+    assert.equal(refused.ok, false, 'a missing name is refused');
   } finally {
     await host.stop();
-    await bus.close();
   }
 });
 ```
 
-`node --test test/*.test.ts` runs it (Node 23+ strips the types; no build needed). The test lives in the
-package `test/` directory — a `nodes` project cannot hold it, because `test/` is a third path segment
-and only `src` is allowed there. Keep the manifest assertions in a test too — that `package.json`'s
-`node.caps` names exactly the handlers the class exports, and that `read-dev-doc` / `ui` still answer —
-because the manifest is what the model reads, and a capability with no schema is a capability nobody
-knows how to call.
+For a real bus, replace `memoryBus()` with `new WebSocketBusSession()` and start the host at the bus
+URL after the test bus is listening; a caller can then `connect`, `register` its own manifest and
+`call` the address. `nodeManifestOfPackage` reads and validates the real `package.json`, so a test
+that uses it also checks the manifest the bus will see.
 
-## 10. Publishing it
+- `node --test test/*.test.ts` runs TypeScript tests on Node 23.6+ (type stripping; no build needed),
+  and repository packages use `node --import ./test/ts-resolve.mjs --test test/*.test.ts` when imports
+  resolve workspace packages to source. Keep tests in the package `test/` directory — a `nodes`
+  project cannot hold it, because `test/` is a third path segment and only `src` is allowed there.
+- Keep manifest assertions: `node.caps` names exactly the handlers the class exports, every cap schema
+  has a `type`, and `node.i18n`/labels cover both English and Chinese.
+- For a DivKit page, call `ui` through the host and assert `format === 'divkit'`, the card has the
+  expected variable/action payload, and `language: 'zh-CN'` changes the visible words. Assert that the
+  response is not an HTML string; new nodes should never return HTML.
+- Assert both an answer and a refusal, and that `dispose()` runs; when a node uses `ctx.bind`, test two
+  calls for the same tenant and one for another tenant to prove the object is shared and then cleared
+  by `ctx.unbind`.
 
-Packing is the SDK's job (`packLocalPackage`, `writeArchive`), and publishing is the store's. A node
-never writes a tar itself: the store's reader accepts exactly the format `writeArchive` writes —
-ustar, regular files only, sorted paths, gzipped — and a second writer would be a second format to get
-wrong.
+## 10. Checklist
 
-- **From the `nodes` page or capability**: `nodes.publish { node: "hello" }` materialises the project
-  into a temporary copy, runs `npm install` when there are dependencies, then `npm run build`, then
-  `packLocalPackage({ directory })` — and sends `{ manifest, archive, overwrite }` to the store node on
-  the bus. `version` overrides the package's own version for that one publish.
-- **From a checkout**: `shell.publish { dir }` packs a directory already on this machine with the same
-  SDK call; there is no build in between, so build it first.
-- **From your own script**: import the packer and hand the bytes to the store node yourself.
-
-```ts
-import { packLocalPackage } from 'node-agent-sdk';
-
-const packed = packLocalPackage({ directory });   // { manifest, archive: Uint8Array, files }
-await ctx.call('store', 'publish', {
-  manifest: packed.manifest,
-  archive: Buffer.from(packed.archive).toString('base64'),
-});
-```
-
-What travels: everything under `dist/`, plus `package.json` (with the icon inlined), `README.md`,
-`LICENSE`, `LICENSE.md` and `dev_doc.md` when the package has them. Nothing else — `node_modules` is a
-machine's opinion about a package, not the package, and `src/` is build input. Anything the node reads
-at run time must therefore be inside `dist/` or one of those root files; a page that is not copied into
-`dist/` is a 404 at the node's `/panel/<node>`.
-
-The manifest that travels is the wire shape, not the bus one: `{ name, version, desc, caps: [names],
-entry?, package?, keywords? }`. `packLocalPackage` refuses a package whose `node.entry` is not in the
-archive — which is what "build the package first" means.
-
-## 11. Checklist
-
-- [ ] `package.json` has `publisher`, a semver `version`, and a `node` block with `id`, `desc`, `entry`,
-      `caps` (one JSON Schema each) and `icon`; `entry` is a module whose default export is the class.
-- [ ] The class extends `Node`, takes `ctx`, and every handler validates its arguments, answers text,
-      and refuses with one-line errors.
-- [ ] Unknown capabilities are refused by name instead of answering `undefined`.
-- [ ] Nothing request-scoped lives in a module-level variable; `dispose()` is used for anything that
-      must not outlive the invocation.
-- [ ] The runtime starts it (`node-agent-sdk <dir>`); no package dials a bus by itself.
-- [ ] A page, if any: `__NODE__` filled in, calls `/call`, talks to no other address, and puts its tabs
-      in the address bar.
-- [ ] Every path in a `nodes` project is `<node>/<file>` or `<node>/src/<file>` — two levels, with
-      `src` the only subdirectory.
-- [ ] Dependencies are the SDK only; no sibling node package is imported.
-- [ ] Durable state lives where the user's data lives: `history.save` / `history.load` for a cloud node,
-      its own directory on disk for an edge node; nothing request-scoped survives the handler.
-- [ ] Tests host the package with `NodeHost` on a real bus and assert both an answer and a refusal,
-      plus that `node.caps` names exactly the handlers.
-- [ ] `npm run build` passes and `dist/` contains the page and the icon.
-- [ ] The package is published with `packLocalPackage` (or `nodes.publish` / `shell.publish`), never by
-      hand-rolled archive code.
+- [ ] `package.json` has `type: "module"`, `publisher`, a semver `version`, and a `node` block with
+      `id`, `desc`, `entry`, `caps` (one JSON Schema each), and `icon`; optional `bindings` and `i18n`
+      are valid; `entry` default-exports the `Node` class; if `bin` exists it includes `entry`.
+- [ ] The class extends `Node`, takes `ctx`, and every handler validates its arguments, answers text
+      or structured data, and refuses with one-line errors.
+- [ ] Unknown capabilities are refused by the host by name instead of answering `undefined`.
+- [ ] Nothing request-scoped lives in a module-level variable; `dispose()` cleans up per-invocation
+      resources; tenant-level objects use `ctx.bind` and declared `node.bindings`.
+- [ ] `ui` returns `{format: 'divkit', json: ...}`, with a card, variables and custom actions using
+      `node-agent://custom`; literal `@{` and backslashes are escaped; no new node returns HTML.
+- [ ] Page words use `pageLanguage` + `resourceTexts` (or `Text`), labels cover every cap and argument
+      in both `en.json` and `zh-CN.json`, and action payloads keep the visit's `uiArgs`.
+- [ ] Durable state uses `ctx.unit(...)` only; the SDK chooses the underlying store, no direct
+      history/file storage decisions, and nothing durable lives only in memory.
+- [ ] The package depends only on `@node-agent/sdk`; no sibling node package is imported. Tests host
+      the package with `NodeHost`, assert an answer and a refusal, and `npm run build` passes.

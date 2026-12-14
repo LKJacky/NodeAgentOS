@@ -1,10 +1,12 @@
 // The manifest in both languages: every capability the package declares has a name, and every
-// argument of every capability has one too, in English and in Chinese.
+// argument of every capability has one too, in English and in Chinese. The DivKit page's words are
+// checked the same way: every `t('...')` the node can draw exists in both resource files.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { labelText, loadResource, nodeManifestOfPackage, paintPage } from '@node-agent/sdk';
+import { labelText, loadResource, nodeManifestOfPackage } from '@node-agent/sdk';
+import { nodes } from './support.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const PACKAGE = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -48,39 +50,28 @@ test('the manifest names the node, every capability and every argument, in both 
   }
 });
 
-test('every word the page shows has a sentence in both languages, and the page is painted in one', () => {
-  const PAGE = readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8');
+test('every word the DivKit page shows has a sentence in both languages, and the page is painted in one', async (t) => {
+  const source = [
+    readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8'),
+    readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8'),
+  ].join('\n');
   const en = resource('en');
   const zh = resource('zh-CN');
-  const marked = [...PAGE.matchAll(/data-text-(?:placeholder-|label-|title-)?key="([^"]+)"/g)].map(
-    (one) => String(one[1]),
-  );
-  assert.ok(marked.length >= 20, 'the page marks the words it shows');
-  for (const key of marked) {
+  const keys = [...new Set([...source.matchAll(/\bt\('([^']+)'/g)].map((one) => String(one[1])))];
+  assert.ok(keys.length >= 30, 'the page names the words it shows');
+  for (const key of keys) {
     assert.equal(typeof en[key], 'string', `${key} has English`);
     assert.equal(typeof zh[key], 'string', `${key} has Chinese`);
   }
 
-  const painted = loadResource(new URL('../src/i18n/', import.meta.url));
-  // The page is written in English, so a caller who names no language gets the page it always was.
-  const english = paintPage(PAGE, painted, {});
-  assert.match(english, /<html lang="en">/);
-  assert.match(english, /data-text-key="page.preview.pick">Pick a file on the left\.</);
-  assert.match(english, /data-i18n-resource/, 'the words travel with the page');
-
-  const chinese = paintPage(PAGE, painted, { language: 'zh-CN' });
-  assert.match(chinese, /<html lang="zh-CN">/);
-  assert.match(chinese, /data-text-key="page.preview.pick">在左侧选择一个文件。/);
-});
-
-test('a language change redraws the words the script builds, not just the markup', () => {
-  const PAGE = readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8');
-  assert.match(PAGE, /<script type="module" src="\/sdk\/i18n-client\.js"><\/script>/);
-  assert.match(PAGE, /document\.addEventListener\('node-agent:language'/);
-  assert.match(PAGE, /function relabel\(\)/);
-  // The script reads its sentences from the resource the page carries, with the literal as fallback.
-  assert.ok((PAGE.match(/globalThis\.nodeAgentI18n\?\.t\(/g) ?? []).length >= 1);
-  assert.ok((PAGE.match(/t\('page\./g) ?? []).length >= 25);
+  // The page defaults to English, and a caller naming Chinese gets the Chinese composer.
+  const node = nodes(t);
+  const english = JSON.stringify(await node.handle('ui', {}));
+  assert.match(english, /"hint_text":"I want"/);
+  assert.match(english, /Create with Agent/);
+  const chinese = JSON.stringify(await node.handle('ui', { language: 'zh-CN' }));
+  assert.match(chinese, /"hint_text":"我 想要"/);
+  assert.match(chinese, /让 Agent 创建/);
 });
 
 test('the words travel with the package: node.i18n is the folder the build copies', () => {

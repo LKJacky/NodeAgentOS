@@ -2,7 +2,7 @@
   "name": "node-agent-nodes",
   "version": "0.1.2",
   "type": "module",
-  "description": "Nodes: history-backed project files and run-node, without the shell host filesystem or exec",
+  "description": "Nodes: make a node with the agent, browse project files and run projects",
   "publisher": "node-agent",
   "exports": {
     ".": {
@@ -13,7 +13,6 @@
   "files": [
     "dist",
     "src/icon.svg",
-    "src/ui.html",
     "dev_doc.md",
     "LICENSE"
   ],
@@ -40,7 +39,7 @@
   "node": {
     "id": "nodes",
     "i18n": "dist/i18n",
-    "desc": "Node projects in history: edit files, materialise one and run it",
+    "desc": "Make a node by describing it, browse history files and run projects",
     "entry": "dist/index.js",
     "icon": "src/icon.svg",
     "caps": {
@@ -261,27 +260,6 @@
         "properties": {},
         "description": "List node projects in history plus the processes this instance started: node_name and status"
       },
-      "publish": {
-        "type": "object",
-        "properties": {
-          "node": {
-            "type": "string",
-            "description": "the history project to publish, e.g. hello"
-          },
-          "version": {
-            "type": "string",
-            "description": "override the package version for this publish"
-          },
-          "overwrite": {
-            "type": "boolean",
-            "description": "replace a version that is already published"
-          }
-        },
-        "required": [
-          "node"
-        ],
-        "description": "Build one history project in a temporary copy and publish it through the store node on this bus"
-      },
       "kill-node": {
         "type": "object",
         "properties": {
@@ -303,12 +281,12 @@
       "read-dev-doc": {
         "type": "object",
         "properties": {},
-        "description": "Read the developer guide of this package: how a node is written, run, tested and published"
+        "description": "Read the developer guide of this package: how a node is written, run and tested"
       },
       "ui": {
         "type": "object",
         "properties": {},
-        "description": "History-backed files, the nodes this process started, and the package guide",
+        "description": "Home, projects, files and the developer guide — the nodes page",
         "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <!-- The directory: one node on the bus, another joining it. Sky-blue and orange, so the two are\n       told apart at tab size. -->\n  <rect x=\"3.2\" y=\"3.2\" width=\"7.6\" height=\"7.6\" rx=\"2\" stroke=\"#0ea5e9\" />\n  <rect x=\"13.2\" y=\"13.2\" width=\"7.6\" height=\"7.6\" rx=\"2\" stroke=\"#f97316\" />\n  <path stroke=\"#0ea5e9\" d=\"M10.8 7h3a3 3 0 0 1 3 3v3.2\" />\n</svg>\n"
       }
     }

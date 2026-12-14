@@ -1,7 +1,7 @@
 // nodes: project files in history, and the processes started from them.
 //
 // This node does not inherit the shell: it has no host filesystem abilities, no raw `exec`, no
-// publish of its own and no shell sessions. `read` / `write` / `edit` / `list` / `glob` / `grep` and
+// publishing capability and no shell sessions. `read` / `write` / `edit` / `list` / `glob` / `grep` and
 // the page's `files-*` all go through `VirtualFiles` (one history unit per file). `run-node`
 // materialises one project to a throwaway directory, starts its entry, and keeps only that process
 // in its own table; `list-nodes` / `kill-node` are the only process controls.
@@ -13,20 +13,28 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   Node,
   loadResource,
-  paintPage,
-  packLocalPackage,
+  pageLanguage,
+  resourceTexts,
   type NodeContext,
   type NodeHandlers,
   type Resource,
   type ToolArgs,
 } from '@node-agent/sdk';
+import {
+  nodesPanel,
+  type FileEntryView,
+  type FilePreviewView,
+  type NodesNotice,
+  type NodesTab,
+  type ProjectView,
+} from './ui.js';
 import { VirtualFiles, pathParts } from './vfs.ts';
 
 const NODE_ID = 'nodes';
@@ -48,28 +56,37 @@ const CAPABILITIES = [
   'files-write',
   'run-node',
   'list-nodes',
-  'publish',
   'kill-node',
   'read-dev-doc',
   PANEL,
 ] as const;
 
-const PAGE = readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
-
 /** The page's words in both languages: `src/i18n/*.json`, copied beside the build by copy-assets, the
  *  folder `node.i18n` names. The page is written in English, so English is also its first paint. */
 const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
+const RESOURCE_TEXTS = resourceTexts(RESOURCE);
 // The guide sits at the package root, which is the same directory from src (tests) and dist
 // (a deployment): one copy, no build step, and edits are visible on the next call.
 const DEV_DOC = new URL('../dev_doc.md', import.meta.url);
+
+/** The capability schemas from this package's manifest, read once so the detailed prompt can list
+ *  every interface with the same argument names (and optionality) the bus validates. */
+type CapabilitySchema = { properties?: Record<string, unknown>; required?: unknown };
+const CAPABILITY_SCHEMAS: Record<string, CapabilitySchema> = (() => {
+  try {
+    const manifest = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as { node?: { caps?: Record<string, CapabilitySchema> } };
+    return manifest.node?.caps ?? {};
+  } catch {
+    return {};
+  }
+})();
 
 const DEFAULT_YIELD_MS = 10_000;
 const MAX_YIELD_MS = 30_000;
 const MAX_OUTPUT = 4_000;
 const MAX_BUFFER = 1_000_000;
-const MAX_BUILD_OUTPUT = 200_000;
-const INSTALL_TIMEOUT_MS = 300_000;
-const BUILD_TIMEOUT_MS = 180_000;
 const RUNS_UNIT = 'state/runs';
 /** What a started process is, in one clause: it is the calling user's own node, not a shared one. */
 const IDENTITY = "as this user's own node";
@@ -112,11 +129,56 @@ function nowSeconds(from: number): string {
   return `${((Date.now() - from) / 1000).toFixed(1)}s`;
 }
 
-/** Who a store files a publish under: the name in front of the dot of the bus tenant, which is the
- *  publisher a `<name>.<signature>` credential names (store/src/client.ts `publisher`). */
-function publisherOf(tenant: string): string {
-  const split = tenant.lastIndexOf('.');
-  return (split > 0 ? tenant.slice(0, split) : tenant).trim();
+function tabOf(value: string): NodesTab {
+  return value === 'nodes' || value === 'files' || value === 'doc' || value === 'home'
+    ? value
+    : 'home';
+}
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/** Every interface the node offers, in the reader's language: `nodes.read({path: Path, …}) — Read
+ *  file`. Required arguments have no `?`; names of capabilities and arguments come from the same
+ *  i18n resource the manifest uses. */
+function capabilityPrompt(nodeId: string, t: Translate): string {
+  return CAPABILITIES.map((cap) => {
+    const schema = CAPABILITY_SCHEMAS[cap] ?? {};
+    const required = new Set(
+      Array.isArray(schema.required)
+        ? schema.required.filter((arg): arg is string => typeof arg === 'string')
+        : [],
+    );
+    const properties =
+      schema.properties !== null && typeof schema.properties === 'object'
+        ? Object.keys(schema.properties)
+        : [];
+    const args = properties
+      .map((arg) => {
+        const labelKey = `label.args.${cap}.${arg}`;
+        const label = t(labelKey);
+        return `${arg}${required.has(arg) ? '' : '?'}: ${label === labelKey ? arg : label}`;
+      })
+      .join(', ');
+    const titleKey = `label.caps.${cap}`;
+    const title = t(titleKey);
+    return `- ${nodeId}.${cap}({${args}}) — ${title === titleKey ? cap : title}`;
+  }).join('\n');
+}
+
+/** The whole prompt handed to the agent when the reader creates a node: what `nodes` is, the
+ *  environment it runs in, every capability it offers, and finally what the reader asked for. */
+function agentPrompt(nodeId: string, want: string, t: Translate): string {
+  return [
+    t('home.agentPrompt.intro', { node: nodeId }),
+    `## ${t('home.agentPrompt.whatTitle', { node: nodeId })}`,
+    t('home.agentPrompt.what', { node: nodeId }),
+    `## ${t('home.agentPrompt.envTitle')}`,
+    t('home.agentPrompt.env', { node: nodeId }),
+    `## ${t('home.agentPrompt.capsTitle', { node: nodeId })}`,
+    capabilityPrompt(nodeId, t),
+    t('home.agentPrompt.capsNote', { node: nodeId }),
+    t('home.agentPrompt.request', { want }),
+  ].join('\n\n');
 }
 
 /** The credential a node joins one user's space with: `<tenant>.<HMAC-SHA256(busCredential,
@@ -135,58 +197,6 @@ function credentialFor(credential: string, tenant: string): string {
     .update(`private-node:${tenant}`)
     .digest('base64url');
   return `${tenant}.${signature}`;
-}
-
-/** Run one npm command in a package directory, with a hard timeout and a bounded transcript. */
-async function runNpm(
-  args: string[],
-  cwd: string,
-  timeoutMs: number,
-): Promise<{ code: number | null; signal: string | null; timedOut: boolean; out: string }> {
-  const cli = process.env.npm_execpath;
-  const command = cli === undefined || cli === '' ? 'npm' : process.execPath;
-  const argv = cli === undefined || cli === '' ? args : [cli, ...args];
-  const child = spawn(command, argv, {
-    cwd,
-    env: {
-      PATH: process.env.PATH ?? '',
-      HOME: process.env.HOME ?? '',
-      TMPDIR: process.env.TMPDIR ?? tmpdir(),
-    },
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let out = '';
-  const append = (chunk: Buffer): void => {
-    out = (out + chunk.toString('utf8')).slice(-MAX_BUILD_OUTPUT);
-  };
-  child.stdout?.on('data', append);
-  child.stderr?.on('data', append);
-  let timedOut = false;
-  const killGroup = (signal: NodeJS.Signals): void => {
-    if (child.pid === undefined) return;
-    try {
-      process.kill(-child.pid, signal);
-    } catch {
-      // Already gone.
-    }
-  };
-  const timer = setTimeout(() => {
-    timedOut = true;
-    killGroup('SIGTERM');
-    setTimeout(() => killGroup('SIGKILL'), 2_000).unref();
-  }, timeoutMs);
-  try {
-    return await new Promise((resolve, reject) => {
-      child.once('error', reject);
-      child.once('close', (code, signal) => {
-        clearTimeout(timer);
-        resolve({ code, signal, timedOut, out });
-      });
-    });
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /** One tenant's nodes in this process: the project files it is serving and the processes it started.
@@ -261,14 +271,12 @@ export class NodesService {
         return this.runNode(ctx.tenantId, args);
       case 'list-nodes':
         return this.listRuns();
-      case 'publish':
-        return this.publishNode(ctx, args);
       case 'kill-node':
         return this.killNode(args);
       case 'read-dev-doc':
         return readFileSync(DEV_DOC, 'utf8');
       case PANEL:
-        return this.page(args);
+        return this.panel(ctx, args);
       default:
         throw new Error(
           `${NODE_ID} only provides project files / read-dev-doc / run-node / kill-node / ui (got "${cap}")`,
@@ -276,13 +284,195 @@ export class NodesService {
     }
   }
 
-  /** The page, painted in the language the caller asked for; English is what it is written in, so a
-   *  page with no language is the English one. The words travel inside it (`paintPage` embeds the
-   *  resource), so a language change needs no second round trip. */
-  page(args?: ToolArgs): string {
-    return paintPage(PAGE, RESOURCE, args ?? {}).replace('__NODE__', () =>
-      JSON.stringify(NODE_ID).slice(1, -1),
-    );
+  /** The page as a DivKit card. Actions come back through this same capability: the home compose
+   *  box hands a sentence to the agent, the projects view starts/stops them, and the files view
+   *  browses and saves one history file. */
+  private async panel(ctx: NodeContext, args: ToolArgs): Promise<unknown> {
+    const language = pageLanguage(args);
+    const t: Translate = (key, params) => RESOURCE_TEXTS[key]?.get(language, params) ?? key;
+    const action = text(args.action);
+    let tab: NodesTab = tabOf(text(args.tab));
+    let notice: NodesNotice = null;
+    let want = text(args.want) || text(args.prompt);
+    let dir = pathParts(text(args.dir) || text(args.path) || '.', true).join('/') || '.';
+    const rawFile = text(args.file);
+    let filePath = rawFile === '' ? '' : pathParts(rawFile).join('/');
+    let expectedRevision: number | undefined;
+    let draft: string | undefined;
+    let conflict = false;
+    let projects: ProjectView[] = [];
+    let entries: FileEntryView[] = [];
+
+    if (action === 'create' || action === 'send' || action === 'submit') {
+      tab = 'home';
+      const description = want.trim();
+      if (description === '') {
+        notice = { kind: 'bad', text: t('home.empty') };
+      } else {
+        const message = agentPrompt(ctx.nodeId, description, t);
+        try {
+          await ctx.call('agent', 'chat_no_wait', {
+            msg: { role: 'user', content: message },
+          });
+          notice = { kind: 'ok', text: t('home.sent', { want: description }) };
+          want = '';
+        } catch (error) {
+          notice = { kind: 'bad', text: t('home.failed', { error: reasonOf(error) }) };
+        }
+      }
+    } else if (action === 'prefill') {
+      tab = 'home';
+    } else if (action === 'start') {
+      tab = 'nodes';
+      const path = text(args.path);
+      const name = text(args.name) || path.split('/')[0] || '';
+      if (path === '') {
+        notice = { kind: 'bad', text: t('projects.startFailed', { error: 'no entry file' }) };
+      } else {
+        try {
+          await this.runNode(ctx.tenantId, { path, name, yield_ms: 200 });
+          notice = { kind: 'ok', text: t('projects.started', { name }) };
+        } catch (error) {
+          notice = { kind: 'bad', text: t('projects.startFailed', { error: reasonOf(error) }) };
+        }
+      }
+    } else if (action === 'stop') {
+      tab = 'nodes';
+      const name = text(args.name);
+      try {
+        const said = await this.killNode({ name });
+        notice = { kind: 'ok', text: said === '' ? t('projects.stopped', { name }) : said };
+      } catch (error) {
+        notice = { kind: 'bad', text: t('projects.stopFailed', { error: reasonOf(error) }) };
+      }
+    } else if (action === 'open-dir') {
+      tab = 'files';
+      filePath = '';
+    } else if (action === 'open-file' || action === 'reload-file') {
+      tab = 'files';
+    } else if (action === 'save-file' || action === 'force-save') {
+      tab = 'files';
+      const content = text(args.content);
+      const rawRevision = args.expectedRevision;
+      if (typeof rawRevision === 'number' && Number.isSafeInteger(rawRevision))
+        expectedRevision = rawRevision;
+      else if (typeof rawRevision === 'string' && /^\d+$/.test(rawRevision.trim()))
+        expectedRevision = Number(rawRevision.trim());
+      const saveArgs: ToolArgs = { path: filePath, content };
+      if (action === 'save-file' && expectedRevision !== undefined)
+        saveArgs.expectedRevision = expectedRevision;
+      try {
+        const raw = await this.files.saveFromPage(saveArgs);
+        const result = JSON.parse(raw) as { ok?: unknown; revision?: unknown };
+        if (result.ok === true) {
+          notice = {
+            kind: 'ok',
+            text: t('files.saved', { path: filePath, revision: Number(result.revision) || 0 }),
+          };
+          expectedRevision = undefined;
+        } else {
+          conflict = true;
+          draft = content;
+          notice = { kind: 'bad', text: t('files.conflict') };
+        }
+      } catch (error) {
+        draft = content;
+        notice = { kind: 'bad', text: t('files.saveFailed', { error: reasonOf(error) }) };
+      }
+    }
+
+    let file: FilePreviewView | null = null;
+    let doc = '';
+    if (tab === 'nodes') {
+      try {
+        const raw = JSON.parse(await this.listRuns()) as unknown;
+        if (Array.isArray(raw)) {
+          projects = raw.flatMap((row) => {
+            if (row === null || typeof row !== 'object') return [];
+            const one = row as Record<string, unknown>;
+            const name = typeof one.node_name === 'string' ? one.node_name : '';
+            if (name === '') return [];
+            return [
+              {
+                name,
+                status: typeof one.status === 'string' ? one.status : 'stopped',
+                entry: typeof one.entry === 'string' ? one.entry : null,
+              },
+            ];
+          });
+        }
+      } catch (error) {
+        notice ??= { kind: 'bad', text: t('projects.loadFailed', { error: reasonOf(error) }) };
+      }
+    } else if (tab === 'files') {
+      try {
+        const raw = JSON.parse(await this.files.tree({ path: dir, depth: 1 })) as {
+          path?: unknown;
+          entries?: unknown;
+        };
+        if (typeof raw.path === 'string' && raw.path !== '') dir = raw.path;
+        if (Array.isArray(raw.entries)) {
+          entries = raw.entries.flatMap((entry) => {
+            if (entry === null || typeof entry !== 'object') return [];
+            const one = entry as Record<string, unknown>;
+            const name = typeof one.name === 'string' ? one.name : '';
+            const path = typeof one.path === 'string' ? one.path : '';
+            const type = one.type === 'dir' ? 'dir' : 'file';
+            if (name === '' || path === '') return [];
+            return [{ name, path, type, size: Number(one.size) || 0 }];
+          });
+        }
+      } catch (error) {
+        notice ??= { kind: 'bad', text: t('files.loadFailed', { error: reasonOf(error) }) };
+      }
+      if (filePath !== '') {
+        try {
+          const raw = JSON.parse(await this.files.preview({ path: filePath })) as Record<
+            string,
+            unknown
+          >;
+          const editable = raw.ok === true && raw.kind === 'text';
+          const revision = Number(raw.revision) || 0;
+          file = {
+            path: filePath,
+            mime: typeof raw.mime === 'string' ? raw.mime : '',
+            size: Number(raw.size) || 0,
+            revision: conflict && expectedRevision !== undefined ? expectedRevision : revision,
+            text: draft ?? (editable && typeof raw.text === 'string' ? raw.text : ''),
+            editable,
+            ...(editable
+              ? {}
+              : {
+                  message:
+                    typeof raw.message === 'string' ? raw.message : t('files.notPreviewable'),
+                }),
+          };
+        } catch (error) {
+          notice ??= { kind: 'bad', text: t('files.readFailed', { error: reasonOf(error) }) };
+          filePath = '';
+        }
+      }
+    } else if (tab === 'doc') {
+      try {
+        doc = readFileSync(DEV_DOC, 'utf8');
+      } catch (error) {
+        notice = { kind: 'bad', text: t('doc.loadFailed', { error: reasonOf(error) }) };
+      }
+    }
+
+    return nodesPanel({
+      tab,
+      language,
+      texts: RESOURCE_TEXTS,
+      notice,
+      want,
+      projects,
+      dir,
+      entries,
+      file,
+      conflict,
+      doc,
+    });
   }
 
   /** The bus address and the credential a node started for `tenant` joins with. The SDK host owns
@@ -404,91 +594,6 @@ export class NodesService {
     if (run.running)
       return `running: session ${session} (pid ${run.pid}, ${nowSeconds(run.startedAt)}, ${IDENTITY})\n${this.output(run, maxOutput)}`;
     return this.exitLine(run, maxOutput);
-  }
-
-  /** Install what the package needs, then run its own build script in the temporary copy. */
-  private async buildProject(directory: string): Promise<void> {
-    let manifest: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
-      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
-        throw new Error('package.json is not a JSON object');
-      manifest = parsed as Record<string, unknown>;
-    } catch (error) {
-      throw new Error(
-        `publish needs a readable package.json: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    const scripts =
-      typeof manifest.scripts === 'object' && manifest.scripts !== null
-        ? (manifest.scripts as Record<string, unknown>)
-        : {};
-    if (typeof scripts.build !== 'string' || scripts.build.trim() === '')
-      throw new Error('publish needs a build script in package.json ("scripts": {"build": ...})');
-
-    let dependencies = 0;
-    for (const key of ['dependencies', 'devDependencies', 'optionalDependencies']) {
-      const block = manifest[key];
-      if (typeof block === 'object' && block !== null && !Array.isArray(block))
-        dependencies += Object.keys(block).length;
-    }
-    if (dependencies > 0) {
-      const installed = await runNpm(
-        ['install', '--no-audit', '--no-fund'],
-        directory,
-        INSTALL_TIMEOUT_MS,
-      );
-      if (installed.code !== 0)
-        throw new Error(
-          `npm install failed${installed.timedOut ? ' (timeout)' : ''}:\n${installed.out.trim().slice(-4000)}`,
-        );
-    }
-
-    const built = await runNpm(['run', 'build'], directory, BUILD_TIMEOUT_MS);
-    if (built.code !== 0)
-      throw new Error(
-        `npm run build failed${built.timedOut ? ' (timeout)' : ''}:\n${built.out.trim().slice(-4000)}`,
-      );
-  }
-
-  /** Build one history project in a temporary copy, pack it and hand the bytes to the store node. */
-  private async publishNode(ctx: NodeContext, args: ToolArgs): Promise<string> {
-    const project = text(args.node).trim();
-    const parts = pathParts(project);
-    if (parts.length !== 1) throw new Error('publish wants a project name, e.g. hello');
-    const name = parts[0] ?? '';
-    if (args.overwrite !== undefined && typeof args.overwrite !== 'boolean')
-      throw new Error('overwrite must be true or false');
-    const root = await mkdtemp(join(tmpdir(), 'nodes-publish-'));
-    const directory = join(root, name);
-    try {
-      await this.files.materialize(name, directory);
-      await this.buildProject(directory);
-      const packed = packLocalPackage({
-        directory,
-        ...(text(args.version).trim() === '' ? {} : { version: text(args.version).trim() }),
-      });
-      // `ctx.call` resolves the store's answer and throws on failure: a publish the store refused is
-      // this call's error. The store answers `{ node: {...} }`; `files` is this node's own count.
-      //
-      // The store files a published node under the publisher of the *caller's* credential - the name
-      // before the dot of `ctx.tenantId`, which is the caller, not this node (`store/src/index.ts`
-      // writes through `clientForTenant()`); the answer says which one, so the page can show it and a
-      // publish is never mistaken for a local run.
-      const reply = await ctx.call<Record<string, unknown>>('store', 'publish', {
-        manifest: packed.manifest,
-        archive: Buffer.from(packed.archive).toString('base64'),
-        overwrite: args.overwrite === true,
-      });
-      const publisher = publisherOf(ctx.tenantId);
-      return JSON.stringify({
-        ...reply,
-        files: packed.files,
-        ...(publisher === '' ? {} : { publisher }),
-      });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   }
 
   private output(run: Run, max: number): string {
