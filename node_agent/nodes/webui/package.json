@@ -25,6 +25,7 @@
     "node": ">=23.6"
   },
   "dependencies": {
+    "@divkitframework/divkit": "^33.15.0",
     "@node-agent/sdk": "^0.1.1",
     "node-agent-bus": "^0.1.0"
   },

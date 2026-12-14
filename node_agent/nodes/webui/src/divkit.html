@@ -1,0 +1,121 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/webui/divkit/client.css" />
+    <style>
+      html, body { margin: 0; min-height: 100%; background: transparent; }
+      #root { min-height: 100vh; }
+      #divkit-error {
+        position: fixed; left: 12px; right: 12px; top: 12px; z-index: 10;
+        padding: 10px 12px; border-radius: 10px;
+        background: #fef2f2; color: #991b1b; border: 1px solid #fecaca;
+        font: 13px/1.45 ui-sans-serif, system-ui, sans-serif;
+        white-space: pre-wrap;
+      }
+      #divkit-error[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="divkit-error" hidden></div>
+    <div id="root"></div>
+    <script id="node-agent-divkit-boot" type="application/json">__NODE_AGENT_DIVKIT_BOOT__</script>
+    <script src="/webui/divkit/client.js"></script>
+    <script>
+      (function () {
+        const boot = JSON.parse(document.getElementById('node-agent-divkit-boot').textContent);
+        const target = document.getElementById('root');
+        const errorBox = document.getElementById('divkit-error');
+        let instance = null;
+
+        function showError(message) {
+          errorBox.textContent = message;
+          errorBox.hidden = false;
+        }
+
+        function clearError() {
+          errorBox.hidden = true;
+          errorBox.textContent = '';
+        }
+
+        function isDivKit(value) {
+          return value !== null && typeof value === 'object' && value.format === 'divkit'
+            && value.json !== null && typeof value.json === 'object';
+        }
+
+        async function call(tool, args) {
+          const response = await fetch('/call', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ tool, args: args || {} }),
+          });
+          const answer = await response.json();
+          if (!answer || answer.ok !== true) throw new Error((answer && answer.error) || 'node call failed');
+          return answer.value;
+        }
+
+        function applyUi(value) {
+          if (!isDivKit(value)) {
+            throw new Error('node ui did not return a DivKit card');
+          }
+          if (instance === null) {
+            instance = window.Ya.DivKit.render({
+              id: 'divkit-panel-' + boot.node,
+              target,
+              json: value.json,
+              theme: value.theme || boot.theme || 'system',
+              onCustomAction: handleCustomAction,
+              onError: function (details) {
+                const error = details && details.error;
+                if (error && error.level === 'error') showError(error.message || String(error));
+              },
+            });
+          } else {
+            instance.setData(value.json);
+          }
+        }
+
+        async function refreshUi() {
+          const value = await call(boot.node + '.ui', boot.uiArgs || {});
+          applyUi(value);
+        }
+
+        async function handleCustomAction(action) {
+          const payload = action && action.payload;
+          if (!payload || typeof payload !== 'object') {
+            showError('DivKit custom action has no payload');
+            return;
+          }
+          let tool = typeof payload.tool === 'string' ? payload.tool : null;
+          if (tool === null && typeof payload.cap === 'string') tool = boot.node + '.' + payload.cap;
+          if (tool === null) {
+            showError('DivKit custom action payload needs `tool` or `cap`');
+            return;
+          }
+          try {
+            clearError();
+            const value = await call(tool, payload.args || {});
+            if (isDivKit(value)) {
+              applyUi(value);
+            } else if (payload.refresh !== false) {
+              await refreshUi();
+            }
+          } catch (error) {
+            showError(error instanceof Error ? error.message : String(error));
+          }
+        }
+
+        window.addEventListener('error', function (event) {
+          showError(event.message || 'DivKit panel error');
+        });
+
+        try {
+          applyUi({ format: 'divkit', json: boot.json, theme: boot.theme });
+        } catch (error) {
+          showError(error instanceof Error ? error.message : String(error));
+        }
+      })();
+    </script>
+  </body>
+</html>

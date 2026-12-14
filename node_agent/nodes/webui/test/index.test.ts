@@ -464,6 +464,38 @@ test('the panel call can ask for the introduce onboarding page explicitly', asyn
   assert.deepEqual(seen, ['t', 'introduce.ui', { language: 'en' }]);
 });
 
+test('a ui capability may return an explicit HTML envelope or a DivKit card', async () => {
+  const webui = new WebuiNode({} as never) as any;
+  webui.call = async () => ({ ok: true, value: { format: 'html', html: '<!doctype html>' } });
+  assert.deepEqual(await webui.panel('t', 'x'), { format: 'html', html: '<!doctype html>' });
+
+  webui.call = async () => ({ ok: true, value: { format: 'divkit', json: { card: {} } } });
+  assert.deepEqual(await webui.panel('t', 'x'), { format: 'divkit', json: { card: {} } });
+
+  webui.call = async () => ({ ok: true, value: { nope: true } });
+  await assert.rejects(() => webui.panel('t', 'x'), /did not return HTML or a DivKit card/);
+});
+
+test('a DivKit panel is wrapped locally, with its card escaped into the boot payload', async () => {
+  const webui = new WebuiNode({} as never);
+  webui.panels = async () => [{ node: 'card', desc: '', icon: '' }];
+  webui.panel = async () => ({
+    format: 'divkit',
+    theme: 'dark',
+    json: { card: { text: '</script><script>alert(1)</script>' } },
+  });
+  const [fake, res] = response();
+  await webui.onPanel('t', 'card', res, 'zh-CN');
+  assert.equal(fake.status, 200);
+  assert.match(fake.body, /\/webui\/divkit\/client\.js/);
+  assert.match(fake.body, /\/webui\/divkit\/client\.css/);
+  assert.ok(fake.body.includes('\\u003c/script\\u003e'));
+  assert.ok(!fake.body.includes('</script><script>alert(1)</script>'));
+  assert.ok(fake.body.includes('__NODE_AGENT_DIVKIT_BOOT__') === false);
+  assert.ok(fake.body.includes('"theme":"dark"'));
+  assert.ok(fake.body.includes('"uiArgs":{"language":"zh-CN"}'));
+});
+
 test('all served panels get the shared transport before SDK i18n, without double injection', async () => {
   const webui = new WebuiNode({} as never);
   webui.panels = async () => [{ node: 'provider', desc: '', icon: '' }];
