@@ -276,6 +276,13 @@ async function main(): Promise<void> {
         NODE_AGENT_API_PORT: String(apiPort ?? 0),
         ...(proxy === undefined ? {} : { NODE_AGENT_API_URL: proxy.url }),
       };
+    } else if (name === 'node-agent-nodes' || name === 'nodes') {
+      // `nodes` starts history projects and must ask the runtime to connect the caller's user
+      // table to each child it starts. The service token stays inside this process's children.
+      return {
+        NODE_AGENT_RUNTIME_URL: address.url,
+        NODE_AGENT_RUNTIME_SERVICE_TOKEN: runtimeToken,
+      };
     } else {
       return {};
     }

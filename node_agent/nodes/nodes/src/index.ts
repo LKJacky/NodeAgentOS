@@ -15,6 +15,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { RuntimeClient } from '@node-agent/runtime';
 import {
   Node,
   loadResource,
@@ -86,6 +87,9 @@ const MAX_YIELD_MS = 30_000;
 const MAX_OUTPUT = 4_000;
 const MAX_BUFFER = 1_000_000;
 const RUNS_UNIT = 'state/runs';
+/** How long connect waits for a freshly started child to register before reporting the miss. */
+const RUNTIME_CONNECT_WAIT_MS = 3_000;
+const RUNTIME_CONNECT_RETRY_MS = 100;
 /** What a started process is, in one clause: it joins the bus with the shared credential. */
 const IDENTITY = 'as a shared node';
 
@@ -303,7 +307,7 @@ class NodesRunner {
       case 'list-nodes':
         return this.listRuns();
       case 'kill-node':
-        return this.killNode(args);
+        return this.killNode(ctx.tenantId, args);
       case 'read-dev-doc':
         return readFileSync(DEV_DOC, 'utf8');
       case PANEL:
@@ -371,7 +375,7 @@ class NodesRunner {
       tab = 'nodes';
       const name = text(args.name);
       try {
-        const said = await this.killNode({ name });
+        const said = await this.killNode(ctx.tenantId, { name });
         notice = { kind: 'ok', text: said === '' ? t('projects.stopped', { name }) : said };
       } catch (error) {
         notice = { kind: 'bad', text: t('projects.stopFailed', { error: reasonOf(error) }) };
@@ -573,6 +577,58 @@ class NodesRunner {
     });
   }
 
+  private runtimeClient(): RuntimeClient | null {
+    const url = (process.env.NODE_AGENT_RUNTIME_URL ?? '').trim();
+    if (url === '') return null;
+    const token = (process.env.NODE_AGENT_RUNTIME_SERVICE_TOKEN ?? '').trim();
+    return new RuntimeClient({
+      url,
+      token,
+      // Bound each attempt so a stuck socket cannot outlive the short retry window.
+      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(2_000) }),
+    });
+  }
+
+  /** Tell the runtime to put `tenant`'s table entry on the freshly started child. The child
+   *  registers as a shared node with the bus credential from `run-node`; the bus only makes it
+   *  reachable from a user space after the runtime's control connection connects it. The runtime
+   *  may not have seen the registration yet, so retry briefly while the child stays alive. */
+  private async connectToRuntime(
+    tenant: string,
+    name: string,
+    stopped: () => boolean,
+  ): Promise<string | null> {
+    const client = this.runtimeClient();
+    if (client === null) return null;
+    const deadline = Date.now() + RUNTIME_CONNECT_WAIT_MS;
+    let last = 'runtime did not answer';
+    while (Date.now() < deadline) {
+      if (stopped()) return null;
+      try {
+        await client.connect(tenant, name);
+        return null;
+      } catch (error) {
+        last = reasonOf(error);
+        await sleep(RUNTIME_CONNECT_RETRY_MS);
+      }
+    }
+    return last;
+  }
+
+  /** Remove the user table entry when a run is killed. The bus drops the connection when the
+   *  child leaves, but the runtime still owns its own user bookkeeping (and in the cloud runtime
+   *  the service token's table), so ask it explicitly. */
+  private async disconnectFromRuntime(tenant: string, name: string): Promise<string | null> {
+    const client = this.runtimeClient();
+    if (client === null) return null;
+    try {
+      await client.disconnect(tenant, name);
+      return null;
+    } catch (error) {
+      return reasonOf(error);
+    }
+  }
+
   /** Materialise the project and start its entry. No build step: run-node runs what history holds.
    *
    *  The child joins with this node's shared bus credential and answers in `tenant` - the user whose
@@ -699,6 +755,10 @@ class NodesRunner {
         resolve('timeout');
       }, timeoutMs);
     });
+    // The child may need a moment to register on the bus before the runtime can connect the
+    // caller's table to it. Start that hand-off alongside the normal yield wait; once the child
+    // has joined this resolves without delaying the answer.
+    const connectPromise = this.connectToRuntime(tenant, name, () => closed || timedOut);
     await Promise.race([
       closedPromise.then(() => 'closed' as const),
       sleep(yieldMs).then(() => 'yield' as const),
@@ -716,6 +776,7 @@ class NodesRunner {
       await Promise.race([closedPromise, sleep(150)]);
     }
 
+    const runtimeWarning = await connectPromise;
     const output = this.readOutput(record, maxOutput, spawnError);
     child.off('close', onClose);
     child.off('error', onError);
@@ -726,7 +787,8 @@ class NodesRunner {
       return this.exitLine(timedOutRecord, output);
     }
     if (!closed) {
-      return `running: session ${record.session} (pid ${record.pid}, ${nowSeconds(record.startedAt)}, ${IDENTITY})\n${output}`;
+      const notice = runtimeWarning === null ? '' : `\nruntime connect: ${runtimeWarning}`;
+      return `running: session ${record.session} (pid ${record.pid}, ${nowSeconds(record.startedAt)}, ${IDENTITY})\n${output}${notice}`;
     }
 
     const status: RunStatus =
@@ -827,7 +889,7 @@ class NodesRunner {
     return JSON.stringify(rows);
   }
 
-  private async killNode(args: ToolArgs): Promise<string> {
+  private async killNode(tenant: string, args: ToolArgs): Promise<string> {
     const name = text(args.name).trim();
     const session = text(args.session_id).trim();
     if (name === '' && session === '')
@@ -841,8 +903,11 @@ class NodesRunner {
     const running = matches.filter((candidate) => candidate.status === 'running');
     const run = running.at(-1) ?? matches.at(-1);
     if (run === undefined) throw new Error('no matching run-node process');
-    if (run.status !== 'running')
-      return `node ${run.name} (session ${run.session}) has already finished`;
+    if (run.status !== 'running') {
+      const warning = await this.disconnectFromRuntime(tenant, run.name);
+      const notice = warning === null ? '' : `\nruntime disconnect: ${warning}`;
+      return `node ${run.name} (session ${run.session}) has already finished${notice}`;
+    }
     const signalName = (text(args.signal) || 'SIGTERM') as NodeJS.Signals;
     signalPid(run.pid, signalName);
     if (!(await this.waitForDead(run.pid, 2_500))) {
@@ -853,7 +918,9 @@ class NodesRunner {
     removeRoot(run.root);
     const killed: RunRecord = { ...run, status: 'killed', signal: signalName, root: '' };
     await this.replaceRun(killed);
-    return `killed node ${run.name} (session ${run.session}, pid ${run.pid})`;
+    const warning = await this.disconnectFromRuntime(tenant, run.name);
+    const notice = warning === null ? '' : `\nruntime disconnect: ${warning}`;
+    return `killed node ${run.name} (session ${run.session}, pid ${run.pid})${notice}`;
   }
 
   private async waitForDead(pid: number, ms: number): Promise<boolean> {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -34,6 +35,63 @@ async function opened(t: { after: (fn: () => Promise<void>) => void }, name: str
   };
   return { root, bus, url, history, id, node, call };
 }
+
+test('run-node asks the runtime to connect the caller to the child it started', async (t) => {
+  const { id, call } = await opened(t, 'nodes-runtime-connect-test-');
+  const seen: Array<{ path?: string; authorization?: string; body: unknown }> = [];
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => {
+      raw += chunk;
+    });
+    req.on('end', () => {
+      seen.push({
+        path: req.url,
+        authorization: req.headers.authorization,
+        body: raw === '' ? null : JSON.parse(raw),
+      });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ name: 'demo', running: true }));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(
+    () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  );
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
+  withEnv(t, {
+    NODE_AGENT_RUNTIME_URL: `http://127.0.0.1:${address.port}`,
+    NODE_AGENT_RUNTIME_SERVICE_TOKEN: 'runtime-secret',
+  });
+
+  await call('write', {
+    path: 'demo/src/index.mjs',
+    content: 'setInterval(() => {}, 1000);\n',
+  });
+  const started = String(
+    await call('run-node', { path: 'demo/src/index.mjs', name: 'demo', yield_ms: 200 }),
+  );
+  assert.match(started, /running: session n1/);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0], {
+    path: '/nodes/connect',
+    authorization: 'Bearer runtime-secret',
+    body: { user: id, name: 'demo' },
+  });
+  assert.match(String(await call('kill-node', { name: 'demo' })), /killed node demo/);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[1], {
+    path: '/nodes/disconnect',
+    authorization: 'Bearer runtime-secret',
+    body: { user: id, name: 'demo' },
+  });
+});
 
 test('run-node materialises a history project and kill-node takes it back', async (t) => {
   const { call } = await opened(t, 'nodes-run-test-');

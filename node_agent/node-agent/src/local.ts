@@ -371,6 +371,18 @@ export class LocalRuntime implements Runtime {
     return user === SERVICE_TENANT ? SERVICE_TENANT : this.busUser(user);
   }
 
+  /** A caller may name a reader by bus tenant (the opaque history token) or by its user name.
+   *  Children started by `nodes` only know the tenant passed in their call envelope. */
+  private resolveUser(user: string): string {
+    const text = user.trim();
+    if (text === '' || this.knownUsers.has(text)) return text;
+    if (this.busRecord === undefined) return text;
+    for (const known of this.knownUsers) {
+      if (this.busId(known) === text) return known;
+    }
+    return text;
+  }
+
   async tenant(user: string): Promise<string> {
     return this.busUser(user);
   }
@@ -694,8 +706,9 @@ export class LocalRuntime implements Runtime {
     }
   }
 
-  async connect(user: string, node: string, options: NodeOptions = {}): Promise<NodeHandle> {
-    this.knownUsers.add(user);
+  async connect(user: string, node: string): Promise<NodeHandle> {
+    const who = this.resolveUser(user);
+    this.knownUsers.add(who);
     // A connect by node name must reuse the already-running shared node; only a launch by package
     // root needs package resolution.
     const name = nodeName(node);
@@ -705,7 +718,7 @@ export class LocalRuntime implements Runtime {
     if (existing === undefined) {
       const external = this.busRecord?.bus.envelopeNodes.get(name);
       if (external !== undefined) {
-        this.busRecord!.bus.user(this.busId(user), true)!.connect(name);
+        this.busRecord!.bus.user(this.busId(who), true)!.connect(name);
         return {
           kind: 'node',
           name,
@@ -717,23 +730,24 @@ export class LocalRuntime implements Runtime {
         };
       }
     }
-    let resolved = options;
+    let resolved: NodeOptions | undefined;
     if (existing === undefined || existing.state !== 'running' || existing.exitCode !== null) {
-      const installed = this.installedPackage(user, name);
-      if (installed !== undefined) resolved = { ...options, dir: installed };
+      const installed = this.installedPackage(who, name);
+      if (installed !== undefined) resolved = { dir: installed };
     }
     const handle =
       existing !== undefined && existing.state === 'running' && existing.exitCode === null
         ? existing.handle
         : await this.launchNode(node, resolved);
-    this.busRecord!.bus.user(this.busId(user), true)!.connect(handle.name);
+    this.busRecord!.bus.user(this.busId(who), true)!.connect(handle.name);
     return handle;
   }
 
   async disconnect(user: string, node: string): Promise<void> {
-    userName(user);
+    const who = this.resolveUser(user);
+    userName(who);
     const name = nodeName(node);
-    if (this.busRecord !== undefined) this.busRecord.bus.user(this.busId(user))?.disconnect(name);
+    if (this.busRecord !== undefined) this.busRecord.bus.user(this.busId(who))?.disconnect(name);
   }
 
   /** Every user this runtime has connected, and the shared nodes each one may reach. */

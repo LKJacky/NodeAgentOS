@@ -21,18 +21,32 @@ test('user and node names are refused before a process starts', async () => {
   });
 });
 
+test('connect and disconnect accept the bus tenant a node caller sees', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-tenant-'));
+  const runtime = new LocalRuntime({ home, env: { NODE_AGENT_WEBUI_PORT: '0' } });
+  try {
+    await runtime.launchBus();
+    await runtime.createUser('alice');
+    const tenant = await runtime.tenant('alice');
+    const node = await runtime.connect(tenant, 'webui');
+    assert.equal(node.name, 'webui');
+    await runtime.disconnect(tenant, 'webui');
+  } finally {
+    await runtime.stopAll();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('connect starts a bus and a shared node; disconnect keeps the node', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-'));
-  const runtime = new LocalRuntime({ home });
+  const runtime = new LocalRuntime({ home, env: { NODE_AGENT_WEBUI_PORT: '0' } });
   let bus;
   try {
     bus = await runtime.launchBus();
     assert.equal(bus.state, 'running');
     assert.match(bus.url, /^ws:\/\/127\.0\.0\.1:\d+$/);
 
-    const node = await runtime.connect('alice', 'webui', {
-      env: { NODE_AGENT_WEBUI_PORT: '0' },
-    });
+    const node = await runtime.connect('alice', 'webui');
     assert.equal(node.name, 'webui');
     assert.equal(node.state, 'running');
     assert.equal(node.pid, process.pid, 'default isolation is a worker in this process');
@@ -115,11 +129,11 @@ test('rotating NODE_AGENT_TOKEN keeps every user in the same history partition',
 
 test('concurrent users share one launch instead of racing the same node name', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-race-'));
-  const runtime = new LocalRuntime({ home });
+  const runtime = new LocalRuntime({ home, env: { NODE_AGENT_WEBUI_PORT: '0' } });
   try {
     const [alice, bob] = await Promise.all([
-      runtime.connect('alice', 'webui', { env: { NODE_AGENT_WEBUI_PORT: '0' } }),
-      runtime.connect('bob', 'webui', { env: { NODE_AGENT_WEBUI_PORT: '0' } }),
+      runtime.connect('alice', 'webui'),
+      runtime.connect('bob', 'webui'),
     ]);
     assert.equal(alice.pid, bob.pid);
     assert.equal(alice.name, 'webui');
@@ -133,31 +147,27 @@ test('concurrent users share one launch instead of racing the same node name', a
 
 test('runtime API authenticates and forwards connect/disconnect', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-api-'));
-  const runtime = new LocalRuntime({ home });
+  const runtime = new LocalRuntime({ home, env: { NODE_AGENT_WEBUI_PORT: '0' } });
   const server = new RuntimeServer({ runtime, token: 'service-token' });
   try {
     const address = await server.start();
     const health = await fetch(`${address.url}/healthz`);
     assert.equal(health.status, 200);
 
-    const denied = await fetch(`${address.url}/connect`, {
+    const denied = await fetch(`${address.url}/nodes/connect`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ user: 'alice', node: 'webui' }),
+      body: JSON.stringify({ user: 'alice', name: 'webui' }),
     });
     assert.equal(denied.status, 401);
 
-    const connected = await fetch(`${address.url}/connect`, {
+    const connected = await fetch(`${address.url}/nodes/connect`, {
       method: 'POST',
       headers: {
         authorization: 'Bearer service-token',
         'content-type': 'application/json',
       },
-      body: JSON.stringify({
-        user: 'alice',
-        node: 'webui',
-        options: { env: { NODE_AGENT_WEBUI_PORT: '0' } },
-      }),
+      body: JSON.stringify({ user: 'alice', name: 'webui' }),
     });
     assert.equal(connected.status, 200);
     assert.equal((await connected.json()).name, 'webui');
@@ -168,7 +178,7 @@ test('runtime API authenticates and forwards connect/disconnect', async () => {
         authorization: 'Bearer service-token',
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ user: 'alice', node: 'webui' }),
+      body: JSON.stringify({ user: 'alice', name: 'webui' }),
     });
     assert.equal(disconnected.status, 200);
 

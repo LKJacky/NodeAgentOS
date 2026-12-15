@@ -90,9 +90,13 @@ for (const name of ['agent', 'history']) {
   );
 }
 
-// The web UI is the only bundled node that imports the bus directly.
+// The web UI is the only bundled node that imports the bus directly; nodes imports the
+// runtime client, which this package carries beside it.
 patchImports(join(targetRoot, 'nodes', 'webui'), [
   ["from 'node-agent-bus'", "from '../../../bus/index.js'"],
+]);
+patchImports(join(targetRoot, 'nodes', 'nodes'), [
+  ["from '@node-agent/runtime'", "from '../../../runtime/index.js'"],
 ]);
 
 console.log('copied runtime, bus and core nodes into dist');

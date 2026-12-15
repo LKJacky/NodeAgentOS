@@ -351,8 +351,8 @@ export class RuntimeServer {
       // The composed operations.
       if (req.method === 'POST' && (path === '/connect' || path === '/nodes/connect')) {
         const user = text(body.user, 'user');
-        const node = text(body.node ?? body.name, 'name');
-        const handle = await this.runtime.connect(user, node, object(body.options) as never);
+        const node = text(body.name, 'name');
+        const handle = await this.runtime.connect(user, node);
         json(res, 200, {
           user,
           name: handle.name,
@@ -367,7 +367,7 @@ export class RuntimeServer {
       }
       if (req.method === 'POST' && (path === '/disconnect' || path === '/nodes/disconnect')) {
         const user = text(body.user, 'user');
-        const node = text(body.node ?? body.name, 'name');
+        const node = text(body.name, 'name');
         await this.runtime.disconnect(user, node);
         json(res, 200, { ok: true, user, name: node, stopped: true });
         return;
