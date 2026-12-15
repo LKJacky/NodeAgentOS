@@ -220,6 +220,27 @@ export type ModelOptions = {
   readonly onDelta?: (delta: StreamDelta) => Promise<void> | void;
 };
 
+/** Store a replayable assistant line. A malformed call is still executed from the raw message so
+ *  the tool result can say what was wrong, but the transcript keeps a valid JSON object: otherwise
+ *  every later provider round would fail while rebuilding the same history. */
+function storedMessage(message: Message): Message {
+  if (message.role !== 'assistant' || message.tool_calls === undefined) return message;
+  let changed = false;
+  const calls: ToolCall[] = message.tool_calls.map((call) => {
+    try {
+      const parsed: unknown = JSON.parse(
+        call.function.arguments === '' ? '{}' : call.function.arguments,
+      );
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return call;
+    } catch {
+      // Fall through to the empty object below.
+    }
+    changed = true;
+    return { ...call, function: { ...call.function, arguments: '{}' } };
+  });
+  return changed ? { ...message, tool_calls: calls } : message;
+}
+
 /** One round's outcome: the assistant line it committed, and whether the turn was cut short. */
 export type RoundResult = { readonly message: Message; readonly canceled: boolean };
 
@@ -517,8 +538,9 @@ export class CachedModel {
         ...messages.slice(1),
       ];
     }
-    this.messages.push(...lines);
-    await this.afterPush(lines);
+    const stored = lines.map(storedMessage);
+    this.messages.push(...stored);
+    await this.afterPush(stored);
   }
 
   /** Tell watchers about a committed line. A persistent model flushes it to history first, so an
