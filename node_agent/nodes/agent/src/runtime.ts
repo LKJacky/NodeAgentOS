@@ -413,6 +413,7 @@ export class AgentRuntime {
         allowAskUser: this.allowAskUser,
         allowSpawn: this.allowSpawn(),
         allowSearchCache: this.settings.allowSearchCache,
+        allow_node: this.settings.allow_node,
       },
     );
     const persistent = await storageAvailable(this.bus());
@@ -791,6 +792,7 @@ export class AgentRuntime {
       allowAskUser: this.options.allowAskUser ?? DEFAULT_SETTINGS.allowAskUser,
       allowSearchCache: DEFAULT_SETTINGS.allowSearchCache,
       radicalForget: DEFAULT_SETTINGS.radicalForget,
+      allow_node: DEFAULT_SETTINGS.allow_node,
     };
   }
 
@@ -844,6 +846,7 @@ export class AgentRuntime {
       allowAskUser: this.allowAskUser,
       allowSpawn: this.allowSpawn(),
       allowSearchCache: settings.allowSearchCache,
+      allow_node: settings.allow_node,
     });
     // A child inherits what it did not set, so a save made here reaches the children's own cache
     // and model too: the numbers a sub-agent runs on are the parent's new ones from the next round.

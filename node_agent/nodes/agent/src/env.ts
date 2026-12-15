@@ -5,7 +5,7 @@ import type { BindingScope, CapabilityEntry } from '@node-agent/sdk';
 import type { Cache } from './cache.js';
 import { asText } from './helpers.js';
 import { agentNameOf } from './names.js';
-import { ASK_USER_TOOL, SPAWN_TOOLS, TOOLS } from './tools.js';
+import { ASK_USER_TOOL, NODE_TOOLS, SPAWN_TOOLS, TOOLS } from './tools.js';
 import type { ToolCall, ToolSpec } from './types.js';
 
 /** How much of a tool description the compact index keeps: enough to choose a tool, short enough
@@ -151,33 +151,46 @@ function shown(value: unknown): string {
   return text.length <= 60 ? text : `${text.slice(0, 57)}...`;
 }
 
+const NODE_TOOL_NAMES = new Set(NODE_TOOLS.map((tool) => tool.function.name));
+
 export class AgentBusEnv {
   readonly host: EnvHost;
-  /** Whether the model is offered `ask_user`, the spawn tools and `search_cache`. Not readonly: an
-   *  agent's settings may be saved while it runs, and a switch that is in force from the next turn is
-   *  this set (`gate`). */
+  /** Whether the model is offered `ask_user`, the spawn tools, `search_cache` and `NODE_TOOLS`. Not
+   *  readonly: an agent's settings may be saved while it runs, and a switch that is in force from the
+   *  next turn is this set (`gate`). */
   #allowAskUser: boolean;
   #allowSpawn: boolean;
   #allowSearchCache: boolean;
+  #allow_node: boolean;
 
   constructor(
     host: EnvHost,
-    options: { allowAskUser?: boolean; allowSpawn?: boolean; allowSearchCache?: boolean } = {},
+    options: {
+      allowAskUser?: boolean;
+      allowSpawn?: boolean;
+      allowSearchCache?: boolean;
+      allow_node?: boolean;
+    } = {},
   ) {
     this.host = host;
     this.#allowAskUser = options.allowAskUser ?? true;
     this.#allowSpawn = options.allowSpawn ?? false;
     this.#allowSearchCache = options.allowSearchCache ?? true;
+    this.#allow_node = options.allow_node ?? true;
   }
 
   /** The tools the model is offered right now: the bus and cache tools (search omitted when switched
-   *  off), the question (unless an agent's settings switched it off) and the spawn pair (unless it may
-   *  not, or has no host that could start one). Read per round, so a switch takes effect on the next
-   *  one. */
+   *  off; NODE_TOOLS omitted when allow_node is off), the question (unless an agent's settings
+   *  switched it off) and the spawn pair (unless it may not, or has no host that could start one).
+   *  Read per round, so a switch takes effect on the next one. */
   get tools(): ToolSpec[] {
-    const tools = this.#allowSearchCache
-      ? [...TOOLS]
-      : TOOLS.filter((tool) => tool.function.name !== 'search_cache');
+    let tools = [...TOOLS];
+    if (!this.#allowSearchCache) {
+      tools = tools.filter((tool) => tool.function.name !== 'search_cache');
+    }
+    if (!this.#allow_node) {
+      tools = tools.filter((tool) => !NODE_TOOL_NAMES.has(tool.function.name));
+    }
     if (this.#allowAskUser) tools.push(ASK_USER_TOOL);
     if (this.#allowSpawn && this.host.spawnAgent !== undefined) tools.push(...SPAWN_TOOLS);
     return tools;
@@ -186,11 +199,17 @@ export class AgentBusEnv {
   /** Put the switches in force. The runtime calls this when it starts and after every save, so a
    *  switch a page turned off is the one the next round sees. */
   gate(
-    options: { allowAskUser?: boolean; allowSpawn?: boolean; allowSearchCache?: boolean } = {},
+    options: {
+      allowAskUser?: boolean;
+      allowSpawn?: boolean;
+      allowSearchCache?: boolean;
+      allow_node?: boolean;
+    } = {},
   ): void {
     if (options.allowAskUser !== undefined) this.#allowAskUser = options.allowAskUser;
     if (options.allowSpawn !== undefined) this.#allowSpawn = options.allowSpawn;
     if (options.allowSearchCache !== undefined) this.#allowSearchCache = options.allowSearchCache;
+    if (options.allow_node !== undefined) this.#allow_node = options.allow_node;
   }
 
   /** Whether `ask_user` is offered at all. */
@@ -206,6 +225,11 @@ export class AgentBusEnv {
   /** Whether `search_cache` is offered at all. */
   get allowSearchCache(): boolean {
     return this.#allowSearchCache;
+  }
+
+  /** Whether `NODE_TOOLS` is offered at all. */
+  get allow_node(): boolean {
+    return this.#allow_node;
   }
 
   /** Whether a bus node is this agent itself: one tenant registers one identity, so the node under
@@ -290,6 +314,9 @@ export class AgentBusEnv {
     const refused = this.argumentProblem(name, toolArgs);
     if (refused !== null) return refused;
 
+    if (name === 'list_nodes' || name === 'list_node_tools' || name === 'run_on_node') {
+      if (!this.#allow_node) return `${name} is switched off for this agent`;
+    }
     if (name === 'whoami') return this.whoami();
     if (name === 'read_all_tools') return this.readAllTools();
     if (name === 'list_nodes') return await this.listNodes();

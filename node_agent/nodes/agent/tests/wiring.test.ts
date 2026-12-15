@@ -166,6 +166,7 @@ test('the settings defaults are the numbers the model and the cache were already
   assert.equal(DEFAULT_CACHE_SIZE, 500);
   assert.equal(DEFAULT_SETTINGS.allowSpawn, true, 'a root agent starts allowed to spawn');
   assert.equal(DEFAULT_SETTINGS.allowAskUser, true, 'and allowed to ask');
+  assert.equal(DEFAULT_SETTINGS.allow_node, true, 'and allowed to use node tools');
   assert.deepEqual(
     Object.keys(DEFAULT_SETTINGS).sort(),
     [
@@ -173,6 +174,7 @@ test('the settings defaults are the numbers the model and the cache were already
       'allowAskUser',
       'allowSearchCache',
       'allowSpawn',
+      'allow_node',
       'cachePageSize',
       'cacheSize',
       'compressionNotice',

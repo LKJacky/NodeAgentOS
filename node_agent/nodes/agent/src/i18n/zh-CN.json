@@ -201,6 +201,7 @@
         "max_steps": "最大步数",
         "allowSpawn": "允许创建子智能体",
         "allowAskUser": "允许提问",
+        "allow_node": "允许使用节点工具",
         "reset": "恢复默认",
         "agent": "智能体"
       },

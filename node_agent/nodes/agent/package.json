@@ -231,6 +231,10 @@
             "type": "boolean",
             "description": "whether the model is offered ask_user: off, a turn that has to ask a person gets the tool’s refusal instead of a question"
           },
+          "allow_node": {
+            "type": "boolean",
+            "description": "whether the model is offered NODE_TOOLS (list_nodes, list_node_tools, run_on_node): off, they are not offered and calls are refused"
+          },
           "reset": {
             "type": "boolean",
             "description": "update: forget every stored value and fall back to the settings this deployment starts from"

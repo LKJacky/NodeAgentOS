@@ -84,7 +84,8 @@ provider on the bus` rather than inventing one. An embedder (tests, a hosted run
 `list_nodes`, `list_node_tools`, `run_on_node` (about the bus), `read_cache`, `search_cache` (about
 the lines kept instead of sent), and `ask_user` (about the reader). The page is never offered — an
 agent cannot call another agent's UI, and it cannot call its own. `ask_user` is left out when the
-agent's `allowAskUser` setting is off.
+agent's `allowAskUser` setting is off, and `NODE_TOOLS` is left out when its `allow_node` setting
+is off.
 
 A root agent also gets `create_agent` / `destroy_agent`, unless its `allowSpawn` setting is off. A sub-agent is a runtime of the same
 class held by its parent — **not** a node: the bus registers one identity per tenant, and a node
@@ -138,6 +139,7 @@ Nine fields, each read by code that was already here — no setting is a knob wi
 | `compressionNotice`     | what the model is told when the oldest messages are cut away; must say `{count}` (1–4,000 characters) | next round |
 | `allowSpawn`            | whether the model is offered `create_agent` / `destroy_agent` at all (true/false)    | next round |
 | `allowAskUser`          | whether the model is offered `ask_user` (true/false)                                 | next round |
+| `allow_node`            | whether the model is offered `NODE_TOOLS` (true/false)                               | next round |
 
 The defaults are what this package already did: 32 sub-agents, 8192 characters, a 128K-token
 compression threshold with a 32K-token step (`COMPRESSION_THRESHOLD` / `COMPRESSION_TOKENS` in
@@ -180,7 +182,8 @@ not only a start.
 The two switches are what the model is *offered*, checked per round and again per call: with
 `allowSpawn` off the spawn tools stay out of the tool list, a `create_agent` call that arrives anyway
 is answered with the refusal, and the children a previous run saved are no longer restored on start
-(starting one is starting one). With `allowAskUser` off the same holds for `ask_user`. Neither switch
+(starting one is starting one). With `allowAskUser` off the same holds for `ask_user`, and with
+`allow_node` off the same holds for `list_nodes`, `list_node_tools` and `run_on_node`. Neither switch
 can turn something on that the runtime was started without: a sub-agent is started with both off, so
 its own page shows both off (they are not inherited as on, or the page would offer a switch that does
 nothing) and a save that tries to turn one on is refused — as is a runtime an embedder started with

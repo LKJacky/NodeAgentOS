@@ -201,6 +201,7 @@
         "max_steps": "Max model steps",
         "allowSpawn": "May start sub-agents",
         "allowAskUser": "May ask the reader",
+        "allow_node": "May use node tools",
         "reset": "Reset to defaults",
         "agent": "Agent"
       },

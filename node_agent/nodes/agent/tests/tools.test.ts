@@ -4,7 +4,7 @@ import { AgentBusEnv, type EnvHost } from '../src/env.ts';
 import { TOOLS } from '../src/tools.ts';
 import type { ToolCall } from '../src/types.ts';
 
-function env(options: { allowSearchCache?: boolean } = {}): AgentBusEnv {
+function env(options: { allowSearchCache?: boolean; allow_node?: boolean } = {}): AgentBusEnv {
   const host = {
     busName: 'agent',
     selfName: 'agent',
@@ -63,6 +63,22 @@ test('allowSearchCache off hides search_cache and refuses it if called', async (
     id: 'call_search',
     type: 'function',
     function: { name: 'search_cache', arguments: '{"entry":1,"pattern":"x"}' },
+  });
+  assert.match(answer, /switched off/);
+});
+
+test('allow_node off hides NODE_TOOLS and refuses calls to them', async () => {
+  const envWithNoNodeTools = env({ allow_node: false });
+  const names = envWithNoNodeTools.tools.map((tool) => tool.function.name);
+  for (const name of ['list_nodes', 'list_node_tools', 'run_on_node'])
+    assert.equal(names.includes(name), false, `${name} is not offered`);
+  const answer = await envWithNoNodeTools.execute({
+    id: 'call_run',
+    type: 'function',
+    function: {
+      name: 'run_on_node',
+      arguments: '{"node":"agent","tool_name":"whoami","tool_args":{}}',
+    },
   });
   assert.match(answer, /switched off/);
 });
