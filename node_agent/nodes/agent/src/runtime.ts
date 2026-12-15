@@ -367,7 +367,7 @@ export class AgentRuntime {
     const fromEnv = Number(process.env.NODE_AGENT_CACHE_SIZE ?? '');
     this.cache = new Cache(
       this.options.cacheSize ??
-        (Number.isSafeInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_SETTINGS.cacheSize),
+      (Number.isSafeInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_SETTINGS.cacheSize),
       null,
     );
     this.providerNodes = new ProviderNodes(() => this.bus());
@@ -902,7 +902,7 @@ export class AgentRuntime {
     if (Object.keys(values).length === 0) {
       throw new Error(
         'cannot save settings: no setting was given (send one of ' +
-          `${SETTINGS_NAMES.join(', ')}, or reset: true)`,
+        `${SETTINGS_NAMES.join(', ')}, or reset: true)`,
       );
     }
     await this.#saveSettings(values);
@@ -1332,7 +1332,7 @@ export class AgentRuntime {
           {
             role: 'tool',
             tool_call_id: call.id,
-            content: await this.shrink(content, perTool),
+            content: await this.shrink(content, perTool, calls.length),
           },
         ]);
         if (canceled) break;
@@ -1403,23 +1403,31 @@ export class AgentRuntime {
   }
 
   /** The text one line is committed with: anything longer than `maxLength` is kept whole in the
-   *  cache and comes back as its head, a warning naming the entry, and its tail. */
-  async shrink(content: unknown, maxLength: number): Promise<string> {
+   *  cache and comes back as its head, a warning naming the entry, and its tail. `num_tools` is how
+   *  many tool results this round's budget was split between -- one for a line that travels alone. */
+  async shrink(content: unknown, maxLength: number, num_tools = 1): Promise<string> {
     const text = typeof content === 'string' ? content : String(content ?? '');
     const length = charCount(text);
     if (length <= maxLength) return text;
-    const keep = Math.max(0, Math.floor(maxLength / 2));
     const entry = await this.cache.add(text);
     // How many pages the entry is: the unit read_cache reads it back in, so the model knows how
     // much of it there is before it asks for the first one.
     const pages = this.cache.pagesOf(length);
     const perRead = this.cache.pagesPerRead(maxLength);
+    // A round with several tool calls splits its budget between their results: unsaid, the model
+    // reads the cap above as the whole allowance and plans its reads on the wrong number.
+    const shared =
+      num_tools > 1 ? ` ${maxLength} chars is one of ${num_tools} tool results sharing this turn.` : '';
+    // Short: every character of this warning is a character the model reads instead of its text.
     const warning =
-      `<warning>Inputted Context is too long over the maximum allowed length of ${maxLength} ` +
-      `characters. Therefore it has been trimmed; the whole text (${pages} ` +
-      `page${pages === 1 ? '' : 's'}) is in cache entry ${entry}. A page is ` +
-      `${this.cache.pageSize} characters and read_cache carries at most ${perRead} ` +
-      `page${perRead === 1 ? '' : 's'} per call (read it with read_cache).</warning>`;
+      `<warning>Trimmed: over ${maxLength} chars. Whole text (${length} characters) is in cache entry ` +
+      `${entry}: ${pages} page${pages === 1 ? '' : 's'} of ${this.cache.pageSize} chars, ` +
+      `read_cache reads ${perRead} page${perRead === 1 ? '' : 's'} a call.${shared}</warning>`;
+    // The warning, and the four newlines the join below puts around it, come out of the same
+    // cap as the text: what is left is split between the head and the tail, so the line handed
+    // over is at most `maxLength` -- counted in characters, the unit the cuts are made in. A cap
+    // too small to hold the warning leaves nothing to keep, and the line is the warning alone.
+    const keep = Math.max(0, Math.floor((maxLength - charCount(warning) - 4) / 2));
     return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
   }
 

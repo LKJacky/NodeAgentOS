@@ -80,15 +80,77 @@ test('a trimmed line keeps its whole text in the cache and says where', async ()
     const kept = await runtime.shrink(long, 40);
     assert.match(
       kept,
-      /<warning>Inputted Context is too long over the maximum allowed length of 40/,
+      /<warning>Trimmed: over 40 chars/,
     );
     // The warning says how many pages the entry is, so the model knows how much there is to
     // read before it asks for the first page.
-    assert.match(kept, /the whole text \(1 page\) is in cache entry \d+/);
-    assert.match(kept, /A page is 1000 characters and read_cache carries at most 1 page per call/);
+    assert.match(kept, /Whole text \(200 characters\) is in cache entry \d+/);
+    assert.match(kept, /1 page of 1000 chars, read_cache reads 1 page a call/);
     const at = /cache entry (\d+)/.exec(kept);
     assert.ok(at !== null, 'the warning names the entry');
     assert.equal((await runtime.cache.read(Number(at[1])))?.text, long, 'nothing was thrown away');
+  } finally {
+    await agent.stop();
+  }
+});
+
+test('a round with several tool calls says the cap is one result share of it', async () => {
+  const net = new FakeNet().withHistory();
+  const agent = await startAgent({
+    net,
+    provider: new ScriptedProvider(),
+    runtime: { maxInputPerTurn: 40 },
+  });
+  try {
+    const runtime = agent.runtime;
+    await runtime.ready();
+    const kept = await runtime.shrink('y'.repeat(200), 40, 4);
+    // Four results share the turn's input budget, so the 40 above is one result's share: unsaid,
+    // the model reads it as the whole allowance and plans its reads on the wrong number.
+    assert.match(
+      kept,
+      /40 chars is one of 4 tool results sharing this turn/,
+    );
+  } finally {
+    await agent.stop();
+  }
+});
+
+test('a line that travels alone names no split', async () => {
+  const net = new FakeNet().withHistory();
+  const agent = await startAgent({
+    net,
+    provider: new ScriptedProvider(),
+    runtime: { maxInputPerTurn: 40 },
+  });
+  try {
+    const runtime = agent.runtime;
+    await runtime.ready();
+    const kept = await runtime.shrink('z'.repeat(200), 40);
+    assert.doesNotMatch(kept, /sharing this turn/);
+  } finally {
+    await agent.stop();
+  }
+});
+
+test('the trimmed line fits the cap it was handed, warning and separators included', async () => {
+  const net = new FakeNet().withHistory();
+  const agent = await startAgent({
+    net,
+    provider: new ScriptedProvider(),
+    runtime: { maxInputPerTurn: 400 },
+  });
+  try {
+    const runtime = agent.runtime;
+    await runtime.ready();
+    const long = 'w'.repeat(4000);
+    const kept = await runtime.shrink(long, 400);
+    // The head, the warning and the tail share one cap: a line that came back over it would be over
+    // the limit the caller is trying to keep the model's input under.
+    assert.ok(kept.length <= 400, `the line is ${kept.length} characters, over its 400`);
+    assert.ok(kept.startsWith('w'));
+    assert.ok(kept.endsWith('w'));
+    assert.match(kept, /Whole text \(4000 characters\)/);
   } finally {
     await agent.stop();
   }
