@@ -67,6 +67,38 @@ test('AI SDK: row credentials, prompt, tool round trip, reasoning and usage', as
   assert.deepEqual(out.usage, expectedUsage);
 });
 
+test('AI SDK: malformed historical tool arguments do not break the next round', async () => {
+  let seen: { prompt: Array<{ content?: unknown }> } | undefined;
+  const provider = buildProvider(row, async (_url, init) => {
+    seen = JSON.parse(String(init?.body));
+    return Response.json({ content: [{ type: 'text', text: 'recovered' }], finishReason, usage });
+  });
+  const bad = {
+    id: 'bad',
+    type: 'function',
+    function: { name: 'lookup', arguments: '{"node": computer, "tool": "shell"}' },
+  };
+  const out = await provider.chat(
+    [
+      { role: 'user', content: 'continue' },
+      { role: 'assistant', tool_calls: [bad] },
+      { role: 'tool', tool_call_id: 'bad', content: 'arguments are not valid JSON: ...' },
+    ],
+    tools,
+  );
+  assert.equal(out.message.content, 'recovered');
+  const assistant = seen?.prompt.find((message) =>
+    Array.isArray(message.content)
+      ? message.content.some((part) => (part as { type?: unknown }).type === 'tool-call')
+      : false,
+  );
+  const toolCall = (
+    assistant?.content as Array<{ type?: unknown; toolName?: unknown; input?: unknown }>
+  ).find((part) => part.type === 'tool-call');
+  assert.equal(toolCall?.toolName, 'lookup');
+  assert.deepEqual(toolCall?.input, {});
+});
+
 test('AI SDK: streamed deltas and tool call emitted once', async () => {
   const frames = [
     { type: 'stream-start', warnings: [] },
