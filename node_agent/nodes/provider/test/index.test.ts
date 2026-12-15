@@ -64,8 +64,7 @@ async function until(test: () => boolean, ms = 2000): Promise<void> {
 
 /** One saved row called `work`, so a stream test never repeats the same four lines. */
 async function saveWork(node: ProviderNode): Promise<void> {
-  await run(node, 'providers', {
-    action: 'save',
+  await run(node, 'save_provider', {
     name: 'work',
     config: {
       type: 'openai',
@@ -84,6 +83,7 @@ function chatCompletionsStream(contents: string[]): { fetch: typeof fetch; calls
     const events = contents.map((content) =>
       JSON.stringify({ choices: [{ index: 0, delta: { content } }] }),
     );
+    events.push(JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }));
     const body = events.map((event) => `data: ${event}\n\n`).join('');
     return new Response(`${body}data: [DONE]\n\n`, {
       status: 200,
@@ -129,7 +129,7 @@ test('a fresh node offers one blank provider and hides API keys', async () => {
   assert.equal(state.persistent, true);
   assert.equal(state.providers.length, 1);
   assert.equal(state.providers[0]?.name, 'default');
-  assert.equal(state.providers[0]?.config.type, 'openai');
+  assert.equal(state.providers[0]?.config.type, 'ai-sdk');
   assert.equal(state.providers[0]?.has_api_key, false);
 });
 
@@ -138,8 +138,7 @@ test('save keeps a blank key, persists the row, and a new instance loads it', as
   const node = new ProviderNode(ctx);
   const saved = await run<{
     providers: { name: string; config: Record<string, unknown>; has_api_key: boolean }[];
-  }>(node, 'providers', {
-    action: 'save',
+  }>(node, 'save_provider', {
     name: 'work',
     config: {
       type: 'openai',
@@ -165,8 +164,7 @@ test('save keeps a blank key, persists the row, and a new instance loads it', as
 
 test('a row is handed over whole, with the key, for a caller that dials it itself', async () => {
   const ctx = context(async () => new Response('{}'));
-  await run(new ProviderNode(ctx), 'providers', {
-    action: 'save',
+  await run(new ProviderNode(ctx), 'save_provider', {
     name: 'work',
     config: {
       type: 'openai',
@@ -197,10 +195,7 @@ test('a row is handed over whole, with the key, for a caller that dials it itsel
     () => run(new ProviderNode(ctx), 'row', { name: 'nope' }),
     /no provider "nope"/,
   );
-  await assert.rejects(
-    () => run(new ProviderNode(ctx), 'row', {}),
-    /provider name must use/,
-  );
+  await assert.rejects(() => run(new ProviderNode(ctx), 'row', {}), /provider name must use/);
 });
 
 test('chat dispatches through the saved row, and the page carries the node id', async () => {
@@ -211,8 +206,7 @@ test('chat dispatches through the saved row, and the page carries the node id', 
     )) as typeof fetch;
   const ctx = context(fetcher);
   const node = new ProviderNode(ctx);
-  await run(node, 'providers', {
-    action: 'save',
+  await run(node, 'save_provider', {
     name: 'work',
     config: {
       type: 'openai',
@@ -255,7 +249,7 @@ test('start_stream answers with an id and dials nothing; the stream begins at st
   assert.ok(published.every((entry) => entry.topic === `provider.stream.${started.stream_id}`));
   assert.deepEqual(
     published.map(eventOf),
-    ['chunk', 'chunk', 'done'],
+    ['chunk', 'chunk', 'chunk', 'done'],
     'both deltas survive: the room was open before the model was dialled',
   );
   assert.deepEqual(
@@ -264,7 +258,7 @@ test('start_stream answers with an id and dials nothing; the stream begins at st
       .map(
         (entry) => (entry.value as { chunk: { delta: { content?: string } } }).chunk.delta.content,
       ),
-    ['he', 'llo'],
+    ['he', 'llo', undefined],
   );
 });
 
@@ -411,7 +405,7 @@ test('a bus that goes away mid-stream cannot take the provider process with it',
   await until(() => published.slice(before).some((entry) => eventOf(entry) === 'done'));
   assert.deepEqual(
     published.slice(before).map(eventOf),
-    ['chunk', 'chunk', 'done'],
+    ['chunk', 'chunk', 'chunk', 'done'],
     'the next stream is served as if nothing happened',
   );
 });
@@ -486,8 +480,7 @@ test('local mode keeps its rows in a file, not in the bus history', async () => 
       return await busCall<T>(node, cap, args);
     };
 
-    const saved = await run<{ persistent: boolean }>(new ProviderNode(ctx), 'providers', {
-      action: 'save',
+    const saved = await run<{ persistent: boolean }>(new ProviderNode(ctx), 'save_provider', {
       name: 'near',
       config: { type: 'openai', api_key: 'k', model_name: 'm', timeout: 3 },
     });
@@ -519,4 +512,55 @@ test('local mode keeps its rows in a file, not in the bus history', async () => 
     process.env = before;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('AI SDK row retains its selection without copying a cloud key to a local endpoint', async () => {
+  const ctx = context(async () => new Response('{}'));
+  const node = new ProviderNode(ctx);
+  const save = (config: Record<string, unknown>) =>
+    run(node, 'save_provider', {
+      name: 'sdk',
+      config: { type: 'ai-sdk', model_name: 'model', ...config },
+    });
+  await save({ upstream: 'openai', api_key: 'cloud-key' });
+  await assert.rejects(save({ upstream: 'anthropic' }), /API key/);
+  await save({ upstream: 'auto', base_url: 'http://localhost:11434/v1' });
+  const row = await run<{ config: Record<string, unknown> }>(new ProviderNode(ctx), 'row', {
+    name: 'sdk',
+  });
+  assert.equal(row.config.upstream, 'auto');
+  assert.equal(row.config.api_key, null);
+});
+
+test('AI SDK selector receives public route metadata from the server', async () => {
+  const page = await run<string>(
+    new ProviderNode(context(async () => Response.json({}))),
+    'ui',
+    {},
+  );
+  assert.doesNotMatch(page, /__AI_UPSTREAMS__/);
+  assert.match(page, /"id":"amazon-bedrock"/);
+  assert.match(page, /"id":"vertex-anthropic"/);
+  assert.match(page, /"id":"open-responses"/);
+});
+
+test('only listing is exposed among configuration operations; legacy actions cannot mutate', async () => {
+  const { readFileSync } = await import('node:fs');
+  const caps = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).node
+    .caps;
+  assert.equal(caps.providers.expose, true);
+  const node = new ProviderNode(context(async () => Response.json({})));
+  const names = async () =>
+    (await run<{ providers: { name: string }[] }>(node, 'providers', {})).providers.map(
+      (row) => row.name,
+    );
+  const before = await names();
+  for (const action of ['save', 'delete']) {
+    assert.equal(caps[action + '_provider'].expose, false);
+    await assert.rejects(run(node, 'providers', { action, name: 'work' }), /read-only/);
+  }
+  await saveWork(node);
+  assert.ok((await names()).includes('work'));
+  await run(node, 'delete_provider', { name: 'work' });
+  assert.deepEqual(await names(), before);
 });

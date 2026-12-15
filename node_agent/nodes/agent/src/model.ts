@@ -46,11 +46,12 @@ export const FORGET_MESSAGE: Message = {
 /** A system line that asks a cut-off answer to go on. A round stopped at the output cap ends before
  *  it writes the tool call or the reply it was in the middle of, and one line that long is also what
  *  `maybeCompress` cannot fold away -- so the turn asks once more instead of ending on half a thought. */
-export const CONTINUE_MESSAGE: Message = {
-  role: 'system',
-  content:
-    'The previous answer was cut off at the output limit. Continue from where it stopped, and write the tool call or the answer now.',
-};
+/** The words `CONTINUE_MESSAGE` carries: a setting may replace them, so they are a string of their
+ *  own rather than a line's content, which may be null. */
+export const CONTINUE_TEXT =
+  'The previous answer was cut off at the output limit. Continue from where it stopped, and write the tool call or the answer now.';
+
+export const CONTINUE_MESSAGE: Message = { role: 'system', content: CONTINUE_TEXT };
 
 /** How many continuation requests may follow the initial length-cut response. Nine continuations
  *  plus the initial response cap a pathological length streak at ten model requests in total. */
@@ -217,6 +218,9 @@ export type ModelOptions = {
   /** What is written when a cut is announced: the agent's `compressionNotice` setting. `{count}`
    *  is where the number of messages that go is put. */
   readonly compressionNotice?: string;
+  /** What is written when a round ran into the output cap: the agent's `continueNotice` setting.
+   *  The default is `CONTINUE_MESSAGE`, which asks for the tool call or the answer that was cut off. */
+  readonly continueNotice?: string;
   /** Whether tool definitions are disclosed in two stages: only `read_all_tools` at first, and only
    *  `empty_tool` after a forget. */
   readonly radicalForget?: boolean;
@@ -251,6 +255,10 @@ export class CachedModel {
    *  Not readonly: a saved setting is put in force on a model that was already built
    *  (`setCompressionNotice`). */
   compressionNotice: string;
+  /** What is written when a round was cut off at the output cap (`CONTINUE_MESSAGE` unless a
+   *  setting said otherwise). Not readonly: a saved setting is put in force on a model that was
+   *  already built (`setContinueNotice`). */
+  continueNotice: string;
   /** The agent's radical-forget switch. Not readonly: a saved setting is put in force on a model
    *  that was already built (`setRadicalForget`). */
   radicalForget: boolean;
@@ -267,6 +275,7 @@ export class CachedModel {
     this.compressionTokens = options.compressionTokens ?? COMPRESSION_TOKENS;
     this.maxCompletionTokens = options.maxCompletionTokens ?? null;
     this.compressionNotice = options.compressionNotice ?? COMPRESSION_NOTICE;
+    this.continueNotice = options.continueNotice ?? CONTINUE_TEXT;
     this.radicalForget = options.radicalForget ?? false;
     this.#onCommit = options.onCommit;
     this.#onDelta = options.onDelta;
@@ -294,6 +303,12 @@ export class CachedModel {
    *  announces a cut. `{count}` is replaced with the number of messages that go. */
   setCompressionNotice(notice: string): void {
     this.compressionNotice = notice;
+  }
+
+  /** Put a new continuation notice in force: what a model built before the save is told when one
+   *  round ran into the output cap and the turn asks it to go on. */
+  setContinueNotice(notice: string): void {
+    this.continueNotice = notice;
   }
 
   /** Put the radical-forget switch in force: whether the wire discloses tools in two stages. */
@@ -360,7 +375,7 @@ export class CachedModel {
       if (canceled || message.finish_reason !== 'length') return round;
       if ((message.tool_calls?.length ?? 0) > 0) return round; // the call is written; let it run
       if (options.beforeRound !== undefined && !options.beforeRound()) return round;
-      await this.pushMessages([CONTINUE_MESSAGE]);
+      await this.pushMessages([{ role: 'system', content: this.continueNotice }]);
       round = await this.#round(tools, options);
     }
     return round;

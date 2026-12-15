@@ -59,12 +59,11 @@
       <h2 data-text-key="heading">LLM provider</h2>
       <form id="provider-form" class="form" novalidate>
         <label><span data-text-key="form.name">Name</span><input id="provider-name" required maxlength="64" autocomplete="off" /></label>
-        <label><span data-text-key="form.protocol">Protocol</span><select id="provider-type">
-          <option value="openai" data-text-key="type.openai">OpenAI-compatible</option>
-          <option value="deepseek" data-text-key="type.deepseek">DeepSeek</option>
-          <option value="anthropic" data-text-key="type.anthropic">Anthropic (Claude)</option>
-          <option value="responses" data-text-key="type.responses">OpenAI (Responses API)</option>
+        <label id="provider-upstream-field" hidden><span data-text-key="form.upstream">Upstream protocol</span><select id="provider-upstream">
+          <option value="auto" data-text-key="form.auto">Auto-detect from Base URL</option>
         </select></label>
+        <div class="note" id="provider-preview" role="status"></div>
+        <label id="provider-workspace-field" hidden><span>Anthropic AWS Workspace ID</span><input id="provider-workspace" autocomplete="off" /></label>
         <label><span data-text-key="form.model">Model</span><input id="provider-model" required autocomplete="off" /></label>
         <label><span data-text-key="form.baseUrl">Base URL</span><input id="provider-url" autocomplete="url" /></label>
         <label><span data-text-key="form.apiKey">API key</span><input id="provider-key" type="password" autocomplete="new-password" placeholder="API key" data-text-placeholder-key="form.keyNew" /></label>
@@ -123,7 +122,8 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   const model = byId('provider-model');
   const url = byId('provider-url');
   const key = byId('provider-key');
-  const type = byId('provider-type');
+
+  const upstream = byId('provider-upstream');
   const organization = byId('provider-organization');
   const organizationField = byId('provider-organization-field');
   const hint = byId('provider-hint');
@@ -134,7 +134,7 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   const extraBody = byId('provider-extra-body');
   const advanced = byId('provider-advanced');
   // The protocols whose wire is a chat-completions body, and so the only ones `extra_body` reaches.
-  const EXTRA_BODY_PROTOCOLS = ['openai', 'deepseek'];
+  const EXTRA_BODY_PROTOCOLS = ['openai', 'openai-compatible', 'deepseek'];
   const THINKING_PRESETS = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   const CUSTOM_THINKING = 'custom';
   const error = byId('provider-error');
@@ -144,41 +144,36 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   let state = null;
   let selected = null;
 
-  // What each protocol asks of the form: the endpoint somebody is most likely to have, and the
-  // sentence about it they would otherwise have to guess — a resource key, so it is drawn in the
-  // reader's language and redrawn when that language changes.
-  const TYPES = {
-    openai: {
-      url:'https://api.openai.com/v1',
-      hint:'hint.openai',
-    },
-    deepseek: {
-      url:'https://api.deepseek.com',
-      hint:'hint.deepseek',
-    },
-    anthropic: {
-      url:'https://api.anthropic.com',
-      hint:'hint.anthropic',
-    },
-    responses: {
-      url:'https://api.openai.com/v1',
-      hint:'hint.responses',
-    },
-  };
-  const protocol = () => (TYPES[type.value] ? type.value : 'openai');
+  // The provider embeds only public, static route metadata, never saved rows or keys.
+  const choices = "__AI_UPSTREAMS__";
+  for (const {id,label} of choices) upstream.add(new Option(label,id));
+  const sdkChoice = () => choices.find(choice => choice.id === upstream.value);
+  const workspace = byId('provider-workspace');
+  function applyWorkspace() {
+    const autoAws = upstream.value === 'auto' && /^https?:\/\/aws-external-anthropic\.[a-z0-9-]+\.api\.aws(?:[:/]|$)/i.test(url.value.trim());
+    byId('provider-workspace-field').hidden = !(autoAws || upstream.value === 'anthropic-aws');
+  }
+
 
   function applyThinking() {
     thinkingCustomField.hidden = thinking.value !== CUSTOM_THINKING;
   }
 
   function applyType() {
-    organizationField.hidden = protocol() !== 'openai';
+    byId('provider-upstream-field').hidden = false;
+    organizationField.hidden = !['openai','openai-compatible'].includes(upstream.value);
     // Only a chat-completions row has a body to add to: the node refuses `extra_body` on the other
     // two wires, so the whole advanced section is not offered there rather than offered and rejected.
-    advanced.hidden = !EXTRA_BODY_PROTOCOLS.includes(protocol());
-    url.placeholder = TYPES[protocol()].url;
+    advanced.hidden = !EXTRA_BODY_PROTOCOLS.includes(upstream.value);
+    const choice = sdkChoice();
+    applyWorkspace();
+    url.placeholder = !choice ? 'https://ai-gateway.vercel.sh/v4/ai'
+      : choice.url ?? (choice.id.startsWith('azure') ? 'https://RESOURCE.openai.azure.com/openai/v1'
+      : choice.anonymous ? 'http://localhost:11434/v1' : 'https://…');
     // The key travels on the element, so a language change redraws this sentence in place.
-    const hintKey = TYPES[protocol()].hint;
+    const hintKey = upstream.value === 'gateway' ? 'hint.ai-sdk'
+      : upstream.value === 'auto' ? 'hint.auto'
+      : choice?.anonymous ? 'hint.compatible' : !choice?.url ? 'hint.custom' : 'hint.direct';
     hint.dataset.textKey = hintKey;
     hint.textContent = t(hintKey);
   }
@@ -191,10 +186,10 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     return response.json();
   }
 
-  async function call(args) {
+  async function call(cap, args = {}) {
     error.textContent = '';
     status.textContent = '';
-    const reply = await post(`${NODE}.providers`, args);
+    const reply = await post(`${NODE}.${cap}`, args);
     if (!reply.ok) { error.textContent = reply.error || t('error.call'); return null; }
     state = reply.value;
     return state;
@@ -205,7 +200,9 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     const config = provider?.config ?? {};
     name.value = provider?.name ?? '';
     name.readOnly = Boolean(provider);
-    type.value = TYPES[config.type] ? config.type : 'openai';
+
+    upstream.value = config.type === 'ai-sdk' ? config.upstream ?? config.ai_provider ?? 'gateway' : 'auto';
+    workspace.value = config.workspace_id ?? '';
     model.value = config.model_name ?? '';
     url.value = config.base_url ?? '';
     key.value = '';
@@ -232,6 +229,7 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     advanced.open = Object.keys(config.extra_body ?? {}).length > 0;
     remove.disabled = !provider || (state?.providers.length ?? 0) <= 1;
     applyType();
+    invalidate();
     render();
   }
 
@@ -251,12 +249,14 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
   }
 
   async function load() {
-    if (!(await call({action:'list'}))) return;
+    if (!(await call('providers'))) return;
     show(state.providers.find((item) => item.name === selected) ?? state.providers[0]);
   }
 
   byId('provider-new').addEventListener('click', () => show(null));
-  type.addEventListener('change', applyType);
+
+  upstream.addEventListener('change', applyType);
+  url.addEventListener('input', applyWorkspace);
   thinking.addEventListener('change', applyThinking);
   const save = form.querySelector('button[type="submit"]');
   form.addEventListener('submit', async (event) => {
@@ -271,6 +271,10 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
       return;
     }
     const savedUrl = url.value.trim();
+    if (sdkChoice()?.url === null && !savedUrl) {
+      error.textContent = t('error.urlRequired');
+      return;
+    }
     // Checked here too: a scheme-less address is a gateway typed from memory, and the request it
     // would produce fails later with something that does not name the field.
     if (savedUrl && !/^https?:\/\//i.test(savedUrl)) {
@@ -281,7 +285,7 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     // the sentence that says why, instead of being saved as a string every later call would reject.
     let savedExtraBody = null;
     const extraText = extraBody.value.trim();
-    if (extraText !== '' && EXTRA_BODY_PROTOCOLS.includes(protocol())) {
+    if (extraText !== '' && EXTRA_BODY_PROTOCOLS.includes(upstream.value)) {
       let parsed;
       try {
         parsed = JSON.parse(extraText);
@@ -297,11 +301,13 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
     }
     save.disabled = true;
     try {
-      const saved = await call({
-        action:'save', name:savedName,
-        config:{type:protocol(), model_name:savedModel, base_url:savedUrl || null,
+      const saved = await call('save_provider', {
+        name:savedName,
+        config:{type:'ai-sdk', model_name:savedModel, base_url:savedUrl || null,
+          upstream:upstream.value,
+          ...(!byId('provider-workspace-field').hidden ? {workspace_id:workspace.value.trim()} : {}),
           api_key:key.value || null,
-          organization:protocol() === 'openai' ? organization.value.trim() || null : null,
+          organization:!organizationField.hidden ? organization.value.trim() || null : null,
           timeout:timeoutValue === '' ? null : Number(timeoutValue),
           thinking_effort:(thinking.value === CUSTOM_THINKING
             ? thinkingCustom.value.trim()
@@ -318,47 +324,68 @@ const t = (key, params) => T[key]?.get(currentLocale(), params) ?? key;
       save.disabled = false;
     }
   });
-  byId('provider-test').addEventListener('click', async (event) => {
-    error.textContent = '';
-    status.textContent = '';
-    if (!selected) {
-      error.textContent = t('error.selectFirst');
-      return;
-    }
-    const button = event.currentTarget;
-    button.disabled = true;
-    button.textContent = t('test.testing');
-    status.textContent = t('test.testing');
+  const preview = byId('provider-preview');
+  const testButton = byId('provider-test');
+  const routeFields = () => ({upstream:upstream.value, base_url:url.value.trim() || null,
+    workspace_id:workspace.value.trim()});
+  const label = id => choices.find(choice => choice.id === id)?.label ?? id;
+  let revision = 0;
+  let pending;
+  function invalidate() {
+    revision++;
+    clearTimeout(pending);
+    status.textContent = error.textContent = preview.textContent = '';
+    if (upstream.value !== 'auto') return;
+    const current = revision;
+    pending = setTimeout(async () => {
+      try {
+        const reply = await post(`${NODE}.connection`, {mode:'preview', config:routeFields()});
+        if (revision !== current) return;
+        const result = reply.value;
+        preview.textContent = !reply.ok || !result?.ok ? t('test.invalid') : result.protocol
+          ? t('test.preview', {protocol:label(result.protocol)}) : t('test.unknown');
+      } catch { if (revision === current) preview.textContent = t('error.call'); }
+    }, 300);
+  }
+  form.addEventListener('input', invalidate);
+  form.addEventListener('change', invalidate);
+  testButton.addEventListener('click', async () => {
+    const current = ++revision;
+    clearTimeout(pending);
+    status.textContent = error.textContent = '';
+    const config = {...routeFields(), model_name:model.value.trim(), api_key:key.value || null,
+      organization:organizationField.hidden ? null : organization.value.trim() || null};
+    if (!config.model_name) { error.textContent = t('test.invalid'); return; }
+    testButton.disabled = true;
     try {
-      // The saved row, not the form: an edit nobody saved is not what this button is asked about.
-      const reply = await post(`${NODE}.chat`, {
-        name: selected,
-        messages: [{role:'user', content:'Reply with the single word OK.'}],
-        max_completion_tokens: 512,
-      });
-      if (!reply.ok) {
-        error.textContent = reply.error || t('error.callFailed');
+      const plan = await post(`${NODE}.connection`, {mode:'preview', config:routeFields()});
+      if (current !== revision) return;
+      if (!plan.ok || !plan.value?.ok) { error.textContent = t('test.invalid'); return; }
+      const discover = !plan.value.protocol;
+      if (!confirm(t(discover ? 'test.multiple' : 'test.single', {protocol:label(plan.value.protocol)}))) return;
+      status.textContent = t('test.testing');
+      const reply = await post(`${NODE}.connection`, {mode:'test', discover, config,
+        ...(selected ? {name:selected} : {})});
+      if (current !== revision) return;
+      const result = reply.value;
+      status.textContent = '';
+      if (!reply.ok || !result?.ok) {
+        error.textContent = t('test.' + (result?.reason || 'failed')) + (result?.status ? ` (HTTP ${result.status})` : '');
         return;
       }
-      const content = reply.value?.message?.content;
-      const text = typeof content === 'string' ? content.trim() : '';
-      const usage = reply.value?.usage;
-      const counts = usage
-        ? t('test.usage', { prompt: usage.prompt_tokens, completion: usage.completion_tokens })
-        : '';
-      status.textContent = text
-        ? t('test.ok', { reply: text, usage: counts, name: selected })
-        : t('test.empty', { usage: counts, name: selected });
-    } catch (failure) {
-      error.textContent = String(failure?.message || failure);
-    } finally {
-      button.disabled = false;
-      button.textContent = t('form.test');
-    }
+      if (result.discovered) {
+        upstream.value = result.protocol;
+        applyType();
+        preview.textContent = '';
+      }
+      status.textContent = t('test.success', {protocol:label(result.protocol)});
+    } catch {
+      if (current === revision) { status.textContent = ''; error.textContent = t('error.call'); }
+    } finally { testButton.disabled = false; }
   });
   remove.addEventListener('click', async () => {
     if (!selected || !confirm(t('confirm.delete', { name: selected }))) return;
-    if (await call({action:'delete', name:selected})) show(state.providers[0]);
+    if (await call('delete_provider', {name:selected})) show(state.providers[0]);
   });
   void load();
 })();

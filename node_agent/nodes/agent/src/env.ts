@@ -4,7 +4,6 @@
 import type { BindingScope, CapabilityEntry } from '@node-agent/sdk';
 import type { Cache } from './cache.js';
 import { asText } from './helpers.js';
-import { RULER_GUIDED_READ } from './guidance.js';
 import { agentNameOf } from './names.js';
 import { ASK_USER_TOOL, SPAWN_TOOLS, TOOLS } from './tools.js';
 import type { ToolCall, ToolSpec } from './types.js';
@@ -128,6 +127,30 @@ export interface EnvHost {
   destroyAgent?(name: string): Promise<string>;
 }
 
+/** What a value has to look like for one JSON-Schema type, or null when it looks right. The names
+ *  are the ones a schema uses; anything the schema leaves out is not checked. */
+function typeProblem(value: unknown, type: unknown): string | null {
+  if (type === 'integer') return Number.isSafeInteger(value) ? null : 'an integer';
+  if (type === 'number')
+    return typeof value === 'number' && Number.isFinite(value) ? null : 'a number';
+  if (type === 'string') return typeof value === 'string' ? null : 'a string';
+  if (type === 'boolean') return typeof value === 'boolean' ? null : 'a boolean';
+  if (type === 'array') return Array.isArray(value) ? null : 'an array';
+  if (type === 'object') {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? null
+      : 'an object';
+  }
+  return null;
+}
+
+/** How a value is quoted back in a refusal: short, and in JSON so a string reads as a string. */
+function shown(value: unknown): string {
+  const text = JSON.stringify(value);
+  if (text === undefined) return String(value);
+  return text.length <= 60 ? text : `${text.slice(0, 57)}...`;
+}
+
 export class AgentBusEnv {
   readonly host: EnvHost;
   /** Whether the model is offered `ask_user`, the spawn tools and `search_cache`. Not readonly: an
@@ -208,6 +231,8 @@ export class AgentBusEnv {
     const shown: CapabilityEntry[] = [];
     for (const cap of caps) {
       if (cap.cap === 'ui') continue;
+      // Runtime inference uses the bus directly. Models may only list provider rows.
+      if ((name === 'provider' || name === 'local-provider') && cap.cap !== 'providers') continue;
       const {
         callers: _callers,
         expose,
@@ -266,6 +291,11 @@ export class AgentBusEnv {
     }
     const toolArgs = args as Record<string, unknown>;
 
+    // A number written as a string means the same number: fix that before judging the call.
+    this.coerceArguments(name, toolArgs);
+    const refused = this.argumentProblem(name, toolArgs);
+    if (refused !== null) return refused;
+
     if (name === 'whoami') return this.whoami();
     if (name === 'read_all_tools') return this.readAllTools();
     if (name === 'list_nodes') return await this.listNodes();
@@ -285,6 +315,69 @@ export class AgentBusEnv {
     if (name === 'create_agent') return await this.createAgent(toolArgs);
     if (name === 'destroy_agent') return await this.destroyAgent(toolArgs);
     return `no such tool: ${name}`;
+  }
+
+  /** Turn the numbers a model wrote as strings into numbers, in place.
+   *
+   *  A model that sends `"entry": "1"` means the same thing as `"entry": 1`, and refusing that
+   *  buys a wasted round rather than a correct call. Only the arguments whose schema says integer
+   *  or number are touched, and only when the whole string is that number: `"1"` and `" 42 "` turn,
+   *  `"one"` and `"1 apple"` stay as they are and the refusal names them. */
+  coerceArguments(name: string, args: Record<string, unknown>): void {
+    const tool = this.tools.find((entry) => entry.function.name === name);
+    if (tool === undefined) return;
+    const schema = (tool.function.parameters ?? {}) as {
+      properties?: Record<string, { type?: string }>;
+    };
+    for (const [key, value] of Object.entries(args)) {
+      if (typeof value !== 'string') continue;
+      const type = schema.properties?.[key]?.type;
+      if (type !== 'integer' && type !== 'number') continue;
+      const text = value.trim();
+      if (text === '') continue;
+      const number = Number(text);
+      if (!Number.isFinite(number)) continue;
+      if (type === 'integer' && !Number.isSafeInteger(number)) continue;
+      args[key] = number;
+    }
+  }
+
+  /** Whether a call's arguments are the ones its schema names, of the type that schema gives.
+   *
+   *  The answer is the refusal, or null when the call may go ahead. Nothing here was checked before:
+   *  a call carrying a name the tool does not take had that argument dropped in silence, so
+   *  `read_cache {start: 47, end: 60}` answered one page to a model that believed it had read
+   *  fourteen. A schema the model was handed is a promise, and a call that breaks it gets told so. */
+  argumentProblem(name: string, args: Record<string, unknown>): string | null {
+    const tool = this.tools.find((entry) => entry.function.name === name);
+    // A name no tool carries is the dispatch's own to refuse, with its own words.
+    if (tool === undefined) return null;
+    const schema = (tool.function.parameters ?? {}) as {
+      properties?: Record<string, { type?: string }>;
+      required?: readonly string[];
+    };
+    const properties = schema.properties ?? {};
+    const takes = Object.keys(properties);
+    const list = takes.length === 0 ? 'takes no arguments' : `takes ${takes.join(', ')}`;
+
+    const unknown = Object.keys(args).filter((key) => !(key in properties));
+    if (unknown.length > 0) {
+      return (
+        `${name}: unknown argument${unknown.length === 1 ? '' : 's'} ` +
+        `${unknown.join(', ')} -- ${name} ${list}`
+      );
+    }
+    for (const key of schema.required ?? []) {
+      if (args[key] === undefined || args[key] === null) {
+        return `${name}: ${key} is required -- ${name} ${list}`;
+      }
+    }
+    for (const [key, value] of Object.entries(args)) {
+      if (value === undefined || value === null) continue;
+      const wanted = typeProblem(value, properties[key]?.type);
+      if (wanted !== null) return `${name}: ${key} must be ${wanted}, not ${shown(value)}`;
+    }
+    return null;
   }
 
   /** Every tool this agent currently offers: first a compact index that names each one, then the
@@ -405,6 +498,10 @@ export class AgentBusEnv {
       typeof toolArgs === 'object' && toolArgs !== null && !Array.isArray(toolArgs)
         ? (toolArgs as Record<string, unknown>)
         : {};
+    // Older provider nodes also accepted mutations on the listing capability.
+    if ((node === 'provider' || node === 'local-provider') && tool === 'providers') {
+      if (passed.action !== undefined && passed.action !== 'list') return 'providers is read-only';
+    }
     try {
       // An agent is called like every other node: the frame goes on the bus and the node answers
       // it. The one thing this family refuses is a call that would act on the agent making it -
@@ -461,11 +558,8 @@ export class AgentBusEnv {
     const pages = `${slice.pages} page${slice.pages === 1 ? '' : 's'}`;
     const readPages = this.host.cache.pagesOf(slice.length);
     const lastPage = slice.page + readPages - 1;
-    const rest = RULER_GUIDED_READ
-      ? lastPage + 1 < slice.pages
-        ? `; in your NEXT turn continue with read_cache(entry=${entry}, start_page=${lastPage + 1}) — one call per turn, in order`
-        : '; that is the last page'
-      : lastPage + 1 < slice.pages
+    const rest =
+      lastPage + 1 < slice.pages
         ? `; read on with start_page: ${lastPage + 1}`
         : '; that is the last page';
     return (

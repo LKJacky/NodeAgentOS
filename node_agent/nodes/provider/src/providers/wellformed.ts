@@ -37,7 +37,8 @@ function scrub(value: unknown, path: string, hits: SurrogateHit[]): unknown {
     });
     return wellFormedText(value);
   }
-  if (Array.isArray(value)) return value.map((item, index) => scrub(item, `${path}[${index}]`, hits));
+  if (Array.isArray(value))
+    return value.map((item, index) => scrub(item, `${path}[${index}]`, hits));
   if (typeof value === 'object' && value !== null) {
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {

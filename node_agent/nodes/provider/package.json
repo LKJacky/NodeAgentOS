@@ -1,6 +1,6 @@
 {
   "name": "@node-agent/provider",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "type": "module",
   "description": "Independent named LLM provider node (TypeScript)",
   "publisher": "node-agent",
@@ -32,9 +32,37 @@
     "node": ">=23.6"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.3.0",
+    "@ai-sdk/alibaba": "^2.0.104",
+    "@ai-sdk/amazon-bedrock": "^5.0.161",
+    "@ai-sdk/anthropic": "^4.0.120",
+    "@ai-sdk/anthropic-aws": "^2.0.113",
+    "@ai-sdk/azure": "^4.0.142",
+    "@ai-sdk/baseten": "^2.1.86",
+    "@ai-sdk/cerebras": "^3.0.106",
+    "@ai-sdk/cohere": "^4.0.97",
+    "@ai-sdk/deepinfra": "^3.0.107",
+    "@ai-sdk/deepseek": "^3.0.98",
+    "@ai-sdk/fireworks": "^3.0.109",
+    "@ai-sdk/gmicloud": "^3.0.78",
+    "@ai-sdk/google": "^4.0.139",
+    "@ai-sdk/google-vertex": "^5.0.161",
+    "@ai-sdk/groq": "^4.0.95",
+    "@ai-sdk/huggingface": "^2.0.107",
+    "@ai-sdk/minimax": "^3.0.97",
+    "@ai-sdk/mistral": "^4.0.99",
+    "@ai-sdk/moonshotai": "^3.0.104",
+    "@ai-sdk/open-responses": "^2.0.99",
+    "@ai-sdk/openai": "^4.0.134",
+    "@ai-sdk/openai-compatible": "^3.0.105",
+    "@ai-sdk/perplexity": "^5.0.47",
+    "@ai-sdk/subquadratic": "^3.0.7",
+    "@ai-sdk/tencent": "^3.0.16",
+    "@ai-sdk/togetherai": "^3.0.108",
+    "@ai-sdk/xai": "^5.0.62",
+    "@ai-sdk/zai": "^3.0.69",
     "@node-agent/sdk": "^0.1.2",
-    "openai": "^7.45.0"
+    "ai": "^7.1.5",
+    "google-auth-library": "^11.4.0"
   },
   "node": {
     "id": "provider",
@@ -45,27 +73,13 @@
     "caps": {
       "providers": {
         "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "list",
-              "save",
-              "delete"
-            ]
-          },
-          "name": {
-            "type": "string"
-          },
-          "config": {
-            "type": "object"
-          }
-        },
-        "description": "list, save, or delete named LLM providers",
+        "properties": {},
+        "description": "List named providers without credentials",
         "callers": [
           "agent"
         ],
-        "allow_edit_permission": false
+        "allow_edit_permission": false,
+        "expose": true
       },
       "row": {
         "type": "object",
@@ -181,10 +195,76 @@
         "callers": [],
         "allow_edit_permission": false,
         "expose": false
+      },
+      "connection": {
+        "type": "object",
+        "required": [
+          "mode",
+          "config"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "preview",
+              "test"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "discover": {
+            "type": "boolean"
+          },
+          "config": {
+            "type": "object"
+          }
+        },
+        "description": "Preview a route or test an unsaved connection with a fixed, potentially billed prompt",
+        "callers": [
+          "agent"
+        ],
+        "allow_edit_permission": false,
+        "expose": false
+      },
+      "save_provider": {
+        "type": "object",
+        "required": [
+          "name",
+          "config"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object"
+          }
+        },
+        "description": "save a named provider",
+        "callers": [],
+        "expose": false,
+        "allow_edit_permission": false
+      },
+      "delete_provider": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "description": "delete a named provider",
+        "callers": [],
+        "expose": false,
+        "allow_edit_permission": false
       }
     }
   },
   "devDependencies": {
+    "@types/json-schema": "^7.0.15",
     "@types/node": "^26.6.5",
     "typescript": "^7.0.2"
   },

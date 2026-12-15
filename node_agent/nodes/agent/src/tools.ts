@@ -3,30 +3,17 @@
 // in the prompt — and they are the same for every bus, because they are about the bus rather than
 // about what happens to be on it.
 import type { ToolSpec } from './types.js';
-import { RULER_GUIDED_READ } from './guidance.js';
-
-const READ_CACHE_DESCRIPTION = RULER_GUIDED_READ
-  ? 'Read the cache of long inputs that were trimmed before they reached you. Without an entry it ' +
-    "lists what is held, newest first, with each text's length and its head. With an entry it " +
-    'returns pages `start_page ... start_page+num_pages-1` of that text, saying how long the whole entry is ' +
-    'and which pages this read covers. Read a long text in order: issue exactly ONE read_cache ' +
-    'call per turn (several calls in one turn share the answer budget, so each reply comes back ' +
-    'cut short), start at start_page=0, and in the next turn continue from the start_page the previous ' +
-    'reply reported. Do not skip pages or read them out of order. For counting, frequency, or ' +
-    'all-values questions, read through the end of the entry before answering, and carry an ' +
-    'exact running list of every matching value in every reply; do not stop after the first ' +
-    'match or answer with only the most recently found value.'
-  : 'Read the cache of long inputs that were trimmed before they reached you. Without an entry it ' +
-    "lists what is held, newest first, with each text's length and its head. With an entry it " +
-    'returns pages `start ... start+length-1` of that text, saying how long the whole entry is, ' +
-    'how many pages it holds and whether there are more.';
 
 export const CACHE_TOOLS: ToolSpec[] = [
   {
     type: 'function',
     function: {
       name: 'read_cache',
-      description: READ_CACHE_DESCRIPTION,
+      description:
+        'Read the cache of long inputs that were trimmed before they reached you. Without an entry it ' +
+        "lists what is held, newest first, with each text's length and its head. With an entry it " +
+        'returns pages `start_page ... start_page+num_pages-1` of that text, saying how long the ' +
+        'whole entry is, how many pages it holds and whether there are more.',
       parameters: {
         type: 'object',
         properties: {
