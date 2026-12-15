@@ -213,6 +213,14 @@ test('radical forget offers read_all_tools first and empty_tool after a cut', ()
   );
 });
 
+test('a length streak stops after ten total model requests', async () => {
+  const provider = new LengthProvider();
+  const model = new CachedModel(provider);
+  const round = await model.chatStream([]);
+  assert.equal(provider.requests, 10, 'the initial request and nine continuations were made');
+  assert.equal(round.message.finish_reason, 'length', 'the final cap-cut line is what the turn keeps');
+});
+
 test('a continuation round spends the turn step budget like any other request', async () => {
   const provider = new LengthProvider();
   const model = new CachedModel(provider);

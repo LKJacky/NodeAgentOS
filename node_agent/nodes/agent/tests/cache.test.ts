@@ -121,12 +121,12 @@ test('the read_cache and search_cache tools answer the model', async () => {
       type: 'function',
       function: {
         name: 'read_cache',
-        arguments: JSON.stringify({ entry: id, start: 1, length: 1 }),
+        arguments: JSON.stringify({ entry: id, start_page: 1, num_pages: 1 }),
       },
     });
     assert.equal(
       second,
-      'cache entry 1: 4 pages; this read covers pages 1..1; ' + 'read on with start: 2\n\n in a ',
+      'cache entry 1: 4 pages; this read covers pages 1..1; ' + 'read on with start_page: 2\n\n in a ',
     );
     runtime.cache.setPageSize(8_192);
     const searched = await runtime.env?.execute({

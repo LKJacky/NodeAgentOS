@@ -4,6 +4,7 @@
 import type { BindingScope, CapabilityEntry } from '@node-agent/sdk';
 import type { Cache } from './cache.js';
 import { asText } from './helpers.js';
+import { RULER_GUIDED_READ } from './guidance.js';
 import { agentNameOf } from './names.js';
 import { ASK_USER_TOOL, SPAWN_TOOLS, TOOLS } from './tools.js';
 import type { ToolCall, ToolSpec } from './types.js';
@@ -154,6 +155,9 @@ export class AgentBusEnv {
     const tools = this.#allowSearchCache
       ? [...TOOLS]
       : TOOLS.filter((tool) => tool.function.name !== 'search_cache');
+    if (process.env.NODE_AGENT_TOOL_PROFILE === 'cache-only') {
+      return tools.filter((tool) => ['read_all_tools', 'read_cache', 'search_cache'].includes(tool.function.name));
+    }
     if (this.#allowAskUser) tools.push(ASK_USER_TOOL);
     if (this.#allowSpawn && this.host.spawnAgent !== undefined) tools.push(...SPAWN_TOOLS);
     return tools;
@@ -247,6 +251,9 @@ export class AgentBusEnv {
   async execute(call: ToolCall, signal?: AbortSignal): Promise<string> {
     if (signal?.aborted === true) return CANCELLED;
     const name = call.function.name;
+    if (process.env.NODE_AGENT_TOOL_PROFILE === 'cache-only' && !this.tools.some((tool) => tool.function.name === name)) {
+      return `Tool not available in the cache-only profile: ${name}`;
+    }
     const raw = call.function.arguments;
     let args: unknown;
     try {
@@ -430,9 +437,9 @@ export class AgentBusEnv {
 
   async readCache(args: Record<string, unknown>): Promise<string> {
     const entry = args.entry;
-    // `start` is the first page to read, `length` how many pages from it: one unless asked.
-    const start = args.start ?? 0;
-    const length = args.length ?? 1;
+    // `start_page` is the first page to read, `num_pages` how many from it: one unless asked.
+    const start = args.start_page ?? 0;
+    const length = args.num_pages ?? 1;
     if (entry === undefined || entry === null) {
       return 'entry is required: the cache warning names the number to read';
     }
@@ -440,10 +447,10 @@ export class AgentBusEnv {
       return 'entry must be an integer, the number the cache warning named';
     }
     if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) {
-      return 'start must be a whole page number of at least 0 (the first page is 0)';
+      return 'start_page must be a whole page number of at least 0 (the first page is 0)';
     }
     if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 1) {
-      return 'length must be a whole number of pages of at least 1';
+      return 'num_pages must be a whole number of pages of at least 1';
     }
     const slice = await this.host.cache.read(entry, start, length);
     if (slice === null) {
@@ -454,9 +461,12 @@ export class AgentBusEnv {
     const pages = `${slice.pages} page${slice.pages === 1 ? '' : 's'}`;
     const readPages = this.host.cache.pagesOf(slice.length);
     const lastPage = slice.page + readPages - 1;
-    const rest =
-      lastPage + 1 < slice.pages
-        ? `; read on with start: ${lastPage + 1}`
+    const rest = RULER_GUIDED_READ
+      ? lastPage + 1 < slice.pages
+        ? `; in your NEXT turn continue with read_cache(entry=${entry}, start_page=${lastPage + 1}) — one call per turn, in order`
+        : '; that is the last page'
+      : lastPage + 1 < slice.pages
+        ? `; read on with start_page: ${lastPage + 1}`
         : '; that is the last page';
     return (
       `cache entry ${entry}: ${pages}; this read covers pages ${slice.page}..${lastPage}` +

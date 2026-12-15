@@ -167,8 +167,9 @@ function startWorker(
     argv: [...args],
     env: {
       ...env,
-      // A debugger attached to the parent must not also attach to every node worker.
-      NODE_OPTIONS: '',
+      // Keep transport preloads such as NODE_OPTIONS=--import=... in workers. Only the debugger
+      // attachment is suppressed; otherwise a provider worker silently falls back to default HTTP
+      // timeouts while the parent process merely logs that the preload ran.
       VSCODE_INSPECTOR_OPTIONS: '',
     },
     execArgv: [],
@@ -304,7 +305,11 @@ async function waitForNode(
   bus: Bus,
   name: string,
   record: ProcessRecord,
-  timeoutMs = 30_000,
+  // Workers import their complete module graph before they can register. On a
+  // network filesystem the agent's first load can exceed 30 seconds; killing it
+  // at that point leaves an empty log and makes every subsequent sample retry
+  // the same cold start. Registration remains bounded, but allows a cold cache.
+  timeoutMs = 120_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

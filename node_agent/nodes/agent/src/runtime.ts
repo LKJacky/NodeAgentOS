@@ -37,6 +37,14 @@ import {
   utcNow,
   type Priority,
 } from './helpers.js';
+import { RULER_GUIDED_READ } from './guidance.js';
+
+// Cache-only generation stays bounded while allowing full sequential reads across long inputs.
+// All cache-only workloads share this default; deployments can still override it explicitly.
+const CACHE_TOOL_CALL_LIMIT = Math.max(
+  1,
+  Math.floor(Number(process.env.NODE_AGENT_MAX_TOOL_CALLS ?? '200')) || 200,
+);
 import {
   CachedModel,
   NodeProvider,
@@ -328,6 +336,7 @@ export class AgentRuntime {
   #wake: (() => void) | null = null;
   #idleWaiters: (() => void)[] = [];
   #pumping = false;
+  #toolCallsThisTurn = 0;
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #seq = 0;
   /** The answer this runtime is writing right now, or null between rounds. One per runtime: a
@@ -1300,6 +1309,12 @@ export class AgentRuntime {
     if (!canceled) {
       const perTool = Math.max(1, Math.floor(this.#maxInput() / Math.max(1, calls.length)));
       for (const call of calls) {
+        if (process.env.NODE_AGENT_TOOL_PROFILE === 'cache-only' && this.#toolCallsThisTurn >= CACHE_TOOL_CALL_LIMIT) {
+          await model.appendUnclosedToolResults(`Tool call not executed: per-question limit of ${CACHE_TOOL_CALL_LIMIT} reached.`);
+          await model.pushMessages([{ role: 'assistant', content: '', finish_reason: 'tool_call_limit' }]);
+          return true;
+        }
+        this.#toolCallsThisTurn += 1; // Count individual attempts, including rejected calls.
         const toolStarted = Date.now();
         agentLog('debug', 'tool.start', { agent: this.name, tool: call.function.name });
         if (this.#step !== null) this.#step.tool = call;
@@ -1376,6 +1391,7 @@ export class AgentRuntime {
   }
 
   #finish(error: Error | null): void {
+    this.#toolCallsThisTurn = 0;
     agentLog(error === null ? 'info' : 'error', 'turn.end', {
       agent: this.name,
       ok: error === null,
@@ -1407,12 +1423,19 @@ export class AgentRuntime {
     // much of it there is before it asks for the first one.
     const pages = this.cache.pagesOf(length);
     const perRead = this.cache.pagesPerRead(maxLength);
+    const guidance = RULER_GUIDED_READ
+      ? ` Read it in order and in page-sized slices: about ${pages} pages of ` +
+        `${this.cache.pageSize} characters; issue exactly one read_cache call per turn and continue from the ` +
+        `start_page the previous read reported. Before answering, you must call read_cache(entry=${entry}, start_page=0): ` +
+        `never conclude that a value is absent from the trimmed excerpt alone. For all-values, counting, ` +
+        `or frequency questions, do not answer until the entire cache entry has been covered.`
+      : '';
     const warning =
       `<warning>Inputted Context is too long over the maximum allowed length of ${maxLength} ` +
       `characters. Therefore it has been trimmed; the whole text (${pages} ` +
       `page${pages === 1 ? '' : 's'}) is in cache entry ${entry}. A page is ` +
       `${this.cache.pageSize} characters and read_cache carries at most ${perRead} ` +
-      `page${perRead === 1 ? '' : 's'} per call (read it with read_cache).</warning>`;
+      `page${perRead === 1 ? '' : 's'} per call (read it with read_cache).${guidance}</warning>`;
     return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
   }
 
