@@ -1266,7 +1266,8 @@ export class AgentRuntime {
     for (const line of round.messages) {
       const message: Message = { ...line };
       if (typeof message.content === 'string') {
-        message.content = await this.shrink(message.content, this.#maxInput());
+        const [trimmed] = await this.shrink([message.content], this.#maxInput());
+        message.content = trimmed ?? '';
       }
       lines.push(message);
     }
@@ -1305,7 +1306,7 @@ export class AgentRuntime {
     const calls = message.tool_calls ?? [];
 
     if (!canceled) {
-      const perTool = Math.max(1, Math.floor(this.#maxInput() / Math.max(1, calls.length)));
+      const results: { id: string; content: string }[] = [];
       for (const call of calls) {
         const toolStarted = Date.now();
         agentLog('debug', 'tool.start', { agent: this.name, tool: call.function.name });
@@ -1328,14 +1329,25 @@ export class AgentRuntime {
           ms: Date.now() - toolStarted,
         });
         if (signal.aborted) canceled = true;
-        await model.pushMessages([
-          {
-            role: 'tool',
-            tool_call_id: call.id,
-            content: await this.shrink(content, perTool, calls.length),
-          },
-        ]);
+        results.push({ id: call.id, content });
         if (canceled) break;
+      }
+      // One cap for the round, divided between the results that are over it: a short result stays
+      // whole, and a long one is trimmed to what the round could spare for it.
+      const trimmed = await this.shrink(
+        results.map((result) => result.content),
+        this.#maxInput(),
+      );
+      // A round that asked for no tool has nothing to answer, and an empty push would commit an
+      // empty line to the transcript.
+      if (results.length > 0) {
+        await model.pushMessages(
+          results.map((result, index) => ({
+            role: 'tool' as const,
+            tool_call_id: result.id,
+            content: trimmed[index] ?? '',
+          })),
+        );
       }
     }
 
@@ -1402,33 +1414,68 @@ export class AgentRuntime {
     }
   }
 
-  /** The text one line is committed with: anything longer than `maxLength` is kept whole in the
-   *  cache and comes back as its head, a warning naming the entry, and its tail. `num_tools` is how
-   *  many tool results this round's budget was split between -- one for a line that travels alone. */
-  async shrink(content: unknown, maxLength: number, num_tools = 1): Promise<string> {
-    const text = typeof content === 'string' ? content : String(content ?? '');
-    const length = charCount(text);
-    if (length <= maxLength) return text;
-    const entry = await this.cache.add(text);
-    // How many pages the entry is: the unit read_cache reads it back in, so the model knows how
-    // much of it there is before it asks for the first one.
-    const pages = this.cache.pagesOf(length);
-    const perRead = this.cache.pagesPerRead(maxLength);
-    // A round with several tool calls splits its budget between their results: unsaid, the model
-    // reads the cap above as the whole allowance and plans its reads on the wrong number.
-    const shared =
-      num_tools > 1 ? ` ${maxLength} chars is one of ${num_tools} tool results sharing this turn.` : '';
-    // Short: every character of this warning is a character the model reads instead of its text.
-    const warning =
-      `<warning>Trimmed: over ${maxLength} chars. Whole text (${length} characters) is in cache entry ` +
-      `${entry}: ${pages} page${pages === 1 ? '' : 's'} of ${this.cache.pageSize} chars, ` +
-      `read_cache reads ${perRead} page${perRead === 1 ? '' : 's'} a call.${shared}</warning>`;
-    // The warning, and the four newlines the join below puts around it, come out of the same
-    // cap as the text: what is left is split between the head and the tail, so the line handed
-    // over is at most `maxLength` -- counted in characters, the unit the cuts are made in. A cap
-    // too small to hold the warning leaves nothing to keep, and the line is the warning alone.
-    const keep = Math.max(0, Math.floor((maxLength - charCount(warning) - 4) / 2));
-    return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
+  /** The text each line is committed with: a line longer than its share of `maxLength` is kept
+   *  whole in the cache and comes back as its head, a warning naming the entry, and its tail.
+   *
+   *  Lines handed over together -- one round's tool results -- share the one cap: the short ones
+   *  are returned as they are, and what they leave is divided between the ones over it, so a result
+   *  is trimmed for being long, never for having travelled with others. */
+  async shrink(contents: unknown[], maxLength: number): Promise<string[]> {
+    /** How much of `budget` each of `lengths` gets: one short enough to fit its even share keeps what
+     *  it needs, and whatever the short ones leave is divided between the rest. Every line ends up
+     *  with a share it actually fits in, or -- when none of them fit -- with the even share. */
+    const shareBudget = (lengths: number[], budget: number): number[] => {
+      const shares = new Array<number>(lengths.length).fill(0);
+      let pending = lengths.map((_, index) => index);
+      let remaining = budget;
+      while (pending.length > 0) {
+        const even = Math.floor(remaining / pending.length);
+        const small = pending.filter((index) => (lengths[index] ?? 0) <= even);
+        if (small.length === 0) {
+          for (const index of pending) shares[index] = even;
+          break;
+        }
+        for (const index of small) {
+          const length = lengths[index] ?? 0;
+          shares[index] = length;
+          remaining -= length;
+        }
+        pending = pending.filter((index) => !small.includes(index));
+      }
+      return shares;
+    };
+
+    /** One line under its `budget`: head, a warning naming the cache entry, tail. The warning, and
+     *  the four newlines the join puts around it, come out of the same budget -- counted in
+     *  characters, the unit the cuts are made in -- so the line handed over fits it. A budget too
+     *  small to hold the warning leaves nothing to keep, and the line is the warning alone. */
+    const trim = async (text: string, budget: number): Promise<string> => {
+      const length = charCount(text);
+      if (length <= budget) return text;
+      const entry = await this.cache.add(text);
+      // How many pages the entry is: the unit read_cache reads it back in, so the model knows how
+      // much of it there is before it asks for the first one.
+      const pages = this.cache.pagesOf(length);
+      const perRead = this.cache.pagesPerRead(budget);
+      // A budget smaller than the cap means the line is sharing it with the round's other results:
+      // unsaid, the model reads this as the whole allowance and plans its reads on the wrong number.
+      const shared = budget < maxLength ? ` ${budget} chars is this result's share of the turn's ${maxLength}.` : '';
+      // Short: every character of this warning is a character the model reads instead of its text.
+      const warning =
+        `<warning>Trimmed: over ${budget} chars. Whole text (${length} characters) is in cache entry ` +
+        `${entry}: ${pages} page${pages === 1 ? '' : 's'} of ${this.cache.pageSize} chars, ` +
+        `read_cache reads ${perRead} page${perRead === 1 ? '' : 's'} a call.${shared}</warning>`;
+      const keep = Math.max(0, Math.floor((budget - charCount(warning) - 4) / 2));
+      return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
+    };
+
+    const texts = contents.map((content) => (typeof content === 'string' ? content : String(content ?? '')));
+    const shares = shareBudget(texts.map((text) => charCount(text)), maxLength);
+    const out: string[] = [];
+    for (let at = 0; at < texts.length; at += 1) {
+      out.push(await trim(texts[at] ?? '', shares[at] ?? 0));
+    }
+    return out;
   }
 
   /** One line longer than this does not go to the model whole: this agent's own setting, the one the

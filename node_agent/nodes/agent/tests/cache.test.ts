@@ -77,7 +77,7 @@ test('a trimmed line keeps its whole text in the cache and says where', async ()
     const runtime = agent.runtime;
     await runtime.ready();
     const long = 'x'.repeat(200);
-    const kept = await runtime.shrink(long, 40);
+    const [kept] = await runtime.shrink([long], 40);
     assert.match(
       kept,
       /<warning>Trimmed: over 40 chars/,
@@ -94,23 +94,28 @@ test('a trimmed line keeps its whole text in the cache and says where', async ()
   }
 });
 
-test('a round with several tool calls says the cap is one result share of it', async () => {
+test('several results share one cap, and only the over-long ones are trimmed', async () => {
   const net = new FakeNet().withHistory();
   const agent = await startAgent({
     net,
     provider: new ScriptedProvider(),
-    runtime: { maxInputPerTurn: 40 },
+    runtime: { maxInputPerTurn: 1000 },
   });
   try {
     const runtime = agent.runtime;
     await runtime.ready();
-    const kept = await runtime.shrink('y'.repeat(200), 40, 4);
-    // Four results share the turn's input budget, so the 40 above is one result's share: unsaid,
-    // the model reads it as the whole allowance and plans its reads on the wrong number.
-    assert.match(
-      kept,
-      /40 chars is one of 4 tool results sharing this turn/,
-    );
+    const short = 'a'.repeat(100);
+    const long = 'b'.repeat(5000);
+    const tiny = 'c'.repeat(80);
+    const [keptShort, keptLong, keptTiny] = await runtime.shrink([short, long, tiny], 1000);
+    // A result short enough to fit its even share is handed over whole: dividing the cap by the
+    // number of calls would have trimmed these two for nothing.
+    assert.equal(keptShort, short);
+    assert.equal(keptTiny, tiny);
+    // The room they left goes to the one that was over it, and the line says so.
+    assert.ok((keptLong?.length ?? 0) <= 820, `the long result is ${keptLong?.length} characters`);
+    assert.match(keptLong ?? '', /Whole text \(5000 characters\) is in cache entry \d+/);
+    assert.match(keptLong ?? '', /820 chars is this result's share of the turn's 1000/);
   } finally {
     await agent.stop();
   }
@@ -126,7 +131,7 @@ test('a line that travels alone names no split', async () => {
   try {
     const runtime = agent.runtime;
     await runtime.ready();
-    const kept = await runtime.shrink('z'.repeat(200), 40);
+    const [kept] = await runtime.shrink(['z'.repeat(200)], 40);
     assert.doesNotMatch(kept, /sharing this turn/);
   } finally {
     await agent.stop();
@@ -144,7 +149,7 @@ test('the trimmed line fits the cap it was handed, warning and separators includ
     const runtime = agent.runtime;
     await runtime.ready();
     const long = 'w'.repeat(4000);
-    const kept = await runtime.shrink(long, 400);
+    const [kept] = await runtime.shrink([long], 400);
     // The head, the warning and the tail share one cap: a line that came back over it would be over
     // the limit the caller is trying to keep the model's input under.
     assert.ok(kept.length <= 400, `the line is ${kept.length} characters, over its 400`);
