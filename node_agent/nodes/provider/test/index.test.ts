@@ -198,7 +198,7 @@ test('a row is handed over whole, with the key, for a caller that dials it itsel
   await assert.rejects(() => run(new ProviderNode(ctx), 'row', {}), /provider name must use/);
 });
 
-test('chat dispatches through the saved row, and the page carries the node id', async () => {
+test('chat dispatches through the saved row, and the page is a DivKit card', async () => {
   const fetcher = (async () =>
     new Response(
       JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'hello' } }] }),
@@ -220,8 +220,43 @@ test('chat dispatches through the saved row, and the page carries the node id', 
     messages: [{ role: 'user', content: 'hi' }],
   });
   assert.equal(answer.message.content, 'hello');
-  const page = await run<string>(node, 'ui', {});
-  assert.match(page, /const INJECTED = "provider";/);
+  const page = await run<{ format: string; json: { card: Record<string, unknown> } }>(
+    node,
+    'ui',
+    {},
+  );
+  assert.equal(page.format, 'divkit');
+  assert.ok(page.json.card.states);
+});
+
+test('the DivKit page saves a provider through its form action', async () => {
+  const ctx = context(async () => new Response('{}'));
+  const node = new ProviderNode(ctx);
+  const page = await run<{ format: string; json: unknown }>(node, 'ui', {
+    action: 'save',
+    name: 'ui',
+    upstream: 'openai-compatible',
+    model: 'm',
+    base_url: 'https://x.test/v1',
+    api_key: 'sk-ui',
+    organization: '',
+    workspace_id: '',
+    timeout: '15',
+    thinking_effort: 'low',
+    thinking_custom: '',
+    extra_body: '{"top_k": -1}',
+    editing: 'false',
+    has_key: 'false',
+  });
+  assert.equal(page.format, 'divkit');
+  assert.match(JSON.stringify(page), /Saved provider/);
+  const row = await run<{ config: Record<string, unknown> }>(new ProviderNode(ctx), 'row', {
+    name: 'ui',
+  });
+  assert.equal(row.config.upstream, 'openai-compatible');
+  assert.equal(row.config.timeout, 15);
+  assert.deepEqual(row.config.extra_body, { top_k: -1 });
+  assert.equal(row.config.api_key, 'sk-ui');
 });
 
 test('start_stream answers with an id and dials nothing; the stream begins at stream_ready', async () => {
@@ -451,14 +486,26 @@ test('a stream that cannot connect says so and ends, rather than answering nothi
   }
 });
 
-test('the page follows the name serve registered, not the package id', async () => {
-  // Local mode is the same page under another address: the switch it draws has to call
-  // `local-provider.providers`, so the injected name is the registered one the host handed in.
+test('the page is DivKit JSON and carries no page-specific node name', async () => {
   const local = new ProviderNode(context(async () => new Response('{}'), [], 'local-provider'));
-  assert.match(await run<string>(local, 'ui', {}), /const INJECTED = "local-provider";/);
-
   const shared = new ProviderNode(context(async () => new Response('{}')));
-  assert.match(await run<string>(shared, 'ui', {}), /const INJECTED = "provider";/);
+  for (const node of [local, shared]) {
+    const page = await run<{ format: string; json: unknown }>(node, 'ui', {});
+    assert.equal(page.format, 'divkit');
+    assert.doesNotMatch(JSON.stringify(page), /__NODE__/);
+  }
+});
+
+test('the DivKit layout puts the provider list beside the editor and stacks it when narrow', async () => {
+  const page = await run<{ format: string; json: unknown }>(
+    new ProviderNode(context(async () => new Response('{}'))),
+    'ui',
+    {},
+  );
+  const text = JSON.stringify(page);
+  assert.match(text, /size_provider/);
+  assert.match(text, /card_width/);
+  assert.match(text, /card_width >= 820 \? 2 : 1/);
 });
 
 test('local mode keeps its rows in a file, not in the bus history', async () => {
@@ -533,15 +580,16 @@ test('AI SDK row retains its selection without copying a cloud key to a local en
 });
 
 test('AI SDK selector receives public route metadata from the server', async () => {
-  const page = await run<string>(
+  const page = await run<unknown>(
     new ProviderNode(context(async () => Response.json({}))),
     'ui',
     {},
   );
-  assert.doesNotMatch(page, /__AI_UPSTREAMS__/);
-  assert.match(page, /"id":"amazon-bedrock"/);
-  assert.match(page, /"id":"vertex-anthropic"/);
-  assert.match(page, /"id":"open-responses"/);
+  const text = JSON.stringify(page);
+  assert.doesNotMatch(text, /__AI_UPSTREAMS__/);
+  assert.match(text, /amazon-bedrock/);
+  assert.match(text, /vertex-anthropic/);
+  assert.match(text, /open-responses/);
 });
 
 test('only listing is exposed among configuration operations; legacy actions cannot mutate', async () => {

@@ -3,7 +3,7 @@
 //
 //   GET  /            the shell page (webui.html): a list of pages, plus a frame to show one in
 //   GET  /panels      who has a page, straight out of the bus directory
-//   GET  /panel/<id>  that node's page — the node rendered it itself, we just hand it over
+//   GET  /panel/<id>  that node's page — HTML or a DivKit card, the node rendered it itself
 //   POST /call        {tool, args} -> the bus call, verbatim: how a page talks back
 //   GET  /events      ?feed=<node>:<topic> (repeated); legacy node/topic URLs still work
 //   POST /events/subscriptions {client, feeds} -> update a shell's stream in place
@@ -23,10 +23,11 @@
 // them from that same drawing (scripts/png-icons.mjs), and a machine without a rasterizer leaves them
 // missing, which is a 404 here and nothing worse.
 //
-// The convention is one word: a node that wants a page declares the `ui` capability, and answering it
-// returns a whole HTML document. That is the entire contract between the front end and the nodes —
-// no import, no registration call, nothing a supervisor has to wire up. A node that joins later
-// has a page the moment it says so.
+// The convention is one word: a node that wants a page declares the `ui` capability. Its answer is
+// either a whole HTML document (the legacy shape, a plain string) or a DivKit envelope
+// `{ format: 'divkit', json: { card, templates? }, theme? }`. That is the entire contract between the
+// front end and the nodes — no import, no registration call, nothing a supervisor has to wire up. A
+// node that joins later has a page the moment it says so.
 //
 // Together /call and /events are the two directions of the binding: a page writes with a call and
 // is told about every change on a stream — including changes it did not make itself, which is what
@@ -196,6 +197,89 @@ type Panel = {
    *  line, shown when a node published no words for this reader. */
   descs?: Readonly<Record<string, string>>;
 };
+
+/** What a `ui` capability can answer: HTML (the legacy string, or an explicit envelope) or a DivKit
+ *  card. The webui does not interpret the DivKit tree itself — it only gives it to the renderer. */
+type DivKitUi = {
+  format: 'divkit';
+  json: Record<string, unknown>;
+  theme?: 'light' | 'dark' | 'system';
+};
+
+type UiResult = string | { format: 'html'; html: string } | DivKitUi;
+
+function isDivKitUi(value: unknown): value is DivKitUi {
+  if (value === null || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  return v.format === 'divkit' && v.json !== null && typeof v.json === 'object';
+}
+
+function isHtmlUi(value: unknown): value is { format: 'html'; html: string } {
+  if (value === null || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  return v.format === 'html' && typeof v.html === 'string';
+}
+
+/** The DivKit wrapper page and the renderer assets. They are served beside the shell, not read from a
+ *  CDN: the page must work on a private bus and must not depend on an external network. */
+const DIVKIT_PAGE = readFileSync(new URL('./divkit.html', import.meta.url), 'utf8');
+
+function readDivKitAsset(name: string): string | null {
+  for (const url of [
+    new URL(`./divkit/${name}`, import.meta.url),
+    new URL(`../dist/divkit/${name}`, import.meta.url),
+  ]) {
+    try {
+      return readFileSync(url, 'utf8');
+    } catch {
+      // try the next location: src/ while a test imports the source, dist/ once built
+    }
+  }
+  return null;
+}
+
+const DIVKIT_ASSETS: Record<string, { body: string | null; type: string }> = {
+  '/webui/divkit/client.js': {
+    body: readDivKitAsset('client.js'),
+    type: 'text/javascript; charset=utf-8',
+  },
+  '/webui/divkit/client.css': {
+    body: readDivKitAsset('client.css'),
+    type: 'text/css; charset=utf-8',
+  },
+};
+
+/** The shell's React bundle, built by `scripts/build-ui.mjs` next to the served HTML. */
+const WEBUI_BUNDLE = ((): string | null => {
+  for (const url of [
+    new URL('./webui.js', import.meta.url),
+    new URL('../dist/webui.js', import.meta.url),
+  ]) {
+    try {
+      return readFileSync(url, 'utf8');
+    } catch {
+      // try the next location: src/ while a test imports the source, dist/ once built
+    }
+  }
+  return null;
+})();
+
+/** Fill the DivKit wrapper with this node's card and the arguments the node needs to refresh itself. */
+function divkitPage(ui: DivKitUi, node: string, language?: string, onboarding = false): string {
+  const uiArgs: Record<string, unknown> = {};
+  if (language !== undefined) uiArgs.language = language;
+  if (onboarding) uiArgs.onboarding = true;
+  const boot = JSON.stringify({
+    node,
+    json: ui.json,
+    theme: ui.theme ?? 'system',
+    uiArgs,
+  })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+  return DIVKIT_PAGE.replace('__NODE_AGENT_DIVKIT_BOOT__', () => boot);
+}
 
 /** A page may name a capability the shell can poll for an online indicator. It has to be a plain
  *  local capability name (the shell calls `<node>.<presence>`), so anything else is ignored. */
@@ -516,14 +600,15 @@ export class WebuiNode {
       });
   }
 
-  /** One node's page: ask it for the capability it declared. It has to be a whole HTML document —
-   *  that is what lets the browser show it in a frame with its own styles and its own scripts. */
+  /** One node's page: ask it for the capability it declared. It may answer a whole HTML document
+   *  (the legacy shape, a plain string) or a DivKit envelope. The webui only chooses how to hand it
+   *  to the browser — the node still owns everything inside. */
   async panel(
     tenantId: string,
     node: string,
     language?: string,
     onboarding = false,
-  ): Promise<string> {
+  ): Promise<UiResult> {
     // The language of this visit goes with the question: a page that paints its own words should
     // paint them in the reader's language from the first byte, not once a script has run. The
     // onboarding flag asks the introduce node for its first-visit page instead of the guide.
@@ -532,10 +617,10 @@ export class WebuiNode {
     if (onboarding) args.onboarding = true;
     const reply = await this.call(tenantId, `${node}.${PANEL}`, args);
     if (!reply.ok) throw new Error(reply.error);
-    if (typeof reply.value !== 'string')
-      throw new Error(`${node}.${PANEL} did not return a chunk of HTML`);
-
-    return reply.value;
+    if (typeof reply.value === 'string') return reply.value;
+    if (isHtmlUi(reply.value)) return reply.value;
+    if (isDivKitUi(reply.value)) return reply.value;
+    throw new Error(`${node}.${PANEL} did not return HTML or a DivKit card`);
   }
 
   /** One browser request. A handful of routes, no framework. The query string only matters for
@@ -558,6 +643,19 @@ export class WebuiNode {
 
     if (req.method === 'GET' && EVENT_ASSETS[url] !== undefined) {
       return this.send(res, 200, 'text/javascript; charset=utf-8', EVENT_ASSETS[url], 'no-cache');
+    }
+
+    if (req.method === 'GET' && DIVKIT_ASSETS[url] !== undefined) {
+      const asset = DIVKIT_ASSETS[url];
+      if (asset.body === null)
+        return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
+      return this.send(res, 200, asset.type, asset.body, 'no-cache');
+    }
+
+    if (req.method === 'GET' && url === '/webui/webui.js') {
+      if (WEBUI_BUNDLE === null)
+        return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
+      return this.send(res, 200, 'text/javascript; charset=utf-8', WEBUI_BUNDLE, 'no-cache');
     }
 
     // The SDK's own i18n, for a page that wants to translate itself: the catalog a node uses on the
@@ -673,12 +771,19 @@ export class WebuiNode {
       return this.send(res, 404, 'text/plain; charset=utf-8', `no such node "${node}"\n`);
     }
 
-    let html: string;
+    let ui: UiResult;
     try {
-      html = await this.panel(tenantId, node, language, onboarding);
+      ui = await this.panel(tenantId, node, language, onboarding);
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
       return this.send(res, 502, 'text/plain; charset=utf-8', `${why}\n`);
+    }
+
+    let html: string;
+    if (typeof ui === 'string' || isHtmlUi(ui)) {
+      html = typeof ui === 'string' ? ui : ui.html;
+    } else {
+      html = divkitPage(ui, node, language, onboarding);
     }
 
     // Pages without a custom event watcher still have SDK i18n. Give every panel the same

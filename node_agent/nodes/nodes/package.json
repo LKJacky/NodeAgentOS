@@ -1,0 +1,305 @@
+{
+  "name": "node-agent-nodes",
+  "version": "0.1.2",
+  "type": "module",
+  "description": "Nodes: make a node with the agent, browse project files and run projects",
+  "publisher": "node-agent",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src/icon.svg",
+    "dev_doc.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "node ../../../scripts/sync-licenses.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "prestart": "npm run build",
+    "start": "node ../../sdk/dist/serve.js .",
+    "pretest": "npm run build",
+    "test": "node --import ./test/ts-resolve.mjs --test test/*.test.ts"
+  },
+  "engines": {
+    "node": ">=23.6"
+  },
+  "dependencies": {
+    "@node-agent/sdk": "^0.1.1",
+    "@node-agent/runtime": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.2",
+    "node-agent-bus": "^0.1.0",
+    "node-agent-history": "^0.1.0",
+    "typescript": "^7.0.2"
+  },
+  "node": {
+    "id": "nodes",
+    "i18n": "dist/i18n",
+    "desc": "Make a node by describing it, browse history files and run projects",
+    "entry": "dist/index.js",
+    "icon": "src/icon.svg",
+    "caps": {
+      "read": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a history file: <node>/<file> or <node>/src/<file>"
+          },
+          "offset": {
+            "type": "integer",
+            "description": "first line to read (1-based, optional)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "how many lines at most (optional)"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "description": "Read one history file as plain text (cut with a marker when too long)"
+      },
+      "write": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a history file: <node>/<file> or <node>/src/<file>"
+          },
+          "content": {
+            "type": "string",
+            "description": "the whole file contents"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "description": "Create or overwrite one history file"
+      },
+      "edit": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a history file: <node>/<file> or <node>/src/<file>"
+          },
+          "old": {
+            "type": "string",
+            "description": "the exact text to replace; must be unique unless replaceAll"
+          },
+          "new": {
+            "type": "string",
+            "description": "what to put in its place"
+          },
+          "replaceAll": {
+            "type": "boolean",
+            "description": "allow replacing every match (default false)"
+          }
+        },
+        "required": [
+          "path",
+          "old",
+          "new"
+        ],
+        "description": "Replace a snippet in one history file"
+      },
+      "delete": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a file (<node>/<file>, <node>/src/<file>) or a directory (<node>, <node>/src)"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "description": "Delete one history file, or a project/src directory and every file under it"
+      },
+      "list": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a history directory (default: the virtual root)"
+          }
+        },
+        "description": "List one history directory: d for directories / f for files + byte size"
+      },
+      "glob": {
+        "type": "object",
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "description": "a glob, e.g. **/*.ts"
+          },
+          "path": {
+            "type": "string",
+            "description": "where to start (default: the virtual root)"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "description": "Find history paths by file name"
+      },
+      "grep": {
+        "type": "object",
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "description": "a regular expression"
+          },
+          "path": {
+            "type": "string",
+            "description": "where to start (default: the virtual root)"
+          },
+          "glob": {
+            "type": "string",
+            "description": "only search files matching this glob"
+          }
+        },
+        "required": [
+          "pattern"
+        ],
+        "description": "Find history file contents: returns path:line: the line"
+      },
+      "files-tree": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a history directory (default: the virtual root)"
+          },
+          "depth": {
+            "type": "integer",
+            "description": "how many directory levels to include (default 1)"
+          }
+        },
+        "description": "List a history directory for the page"
+      },
+      "files-read": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a history file"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "description": "Read one history file as the page shows it"
+      },
+      "files-write": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a history file"
+          },
+          "content": {
+            "type": "string",
+            "description": "the whole file contents"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "description": "the revision files-read handed out"
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "description": "Save one history file from the page, refusing a stale revision"
+      },
+      "run-node": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "the history entry file, e.g. hello/src/index.ts"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "arguments for the entry, after the file path"
+          },
+          "name": {
+            "type": "string",
+            "description": "NODE_AGENT_NODE_NAME for the child (default: the project name)"
+          },
+          "yield_ms": {
+            "type": "integer",
+            "description": "how long to wait before handing control back (default 10000, max 30000); a node still running comes back as a session handle"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "description": "hard timeout: kill it here"
+          },
+          "max_output": {
+            "type": "integer",
+            "description": "most characters to return this time (default 4000)"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "description": "Ask the runtime to materialise one history project into a throwaway directory and start its SDK node package under Node's permission sandbox (filesystem limited to that directory, no child processes or addons)"
+      },
+      "list-nodes": {
+        "type": "object",
+        "properties": {},
+        "description": "List node projects in history plus the processes this instance started: node_name and status"
+      },
+      "kill-node": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the name passed to run-node"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "the session id run-node returned"
+          },
+          "signal": {
+            "type": "string",
+            "description": "signal to send first (default SIGTERM)"
+          }
+        },
+        "description": "Stop a node started by run-node, by name or session id"
+      },
+      "read-dev-doc": {
+        "type": "object",
+        "properties": {},
+        "description": "Read the developer guide of this package: how a node is written, run and tested"
+      },
+      "ui": {
+        "type": "object",
+        "properties": {},
+        "description": "Home, projects, files and the developer guide — the nodes page",
+        "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <!-- The directory: one node on the bus, another joining it. Sky-blue and orange, so the two are\n       told apart at tab size. -->\n  <rect x=\"3.2\" y=\"3.2\" width=\"7.6\" height=\"7.6\" rx=\"2\" stroke=\"#0ea5e9\" />\n  <rect x=\"13.2\" y=\"13.2\" width=\"7.6\" height=\"7.6\" rx=\"2\" stroke=\"#f97316\" />\n  <path stroke=\"#0ea5e9\" d=\"M10.8 7h3a3 3 0 0 1 3 3v3.2\" />\n</svg>\n"
+      }
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LKJacky/NodeAgentOS.git",
+    "directory": "node_agent/nodes/nodes"
+  },
+  "homepage": "https://github.com/LKJacky/NodeAgentOS#readme",
+  "bugs": {
+    "url": "https://github.com/LKJacky/NodeAgentOS/issues"
+  }
+}

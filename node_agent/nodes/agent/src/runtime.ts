@@ -37,8 +37,6 @@ import {
   utcNow,
   type Priority,
 } from './helpers.js';
-import { RULER_GUIDED_READ } from './guidance.js';
-
 // Cache-only generation stays bounded while allowing full sequential reads across long inputs.
 // All cache-only workloads share this default; deployments can still override it explicitly.
 const CACHE_TOOL_CALL_LIMIT = Math.max(
@@ -376,7 +374,7 @@ export class AgentRuntime {
     const fromEnv = Number(process.env.NODE_AGENT_CACHE_SIZE ?? '');
     this.cache = new Cache(
       this.options.cacheSize ??
-        (Number.isSafeInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_SETTINGS.cacheSize),
+      (Number.isSafeInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_SETTINGS.cacheSize),
       null,
     );
     this.providerNodes = new ProviderNodes(() => this.bus());
@@ -422,6 +420,7 @@ export class AgentRuntime {
         allowAskUser: this.allowAskUser,
         allowSpawn: this.allowSpawn(),
         allowSearchCache: this.settings.allowSearchCache,
+        allow_node: this.settings.allow_node,
       },
     );
     const persistent = await storageAvailable(this.bus());
@@ -800,6 +799,7 @@ export class AgentRuntime {
       allowAskUser: this.options.allowAskUser ?? DEFAULT_SETTINGS.allowAskUser,
       allowSearchCache: DEFAULT_SETTINGS.allowSearchCache,
       radicalForget: DEFAULT_SETTINGS.radicalForget,
+      allow_node: DEFAULT_SETTINGS.allow_node,
     };
   }
 
@@ -853,6 +853,7 @@ export class AgentRuntime {
       allowAskUser: this.allowAskUser,
       allowSpawn: this.allowSpawn(),
       allowSearchCache: settings.allowSearchCache,
+      allow_node: settings.allow_node,
     });
     // A child inherits what it did not set, so a save made here reaches the children's own cache
     // and model too: the numbers a sub-agent runs on are the parent's new ones from the next round.
@@ -908,7 +909,7 @@ export class AgentRuntime {
     if (Object.keys(values).length === 0) {
       throw new Error(
         'cannot save settings: no setting was given (send one of ' +
-          `${SETTINGS_NAMES.join(', ')}, or reset: true)`,
+        `${SETTINGS_NAMES.join(', ')}, or reset: true)`,
       );
     }
     await this.#saveSettings(values);
@@ -1272,7 +1273,8 @@ export class AgentRuntime {
     for (const line of round.messages) {
       const message: Message = { ...line };
       if (typeof message.content === 'string') {
-        message.content = await this.shrink(message.content, this.#maxInput());
+        const [trimmed] = await this.shrink([message.content], this.#maxInput());
+        message.content = trimmed ?? '';
       }
       lines.push(message);
     }
@@ -1311,7 +1313,7 @@ export class AgentRuntime {
     const calls = message.tool_calls ?? [];
 
     if (!canceled) {
-      const perTool = Math.max(1, Math.floor(this.#maxInput() / Math.max(1, calls.length)));
+      const results: { id: string; content: string }[] = [];
       for (const call of calls) {
         if (process.env.NODE_AGENT_TOOL_PROFILE === 'cache-only' && this.#toolCallsThisTurn >= CACHE_TOOL_CALL_LIMIT) {
           await model.appendUnclosedToolResults(`Tool call not executed: per-question limit of ${CACHE_TOOL_CALL_LIMIT} reached.`);
@@ -1340,14 +1342,25 @@ export class AgentRuntime {
           ms: Date.now() - toolStarted,
         });
         if (signal.aborted) canceled = true;
-        await model.pushMessages([
-          {
-            role: 'tool',
-            tool_call_id: call.id,
-            content: await this.shrink(content, perTool),
-          },
-        ]);
+        results.push({ id: call.id, content });
         if (canceled) break;
+      }
+      // One cap for the round, divided between the results that are over it: a short result stays
+      // whole, and a long one is trimmed to what the round could spare for it.
+      const trimmed = await this.shrink(
+        results.map((result) => result.content),
+        this.#maxInput(),
+      );
+      // A round that asked for no tool has nothing to answer, and an empty push would commit an
+      // empty line to the transcript.
+      if (results.length > 0) {
+        await model.pushMessages(
+          results.map((result, index) => ({
+            role: 'tool' as const,
+            tool_call_id: result.id,
+            content: trimmed[index] ?? '',
+          })),
+        );
       }
     }
 
@@ -1415,32 +1428,68 @@ export class AgentRuntime {
     }
   }
 
-  /** The text one line is committed with: anything longer than `maxLength` is kept whole in the
-   *  cache and comes back as its head, a warning naming the entry, and its tail. */
-  async shrink(content: unknown, maxLength: number): Promise<string> {
-    const text = typeof content === 'string' ? content : String(content ?? '');
-    const length = charCount(text);
-    if (length <= maxLength) return text;
-    const keep = Math.max(0, Math.floor(maxLength / 2));
-    const entry = await this.cache.add(text);
-    // How many pages the entry is: the unit read_cache reads it back in, so the model knows how
-    // much of it there is before it asks for the first one.
-    const pages = this.cache.pagesOf(length);
-    const perRead = this.cache.pagesPerRead(maxLength);
-    const guidance = RULER_GUIDED_READ
-      ? ` Read it in order and in page-sized slices: about ${pages} pages of ` +
-        `${this.cache.pageSize} characters; issue exactly one read_cache call per turn and continue from the ` +
-        `start_page the previous read reported. Before answering, you must call read_cache(entry=${entry}, start_page=0): ` +
-        `never conclude that a value is absent from the trimmed excerpt alone. For all-values, counting, ` +
-        `or frequency questions, do not answer until the entire cache entry has been covered.`
-      : '';
-    const warning =
-      `<warning>Inputted Context is too long over the maximum allowed length of ${maxLength} ` +
-      `characters. Therefore it has been trimmed; the whole text (${pages} ` +
-      `page${pages === 1 ? '' : 's'}) is in cache entry ${entry}. A page is ` +
-      `${this.cache.pageSize} characters and read_cache carries at most ${perRead} ` +
-      `page${perRead === 1 ? '' : 's'} per call (read it with read_cache).${guidance}</warning>`;
-    return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
+  /** The text each line is committed with: a line longer than its share of `maxLength` is kept
+   *  whole in the cache and comes back as its head, a warning naming the entry, and its tail.
+   *
+   *  Lines handed over together -- one round's tool results -- share the one cap: the short ones
+   *  are returned as they are, and what they leave is divided between the ones over it, so a result
+   *  is trimmed for being long, never for having travelled with others. */
+  async shrink(contents: unknown[], maxLength: number): Promise<string[]> {
+    /** How much of `budget` each of `lengths` gets: one short enough to fit its even share keeps what
+     *  it needs, and whatever the short ones leave is divided between the rest. Every line ends up
+     *  with a share it actually fits in, or -- when none of them fit -- with the even share. */
+    const shareBudget = (lengths: number[], budget: number): number[] => {
+      const shares = new Array<number>(lengths.length).fill(0);
+      let pending = lengths.map((_, index) => index);
+      let remaining = budget;
+      while (pending.length > 0) {
+        const even = Math.floor(remaining / pending.length);
+        const small = pending.filter((index) => (lengths[index] ?? 0) <= even);
+        if (small.length === 0) {
+          for (const index of pending) shares[index] = even;
+          break;
+        }
+        for (const index of small) {
+          const length = lengths[index] ?? 0;
+          shares[index] = length;
+          remaining -= length;
+        }
+        pending = pending.filter((index) => !small.includes(index));
+      }
+      return shares;
+    };
+
+    /** One line under its `budget`: head, a warning naming the cache entry, tail. The warning, and
+     *  the four newlines the join puts around it, come out of the same budget -- counted in
+     *  characters, the unit the cuts are made in -- so the line handed over fits it. A budget too
+     *  small to hold the warning leaves nothing to keep, and the line is the warning alone. */
+    const trim = async (text: string, budget: number): Promise<string> => {
+      const length = charCount(text);
+      if (length <= budget) return text;
+      const entry = await this.cache.add(text);
+      // How many pages the entry is: the unit read_cache reads it back in, so the model knows how
+      // much of it there is before it asks for the first one.
+      const pages = this.cache.pagesOf(length);
+      const perRead = this.cache.pagesPerRead(budget);
+      // A budget smaller than the cap means the line is sharing it with the round's other results:
+      // unsaid, the model reads this as the whole allowance and plans its reads on the wrong number.
+      const shared = budget < maxLength ? ` ${budget} chars is this result's share of the turn's ${maxLength}.` : '';
+      // Short: every character of this warning is a character the model reads instead of its text.
+      const warning =
+        `<warning>Trimmed: over ${budget} chars. Whole text (${length} characters) is in cache entry ` +
+        `${entry}: ${pages} page${pages === 1 ? '' : 's'} of ${this.cache.pageSize} chars, ` +
+        `read_cache reads ${perRead} page${perRead === 1 ? '' : 's'} a call.${shared}</warning>`;
+      const keep = Math.max(0, Math.floor((budget - charCount(warning) - 4) / 2));
+      return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
+    };
+
+    const texts = contents.map((content) => (typeof content === 'string' ? content : String(content ?? '')));
+    const shares = shareBudget(texts.map((text) => charCount(text)), maxLength);
+    const out: string[] = [];
+    for (let at = 0; at < texts.length; at += 1) {
+      out.push(await trim(texts[at] ?? '', shares[at] ?? 0));
+    }
+    return out;
   }
 
   /** One line longer than this does not go to the model whole: this agent's own setting, the one the

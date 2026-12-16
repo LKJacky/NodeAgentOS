@@ -40,8 +40,8 @@ bus: ws://127.0.0.1:<random>
 node history: worker
 ...
 bus: 127.0.0.1:<random>
-nodes: history, agent, system, provider, webui, notes, files, todo, timer, search, init
-user: default -> history, agent, system, provider, webui, notes, files, todo, timer, search, init
+nodes: history, agent, system, provider, webui, notes, files, todo, timer, search, introduce, nodes
+user: default -> history, agent, system, provider, webui, notes, files, todo, timer, search, introduce, nodes
 proxy: http://127.0.0.1:8080/
 proxy bus: ws://127.0.0.1:8080/bus
 Ready to connect

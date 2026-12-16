@@ -57,7 +57,7 @@ origin; use `/user/alice/` or `/user/bob/` to switch.
 
 - the runtime and shared WebSocket bus
 - the persistent agent and history
-- the optional core nodes: provider, webui, notes, files, todo, timer, search, introduce
+- the optional core nodes: provider, webui, notes, files, todo, timer, search, introduce, nodes
 - an HTTP runtime API, used by the entry through `RuntimeClient`; `--runtime-port` only exposes it externally
 
 The runtime, the bus and the core nodes are bundled into the launcher, so none of them needs a

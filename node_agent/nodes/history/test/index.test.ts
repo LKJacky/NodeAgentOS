@@ -507,17 +507,27 @@ test('answers a storage page and its usage over the bus', async () => {
 
     const page = await caller.call('history.ui', {});
     assert.equal(page.ok, true, page.ok ? '' : page.error);
-    assert.match(page.ok ? String(page.value) : '', /Storage/);
-    assert.match(page.ok ? String(page.value) : '', /Status/);
-    assert.match(page.ok ? String(page.value) : '', /Reset/);
-    assert.doesNotMatch(page.ok ? String(page.value) : '', /__NODE__/);
+    const card = page.ok ? (page.value as { format?: string; json?: unknown }) : {};
+    assert.equal(card.format, 'divkit');
+    const text = JSON.stringify(card);
+    assert.match(text, /Storage/);
+    assert.match(text, /Running/);
+    assert.match(text, /Reset/);
+    assert.doesNotMatch(text, /__NODE__/);
+    assert.match(text, /caller/, 'the stored node is listed');
 
     const chinese = await caller.call('history.ui', { language: 'zh-CN' });
     assert.equal(chinese.ok, true, chinese.ok ? '' : chinese.error);
-    const html = chinese.ok ? String(chinese.value) : '';
-    assert.match(html, /<html lang="zh-CN">/);
-    assert.match(html, /<title data-text-key="title">存储<\/title>/);
-    assert.match(html, /data-i18n-resource/);
+    const zh = JSON.stringify(chinese.ok ? chinese.value : {});
+    assert.match(zh, /存储/);
+    assert.match(zh, /刷新/);
+    assert.match(zh, /重置/);
+
+    const reset = await caller.call('history.ui', { action: 'reset', node: 'caller' });
+    assert.equal(reset.ok, true, reset.ok ? '' : reset.error);
+    assert.match(JSON.stringify(reset.ok ? reset.value : {}), /Deleted 1 unit/);
+    const after = await caller.call('history.usage', {});
+    assert.equal(after.ok ? (after.value as { units: number }).units : null, 0);
   } finally {
     await caller.close();
     await fixture.close();

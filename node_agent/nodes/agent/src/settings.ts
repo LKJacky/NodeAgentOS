@@ -12,7 +12,12 @@
 // - a value read back from history is checked exactly like one a caller sent, so a unit written by
 //   hand, or by an older release, cannot put the agent in a state its own validation refuses.
 import { DEFAULT_CACHE_PAGE_SIZE, DEFAULT_CACHE_SIZE } from './cache.js';
-import { COMPRESSION_NOTICE, COMPRESSION_THRESHOLD, COMPRESSION_TOKENS, CONTINUE_TEXT } from './model.js';
+import {
+  COMPRESSION_NOTICE,
+  COMPRESSION_THRESHOLD,
+  COMPRESSION_TOKENS,
+  CONTINUE_TEXT,
+} from './model.js';
 
 /** The history unit one agent's settings live in. The runtime prefixes it for a sub-agent, so one
  *  identity's agents keep one set each (`agent.settings`, `sub.agent.settings`). */
@@ -59,6 +64,9 @@ export type AgentSettings = {
   radicalForget: boolean;
   /** Whether a line handed in by another node is prefixed with `FROM: ... TIME: ...`. */
   addMetaInfo: boolean;
+  /** Whether the model is offered `NODE_TOOLS` (`list_nodes`, `list_node_tools`, `run_on_node`).
+   *  Off, none of those tools is offered and a call to one is refused. */
+  allow_node: boolean;
 };
 
 /** What one save may name: every field, all optional, laid over what is already stored. */
@@ -78,6 +86,7 @@ export type SettingsPatch = {
   allowSearchCache?: boolean;
   radicalForget?: boolean;
   addMetaInfo?: boolean;
+  allow_node?: boolean;
 };
 
 /** What a bus with no stored unit, and no environment saying otherwise, runs on. The compression pair
@@ -104,6 +113,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   allowSearchCache: true,
   radicalForget: false,
   addMetaInfo: true,
+  allow_node: true,
 };
 
 /** The whole numbers a setting accepts: the range is the one its own validation keeps it in, so a
@@ -127,6 +137,7 @@ const BOOLEANS = [
   'allowSearchCache',
   'radicalForget',
   'addMetaInfo',
+  'allow_node',
 ] as const;
 
 /** The string settings: what one may hold, and what it must keep. The compression notice has to
@@ -162,6 +173,7 @@ export const SETTINGS_NAMES: readonly string[] = [
   'allowSearchCache',
   'radicalForget',
   'addMetaInfo',
+  'allow_node',
 ];
 
 /** The settings that are in force from the next turn on: every one of them, because the runtime hands
@@ -304,6 +316,7 @@ export function effectiveSettings(base: AgentSettings, stored: SettingsPatch): A
     allowSearchCache: stored.allowSearchCache ?? base.allowSearchCache,
     radicalForget: stored.radicalForget ?? base.radicalForget,
     addMetaInfo: stored.addMetaInfo ?? base.addMetaInfo,
+    allow_node: stored.allow_node ?? base.allow_node,
   };
 }
 

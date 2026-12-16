@@ -104,6 +104,11 @@ export function serveEventAssets(req, res) {
     res.end(readFileSync(new URL('../src/' + url.slice('/webui/'.length), import.meta.url), 'utf8'));
     return true;
   }
+  if (url === '/webui/webui.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript' });
+    res.end(readFileSync(new URL('../dist/webui.js', import.meta.url), 'utf8'));
+    return true;
+  }
   if (url === '/events/subscriptions') {
     req.resume();
     res.writeHead(200, { 'content-type': 'application/json' });

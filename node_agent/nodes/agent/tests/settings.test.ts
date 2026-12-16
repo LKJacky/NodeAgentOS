@@ -47,6 +47,7 @@ test('an agent starts on the settings this deployment gives it', async () => {
     assert.equal(answer.settings.allowSpawn, true);
     assert.equal(answer.settings.allowAskUser, true);
     assert.equal(answer.settings.allowSearchCache, true);
+    assert.equal(answer.settings.allow_node, true);
     assert.equal(answer.settings.radicalForget, false);
     assert.equal(answer.settings.addMetaInfo, true);
     assert.deepEqual(
@@ -159,7 +160,7 @@ test('a save writes the fields it was given and leaves the others alone', async 
 
     // A whole settings object comes back, whether or not the caller asked for one field.
     assert.equal(Object.keys(second.settings).length, Object.keys(DEFAULT_SETTINGS).length);
-    assert.equal(Object.keys(second.settings).length, 15, 'fifteen fields, and no more');
+    assert.equal(Object.keys(second.settings).length, 16, 'sixteen fields, and no more');
   } finally {
     await agent.stop();
   }
@@ -175,7 +176,11 @@ test("the continuation notice is the agent's own, and cannot be emptied", async 
       () => agent.call('settings', { action: 'update', continueNotice: '   ' }),
       /continueNotice cannot be saved: it must not be empty/,
     );
-    assert.equal(kept.settings.continueNotice, 'go on, write it', 'the old words are still in force');
+    assert.equal(
+      kept.settings.continueNotice,
+      'go on, write it',
+      'the old words are still in force',
+    );
   } finally {
     await agent.stop();
   }

@@ -104,13 +104,13 @@ export class RuntimeClient implements Runtime {
     await this.call('POST', '/node/stop', { node });
   }
 
-  async connect(user: string, node: string, options: NodeOptions = {}): Promise<NodeHandle> {
-    const view = await this.call<Json>('POST', '/connect', { user, node, options });
+  async connect(user: string, node: string): Promise<NodeHandle> {
+    const view = await this.call<Json>('POST', '/nodes/connect', { user, name: node });
     return nodeHandle(this, view);
   }
 
   async disconnect(user: string, node: string): Promise<void> {
-    await this.call('POST', '/disconnect', { user, node });
+    await this.call('POST', '/nodes/disconnect', { user, name: node });
   }
 
   async tenant(user: string): Promise<string> {

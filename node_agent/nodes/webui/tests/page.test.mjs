@@ -13,8 +13,12 @@ const ROOT = new URL('../../../', import.meta.url);
 
 //: The page the shell serves, in the place the build copies it from.
 const SHELL = new URL('node_agent/nodes/webui/src/webui.html', ROOT);
+const GLYPH = new URL('node_agent/nodes/webui/src/ui/glyph.tsx', ROOT);
+const APP = new URL('node_agent/nodes/webui/src/ui/App.tsx', ROOT);
 
 const page = () => readFileSync(SHELL, 'utf8');
+const glyph = () => readFileSync(GLYPH, 'utf8');
+const app = () => readFileSync(APP, 'utf8');
 
 /** One glyph box: 16px twice over, and never left to the flex row to size — a drawing allowed to
  *  shrink is squashed the moment the name beside it grows. */
@@ -46,6 +50,8 @@ test('test_the_shell_names_an_inline_favicon', () => {
 
 test('test_the_shell_draws_what_it_is_handed_and_keeps_no_pictures_itself', () => {
   const html = page();
+  const source = glyph();
+  const ui = app();
 
   // The direction of this page: a node brings its own `<svg>` and the shell draws it. A drawing table
   // here — a name mapped to a picture — would be the same centralisation back again, and a node whose
@@ -57,11 +63,11 @@ test('test_the_shell_draws_what_it_is_handed_and_keeps_no_pictures_itself', () =
   // What arrives in `panel.icon` came off the wire, and it is going into the shell's own document, so
   // the shape is checked rather than trusted: an `<svg>` and nothing in it that runs. (What that
   // guard does with a hostile string is checked for real in icon.test.mjs, in a browser.)
-  assert.match(html, /const IS_SVG = \/\^<svg\[\\s>\]\/;/);
-  assert.match(html, /if \(!IS_SVG\.test\(svg\) \|\| RUNS\.test\(svg\)\) return null;/);
-  const guard = html.slice(
-    html.indexOf('const RUNS ='),
-    html.indexOf('\n', html.indexOf('const RUNS =')),
+  assert.match(source, /const IS_SVG = \/\^<svg\[\\s>\]\/;/);
+  assert.match(source, /if \(!IS_SVG\.test\(svg\) \|\| RUNS\.test\(svg\)\) return null;/);
+  const guard = source.slice(
+    source.indexOf('const RUNS ='),
+    source.indexOf('\n', source.indexOf('const RUNS =')),
   );
   for (const refused of ['<script', 'javascript:'])
     assert.ok(guard.includes(refused), `the guard has to refuse ${refused}`);
@@ -69,17 +75,14 @@ test('test_the_shell_draws_what_it_is_handed_and_keeps_no_pictures_itself', () =
   // The drawing goes in as an <img> over a data: URL, and never through `innerHTML`: an inlined SVG
   // is part of this document and one that runs is a script with the page's own rights, while an
   // <img> draws and runs nothing (icon.test.mjs proves it in a browser).
-  assert.match(html, /picture\.src = dataUrl\(svg\);/);
-  assert.match(html, /return 'data:image\/svg\+xml;base64,' \+ btoa\(binary\);/);
-  assert.doesNotMatch(html, /\.innerHTML = svg/, 'the node\'s string never reaches innerHTML');
+  assert.match(source, /src=\{dataUrl\(svg\)\}/);
+  assert.match(source, /return 'data:image\/svg\+xml;base64,' \+ btoa\(binary\);/);
+  assert.doesNotMatch(source, /\.innerHTML = svg/, 'the node\'s string never reaches innerHTML');
 
   // And a node that hands over nothing (or something that is not a drawing) draws nothing — no
   // stand-in, because a generic picture would claim a drawing that node never made.
-  assert.match(
-    html,
-    /const drawing = glyph\(panel\.icon\);\n\s+if \(drawing\) label\.append\(drawing\);/,
-  );
-  assert.doesNotMatch(html, /GLYPHS\.page|\?\?\s*\.ico/);
+  assert.match(ui, /<Glyph drawing=\{panel\.icon\} \/>/);
+  assert.doesNotMatch(source, /GLYPHS\.page|\?\?\s*\.ico/);
 
   // 16px both ways: the label is a flex row inside a phone's 44px tab, where a drawing given only a
   // width is squashed by its neighbours instead of keeping its shape. The drawing is an <img>, which
@@ -91,10 +94,11 @@ test('test_the_shell_draws_what_it_is_handed_and_keeps_no_pictures_itself', () =
 
 test('test_a_tab_is_a_glyph_and_a_name_not_a_sentence', () => {
   const html = page();
+  const ui = app();
   // What the node says its page is for is kept — as the tab's hover title, not as an 11px second
   // line that doubles the height of every tab in the strip.
-  assert.match(html, /tab\.title = panel\.desc/);
-  assert.doesNotMatch(html, /sub\.textContent = panel\.desc/);
+  assert.match(ui, /title=\{descOf\(panel, language\)\}/);
+  assert.doesNotMatch(ui, /sub\.textContent = panel\.desc/);
   assert.doesNotMatch(html, /.tab span \{/, 'the second-line rule has no reader left');
 });
 

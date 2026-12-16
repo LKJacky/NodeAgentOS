@@ -41,7 +41,7 @@ async function freePort() {
 // home set: the reader's connect page is inside introduce, so there is no standalone userpage module
 // for this entry to know.
 const DEFAULT_NODES =
-  'history, agent, system, webui, provider, api-server, notes, files, todo, timer, search, introduce';
+  'history, agent, system, webui, provider, api-server, notes, files, todo, timer, search, introduce, nodes';
 
 test('the default is the whole set, and it survives /dev/null on stdin', async (t) => {
   const entry = tenant(t);
@@ -115,7 +115,15 @@ test('the loaded nodes are really on the bus, not just printed', async (t) => {
   const probe = await connectProbe(port);
   t.after(() => probe.close());
   const tools = await probe.tools();
-  for (const tool of ['history.list', 'agent.chat', 'system.settings', 'provider.providers'])
+  for (const tool of [
+    'history.list',
+    'agent.chat',
+    'system.settings',
+    'provider.providers',
+    'nodes.list',
+    'nodes.list-nodes',
+    'nodes.read-dev-doc',
+  ])
     assert.ok(tools.includes(tool), `${tool} missing from ${tools.join(' ')}`);
 
   // A capability on each end of the stack answers: the settings the user owns, and the agent that
@@ -126,6 +134,10 @@ test('the loaded nodes are really on the bus, not just printed', async (t) => {
   assert.equal(typeof language.value, 'string');
   const status = await probe.call('agent.status', {});
   assert.equal(status.ok, true, JSON.stringify(status));
+  const nodes = await probe.call('nodes.list-nodes', {});
+  assert.equal(nodes.ok, true, JSON.stringify(nodes));
+  const guide = await probe.call('nodes.read-dev-doc', {});
+  assert.equal(guide.ok, true, JSON.stringify(guide));
 });
 
 // A module that cannot be loaded must be one line and exit 1: a typo must not quietly hand a

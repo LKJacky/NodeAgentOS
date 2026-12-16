@@ -110,6 +110,19 @@ function sdkState(source: string, messages: ModelMessage[]): JsonObject | undefi
   return { type: 'ai-sdk', source, digest: digest(visible), message };
 }
 
+// Models occasionally emit malformed JSON for tool arguments, and a stopped stream can leave a
+// partial call. History still has to be replayable: the matching tool result already carries the
+// error text, so an unreadable input becomes an empty object rather than breaking every later round.
+function toolInput(raw: string | undefined): unknown {
+  try {
+    const parsed: unknown = JSON.parse(raw === undefined || raw === '' ? '{}' : raw);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) return parsed;
+  } catch {
+    // Fall through to the empty object below.
+  }
+  return {};
+}
+
 // The neutral tool result carries only an id; the SDK also needs the original name.
 function transcript(messages: Message[], source: string): ModelMessage[] {
   const names = new Map<string, string>();
@@ -130,7 +143,7 @@ function transcript(messages: Message[], source: string): ModelMessage[] {
             type: 'tool-call' as const,
             toolCallId: call.id,
             toolName,
-            input: JSON.parse(call.function?.arguments || '{}'),
+            input: toolInput(call.function?.arguments),
           };
         });
         const saved = message.provider_state;

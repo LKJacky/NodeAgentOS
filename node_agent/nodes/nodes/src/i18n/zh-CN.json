@@ -1,0 +1,170 @@
+{
+  "label": {
+    "node": "节点",
+    "desc": "说出你想要的节点，浏览 history 文件，运行项目",
+    "caps": {
+      "read": "读取文件",
+      "write": "写入文件",
+      "edit": "编辑文件",
+      "delete": "删除文件",
+      "list": "列出目录",
+      "glob": "按名查找",
+      "grep": "搜索内容",
+      "files-tree": "文件树（页面）",
+      "files-read": "读取文件（页面）",
+      "files-write": "保存文件（页面）",
+      "run-node": "运行节点",
+      "list-nodes": "列出运行中的节点",
+      "kill-node": "停止节点",
+      "read-dev-doc": "开发指南",
+      "ui": "节点页面"
+    },
+    "args": {
+      "read": {
+        "path": "路径",
+        "offset": "起始行",
+        "limit": "行数"
+      },
+      "write": {
+        "path": "路径",
+        "content": "内容"
+      },
+      "edit": {
+        "path": "路径",
+        "old": "原文",
+        "new": "新文",
+        "replaceAll": "全部替换"
+      },
+      "delete": {
+        "path": "路径"
+      },
+      "list": {
+        "path": "路径"
+      },
+      "glob": {
+        "pattern": "模式",
+        "path": "路径"
+      },
+      "grep": {
+        "pattern": "模式",
+        "path": "路径",
+        "glob": "文件模式"
+      },
+      "files-tree": {
+        "path": "路径",
+        "depth": "深度"
+      },
+      "files-read": {
+        "path": "路径"
+      },
+      "files-write": {
+        "path": "路径",
+        "content": "内容",
+        "expectedRevision": "期望版本"
+      },
+      "run-node": {
+        "path": "路径",
+        "args": "参数",
+        "name": "名称",
+        "yield_ms": "等待（毫秒）",
+        "timeout_ms": "超时（毫秒）",
+        "max_output": "最多输出"
+      },
+      "kill-node": {
+        "name": "名称",
+        "session_id": "会话 ID",
+        "signal": "信号"
+      }
+    }
+  },
+  "nav": {
+    "brand": "节点工坊",
+    "tagline": "说出来，Agent 帮你造",
+    "home": "首页",
+    "nodes": "节点",
+    "files": "文件",
+    "doc": "文档"
+  },
+  "home": {
+    "kicker": "一句话，造一个节点",
+    "title": "你想要一个什么样的节点？",
+    "subtitle": "把想法告诉 Agent，它会写好文件、接好能力，并为你启动运行。",
+    "prompt": "我 想要",
+    "hint": "例如：一个每天早上提醒我天气的节点",
+    "send": "✨ 让 Agent 创建",
+    "sent": "已发送给 Agent：它会为你创建“{want}” node。",
+    "empty": "先告诉 Agent 你想要一个什么样的 node。",
+    "failed": "无法连接到 Agent：{error}",
+    "suggestTitle": "或者试试这些",
+    "suggest1": "天气提醒",
+    "suggest2": "每日阅读清单",
+    "suggest3": "文件整理助手",
+    "step1Title": "描述",
+    "step1Body": "用一句话说清节点要做什么。",
+    "step2Title": "Agent 生成",
+    "step2Body": "它会编写文件并接好所需能力。",
+    "step3Title": "运行",
+    "step3Body": "把节点跑起来并测试。",
+    "agentPrompt": {
+      "intro": "你正在使用 `{node}` 节点。下面是它是什么、它运行的环境，以及它提供的全部接口；请据此为用户需求编写一个可运行的 node。",
+      "whatTitle": "`{node}` 是什么",
+      "what": "`{node}` 是总线上的节点项目工作区：它把 node 项目作为文件保存在共享的 `history` 节点里，启动项目入口文件作为本地 node 进程，停止运行中的进程。",
+      "envTitle": "环境",
+      "env": "`{node}` 没有宿主机文件系统，也没有原始 shell/`exec`。每个项目文件都是 history 单元，路径只能是 `<project>/<file>` 或 `<project>/src/<file>`：最多两层目录，`src` 是唯一的子目录。运行项目时会物化出临时副本并启动入口文件。项目包只能依赖 `@node-agent/sdk`，并在入口文件导出 Node 子类。编写 node 前请先用 `{node}.read-dev-doc` 阅读完整开发指南。",
+      "capsTitle": "可调用的接口（`{node}.<capability>`；不带 `?` 的参数为必填）",
+      "capsNote": "这些是 `{node}` 自身提供的接口。你编写的 node 可以通过 `ctx.call` 经总线调用其他节点；完整契约和示例见开发指南。",
+      "request": "用户需求：用户想要一个 {want} 的 node"
+    }
+  },
+  "projects": {
+    "title": "你的节点",
+    "subtitle": "history 中的项目，以及这个页面启动的进程。",
+    "refresh": "刷新",
+    "emptyTitle": "还没有节点项目。",
+    "emptyBody": "去首页描述你想要的节点。",
+    "emptyAction": "去描述节点",
+    "start": "启动",
+    "stop": "停止",
+    "statusRunning": "运行中",
+    "statusStopped": "已停止",
+    "statusTimeout": "已超时",
+    "statusKilled": "已停止",
+    "statusExited": "已退出",
+    "statusFailed": "失败",
+    "statusUnknown": "未知",
+    "entry": "入口",
+    "noEntry": "没有约定入口文件",
+    "started": "已启动 {name}。",
+    "startFailed": "启动失败：{error}",
+    "stopFailed": "停止失败：{error}",
+    "stopped": "已停止 {name}。",
+    "loadFailed": "读取项目失败：{error}",
+    "makeNew": "＋ 让 Agent 再造一个"
+  },
+  "files": {
+    "title": "文件",
+    "subtitle": "浏览并编辑保存在 history 里的文件。",
+    "refresh": "刷新",
+    "up": "↑ 上一级",
+    "root": "根目录",
+    "empty": "（空）",
+    "open": "打开",
+    "back": "← 文件",
+    "save": "保存",
+    "reload": "重新加载",
+    "saved": "已保存 {path}，版本 {revision}。",
+    "saveFailed": "保存失败：{error}",
+    "readFailed": "读取文件失败：{error}",
+    "loadFailed": "读取文件列表失败：{error}",
+    "notPreviewable": "这个文件不能在这里编辑。",
+    "conflict": "打开后文件已被修改，请重新加载或覆盖。",
+    "overwrite": "强制覆盖",
+    "pick": "选择一个文件在这里打开。"
+  },
+  "doc": {
+    "title": "开发指南",
+    "subtitle": "如何编写、运行和测试一个 node。",
+    "refresh": "刷新",
+    "loadFailed": "读取开发指南失败：{error}"
+  }
+}

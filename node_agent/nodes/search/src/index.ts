@@ -12,7 +12,6 @@
 // every call reads the saved key back from history before it answers. On a bus with no history node
 // the key has nowhere to be written, and the one this process keeps is held by a map at module load —
 // the only state here that outlives a call, and it is keyed per tenant.
-import { readFileSync } from 'node:fs';
 import { Context } from '@deepseek-ai/cordis';
 import {
   DEFAULT_USER_AGENT,
@@ -37,6 +36,7 @@ import {
   type WebSearchRequest,
   type WebSearchResult,
 } from '@deepseek-ai/dsh-web';
+import { searchPanel, type SearchNotice } from './ui.js';
 import {
   Node,
   type NodeClass,
@@ -44,7 +44,8 @@ import {
   type NodeHandlers,
   type ToolArgs,
   loadResource,
-  paintPage,
+  pageLanguage,
+  resourceTexts,
   type Resource,
 } from '@node-agent/sdk';
 
@@ -54,11 +55,6 @@ const DEFAULT_FETCH_MAX_RESPONSE_BYTES = 5_000_000;
 const DEFAULT_FETCH_MAX_BODY_CHARS = 100_000;
 const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 const DEFAULT_FETCH_MAX_REDIRECTS = 5;
-
-/** The name this node answers to on the bus (`search.search`), and the name the page is filled with.
- *  The new SDK has no per-node id: a package is one node, so the name is a constant here and in
- *  package.json. */
-const NODE_ID = 'search';
 
 /** The capability that reads and writes the key: the page and a person both go through this one name,
  *  and it is the only way a key gets in. */
@@ -74,11 +70,9 @@ const HISTORY_UNIT = 'api-key';
  *  provider's own "missing credentials" would leave a person looking in the wrong place. */
 const NO_KEY = 'no DeepSeek API key yet — open the search page and save one';
 
-/** The node's own page, read from next to the compiled JS (`npm run build` copies src/*.html there). */
-const PAGE = readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
-
-/** The page's words, read from next to the compiled JS (same copy). */
+/** The page's words, read from next to the compiled JS (`npm run build` copies src/i18n there). */
 const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
+const RESOURCE_TEXTS = resourceTexts(RESOURCE);
 
 export type SearchProviderApi = WebSearchProvider;
 export type FetchProviderApi = WebFetchProvider;
@@ -323,21 +317,47 @@ class SearchService {
     await this.restoreKey();
   }
 
-  async handle(
-    cap: string,
-    args: ToolArgs,
-  ): Promise<KeyState | string | WebSearchResult | WebFetchResult> {
+  async handle(cap: string, args: ToolArgs): Promise<unknown> {
     if (cap === 'search') return this.search(searchRequestFrom(args, this.maxResults));
     if (cap === 'fetch') return this.fetch(fetchRequestFrom(args));
     if (cap === KEY) return this.keyAction(args);
-    // The page carries this node's own name as a placeholder, filled in here where the node knows what
-    // it is called: only the name is substituted, so both the filled and the unfilled page stay valid
-    // JavaScript.
-    if (cap === PANEL)
-      return paintPage(PAGE, RESOURCE, args).replace('__NODE__', () =>
-        JSON.stringify(NODE_ID).slice(1, -1),
-      );
+    if (cap === PANEL) return this.panel(args);
     throw new Error(`search provides search, fetch, ${KEY} and ${PANEL} (got "${cap}")`);
+  }
+
+  /** The DivKit page and the one place its form actions land. A save/clear answers with the new
+   *  state as another card, so the reader sees the result without a second round trip. */
+  private async panel(args: ToolArgs): Promise<unknown> {
+    const language = pageLanguage(args);
+    const t = (key: string, params?: Record<string, string | number>): string =>
+      RESOURCE_TEXTS[key]?.get(language, params) ?? key;
+    const action = typeof args.action === 'string' ? args.action : '';
+    let state = await this.keyAction({ action: 'status' });
+    let notice: SearchNotice = null;
+    if (action === 'save' || action === 'clear') {
+      try {
+        if (action === 'save') {
+          state = await this.keyAction({ action: 'save', api_key: args.api_key });
+          notice = { kind: 'ok', text: t('key.savedNow') };
+        } else {
+          state = await this.keyAction({ action: 'clear' });
+          notice = { kind: 'ok', text: t('key.cleared') };
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        notice =
+          action === 'save' && (typeof args.api_key !== 'string' || args.api_key.trim() === '')
+            ? { kind: 'bad', text: t('key.pasteFirst') }
+            : {
+                kind: 'bad',
+                text: t(action === 'save' ? 'key.saveFailed' : 'key.clearFailed', {
+                  error: message,
+                }),
+              };
+        state = await this.keyAction({ action: 'status' });
+      }
+    }
+    return searchPanel({ state, notice, language, texts: RESOURCE_TEXTS });
   }
 
   /** The `key` capability: what a page may ask about the key, and the only two ways to change it. */

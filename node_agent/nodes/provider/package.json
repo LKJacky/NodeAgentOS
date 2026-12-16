@@ -1,6 +1,6 @@
 {
   "name": "@node-agent/provider",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "type": "module",
   "description": "Independent named LLM provider node (TypeScript)",
   "publisher": "node-agent",
@@ -17,7 +17,6 @@
   "files": [
     "dist",
     "src/icon.svg",
-    "src/ui.html",
     "LICENSE"
   ],
   "scripts": {

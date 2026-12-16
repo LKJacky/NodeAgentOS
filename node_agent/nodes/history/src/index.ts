@@ -2,16 +2,17 @@
 // caller's node name. Where units live is a setting; whose they are is the bus tenant, never a field
 // in the request. A local SQLite store uses the tenant as its namespace; an HTTP store gets one client
 // per tenant, and that tenant's token is its bearer.
-import { readFileSync } from 'node:fs';
 import {
   Node,
   loadResource,
-  paintPage,
+  pageLanguage,
+  resourceTexts,
   type NodeContext,
   type NodeHandlers,
   type Resource,
   type ToolArgs,
 } from '@node-agent/sdk';
+import { historyPanel, type HistoryNotice } from './ui.js';
 import {
   SqliteHistoryStore,
   defaultHistoryPath,
@@ -61,8 +62,8 @@ export const DEFAULT_HISTORY_USER = 'default';
 
 /** The one capability whose answer is the history page itself. */
 const PANEL = 'ui';
-const PAGE = readFileSync(new URL('./ui.html', import.meta.url), 'utf8');
 const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
+const RESOURCE_TEXTS = resourceTexts(RESOURCE);
 
 export function defaultHistoryUser(): string {
   return process.env.NODE_AGENT_HISTORY_USER?.trim() || DEFAULT_HISTORY_USER;
@@ -181,8 +182,7 @@ export class HistoryNode extends Node {
       const target = identifier(args.node, 'node');
       return answer('deleted', store.reset(user, target));
     }
-    if (cap === PANEL)
-      return paintPage(PAGE, RESOURCE, args).replace('__NODE__', () => this.ctx.nodeId);
+    if (cap === PANEL) return this.panel(args, from);
 
     const unit = identifier(args.unitId, 'unitId');
     if (cap === 'load') return answer('unit', store.load(user, node, unit));
@@ -206,6 +206,33 @@ export class HistoryNode extends Node {
     throw new Error(
       `history only provides load / save / delete / list / usage / reset / ui (got "${cap}")`,
     );
+  }
+
+  /** The DivKit storage page. It is drawn from the same usage answer the bus receives, and a reset
+   *  answers with the refreshed page and a sentence saying how many units went. */
+  private async panel(args: ToolArgs, from: string): Promise<unknown> {
+    const language = pageLanguage(args);
+    const t = (key: string, params?: Record<string, string | number>): string =>
+      RESOURCE_TEXTS[key]?.get(language, params) ?? key;
+    const action = typeof args.action === 'string' ? args.action : '';
+    let notice: HistoryNotice = null;
+    if (action === 'reset') {
+      const target = typeof args.node === 'string' ? args.node : '';
+      try {
+        const reply = await Promise.resolve(this.run('reset', args, from));
+        const count = Number((reply as { deleted?: unknown } | null)?.deleted) || 0;
+        notice = { kind: 'ok', text: t('toast.reset', { count, node: target }) };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        notice = { kind: 'bad', text: t('error.reset', { node: target, error: message }) };
+      }
+    }
+    const user = this.callerUser();
+    const store = stateFor(this.target, user).store;
+    if (typeof store.usage !== 'function')
+      throw new Error('this history store cannot report usage');
+    const usage = await this.usageWithRunning(store.usage(user));
+    return historyPanel({ usage, notice, language, texts: RESOURCE_TEXTS });
   }
 
   /** Add live bus status to usage. A directory that cannot be read leaves the status unknown. */

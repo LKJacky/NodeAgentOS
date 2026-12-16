@@ -19,7 +19,8 @@
     "keyKeep": "留空则保留现有密钥",
     "save": "保存",
     "test": "测试连接",
-    "delete": "删除"
+    "delete": "删除",
+    "workspace": "Anthropic AWS 工作区 ID"
   },
   "type": {
     "openai": "OpenAI 兼容",
@@ -63,10 +64,12 @@
     "baseUrl": "基础 URL 要以 http:// 或 https:// 开头。",
     "extraBodyJson": "额外请求体不是合法的 JSON。",
     "extraBodyObject": "额外请求体必须是一个 JSON 对象，例如 {\"top_k\": -1}。",
-    "selectFirst": "请先保存或选择一个服务商。"
+    "selectFirst": "请先保存或选择一个服务商。",
+    "timeout": "超时时间必须是数字。"
   },
   "status": {
-    "saved": "已保存服务商“{name}”。"
+    "saved": "已保存服务商“{name}”。",
+    "deleted": "已删除服务商“{name}”。"
   },
   "test": {
     "testing": "测试中…",

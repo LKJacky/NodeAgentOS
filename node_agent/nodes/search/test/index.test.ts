@@ -382,17 +382,41 @@ test('the page and the key status never hand the key back', async () => {
     assert.equal(JSON.stringify(state).includes(secret), false, 'status answers with no key in it');
     assert.equal(state.configured, true);
 
-    const page = accepted<string>(await caller.call('search.ui', {}));
-    // The page is a document, not an answer: it carries this node's name and a masked field, and the
-    // key it talks about is nowhere in the HTML it gets.
-    assert.equal(page.includes(secret), false, 'the saved key is not in the page');
-    assert.equal(page.includes('__NODE__'), false);
-    assert.match(page, /const INJECTED = "search";/);
-    assert.match(
-      page,
-      /type="password"/,
-      'the key is masked while it is typed, never shown plainly',
+    const page = accepted<{ format: string; json: Record<string, unknown> }>(
+      await caller.call('search.ui', {}),
     );
+    const text = JSON.stringify(page);
+    // The page is a DivKit card, and the key it talks about is nowhere in the card it gets.
+    assert.equal(text.includes(secret), false, 'the saved key is not in the page');
+    assert.equal(page.format, 'divkit');
+    assert.equal(text.includes('__NODE__'), false);
+    assert.match(text, /"keyboard_type":"password"/, 'the key is masked while it is typed');
+  });
+});
+
+test('the DivKit form saves and clears through ui', async () => {
+  await withSearch({}, async (caller) => {
+    const blank = accepted<unknown>(
+      await caller.call('search.ui', { action: 'save', api_key: '' }),
+    );
+    assert.match(JSON.stringify(blank), /Paste a key first/);
+
+    const saved = accepted<{ format: string; json: unknown }>(
+      await caller.call('search.ui', { action: 'save', api_key: 'sk-from-ui' }),
+    );
+    assert.equal(saved.format, 'divkit');
+    assert.match(JSON.stringify(saved), /Saved\./);
+    assert.deepEqual(accepted<KeyState>(await caller.call('search.key', {})), {
+      configured: true,
+      source: 'page',
+      persistent: true,
+    });
+
+    const cleared = accepted<{ format: string; json: unknown }>(
+      await caller.call('search.ui', { action: 'clear' }),
+    );
+    assert.match(JSON.stringify(cleared), /Cleared\./);
+    assert.notEqual(accepted<KeyState>(await caller.call('search.key', {})).source, 'page');
   });
 });
 
@@ -425,10 +449,11 @@ test('a key saved as a number is read as no key, and the node still starts', asy
             refusal(await caller.call('search.search', { query: 'anything' })),
             /open the search page and save one/,
           );
-          const page = accepted<string>(await caller.call('search.ui', {}));
-          assert.match(page, /No key yet/, 'the page says the key is not configured');
+          const page = accepted<unknown>(await caller.call('search.ui', {}));
+          const text = JSON.stringify(page);
+          assert.match(text, /No key yet/, 'the page says the key is not configured');
           assert.equal(
-            /damaged|corrupt/i.test(page),
+            /damaged|corrupt/i.test(text),
             false,
             'and there is no other state to explain the value',
           );
@@ -554,16 +579,6 @@ test('with no history node a saved key lives in this process, and the page says 
   });
 });
 
-test('the served copy is the page in src', (t) => {
-  const built = new URL('../dist/ui.html', import.meta.url);
-  if (!existsSync(built)) return t.skip('dist/ is only there after `npm run build`');
-  assert.equal(
-    readFileSync(built, 'utf8'),
-    readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8'),
-    'run `npm run build`: the page in dist/ is copied from src/, not compiled',
-  );
-});
-
 /** A resource file as dotted keys: `{ label: { node: 'x' } }` → `label.node`. */
 function flattenResource(entries: unknown, prefix = '', into: Record<string, string> = {}) {
   for (const [name, value] of Object.entries((entries ?? {}) as Record<string, unknown>)) {
@@ -575,21 +590,19 @@ function flattenResource(entries: unknown, prefix = '', into: Record<string, str
 }
 
 test('every word the page shows has a sentence in both languages', () => {
-  const html = readFileSync(new URL('../src/ui.html', import.meta.url), 'utf8');
+  const source =
+    readFileSync(new URL('../src/ui.ts', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
   const read = (locale: string): Record<string, string> =>
     flattenResource(
       JSON.parse(readFileSync(new URL(`../src/i18n/${locale}.json`, import.meta.url), 'utf8')),
     );
   const en = read('en');
   const zh = read('zh-CN');
-  // What the markup marks (text, placeholder, aria-label) plus what its script builds with t('…').
-  const marked = [...html.matchAll(/data-text-(?:placeholder-|label-)?key="([^"]+)"/g)].map((one) =>
-    String(one[1]),
-  );
-  const built = [...html.matchAll(/\bt\('([^']+)'/g)].map((one) => String(one[1]));
-  assert.ok(marked.length >= 3, 'the page marks the words it shows');
-  assert.ok(built.length >= 3, 'the sentences it builds at run time go through t(...)');
-  for (const key of [...marked, ...built]) {
+  // Every sentence the DivKit builder asks for must exist in both languages.
+  const built = [...source.matchAll(/\bt\('([^']+)'/g)].map((one) => String(one[1]));
+  assert.ok(built.length >= 3, 'the sentences it builds go through t(...)');
+  for (const key of built) {
     assert.equal(typeof en[key], 'string', `${key} has English`);
     assert.equal(typeof zh[key], 'string', `${key} has Chinese`);
     assert.notEqual(en[key]?.trim(), '', `${key} is not blank in English`);
@@ -618,42 +631,26 @@ test('every word the page shows has a sentence in both languages', () => {
       assert.equal(typeof file[key], 'string', `${key} is named in ${locale}`);
 });
 
-test('the page is drawn in the language asked for, and its words arrive with it', async () => {
+test('the card is drawn in the language asked for', async () => {
   await withSearch({}, async (caller) => {
-    const english = accepted<string>(await caller.call('search.ui', {}));
-    assert.match(english, /<html lang="en">/, 'a page asked for without a language is English');
-    assert.match(english, /data-text-key="key\.save">Save</, 'the first paint is already English');
-    assert.match(english, /placeholder="DeepSeek API key"/);
-    // The slot is filled with this node's resource, its name is in place, and the markers stay so a
-    // later change of language is redrawn by the SDK's browser half without a reload.
-    assert.doesNotMatch(english, /node-agent:i18n-resource/);
-    assert.doesNotMatch(english, /__NODE__/);
-    assert.match(english, /src="\/sdk\/i18n-client\.js"/);
-    const embedded = /<script type="application\/json" data-i18n-resource>(.*?)<\/script>/.exec(
-      english,
+    const english = accepted<{ format: string; json: Record<string, unknown> }>(
+      await caller.call('search.ui', {}),
     );
-    assert.ok(embedded !== null, 'the page carries its resource');
-    const resource = JSON.parse(embedded[1] ?? '');
-    assert.equal(resource.en['key.clear'], 'Clear');
-    assert.equal(resource['zh-CN']['key.clear'], '清除');
+    const en = JSON.stringify(english);
+    assert.equal(english.format, 'divkit');
+    assert.match(en, /DeepSeek API key/);
+    assert.match(en, /"text":"Save"/);
+    assert.doesNotMatch(en, /__NODE__/);
 
-    // The shell passes the reader's language with its request; both the text and the attributes the
-    // markup carries are drawn in it before the page is sent.
-    const chinese = accepted<string>(await caller.call('search.ui', { language: 'zh-CN' }));
-    assert.match(chinese, /<html lang="zh-CN">/);
-    assert.match(chinese, /<title data-text-key="title">联网搜索 · node_agent<\/title>/);
-    assert.match(chinese, /data-text-key="key\.save">保存</);
-    assert.match(chinese, /data-text-key="key\.clear">清除</);
-    assert.match(
-      chinese,
-      /placeholder="DeepSeek API 密钥" data-text-placeholder-key="key\.placeholder"/,
+    const chinese = accepted<{ format: string; json: Record<string, unknown> }>(
+      await caller.call('search.ui', { language: 'zh-CN' }),
     );
-    assert.match(chinese, /aria-label="DeepSeek API 密钥" data-text-label-key="key\.placeholder"/);
-    assert.equal(
-      chinese.includes('>Save<'),
-      false,
-      'no English is left on a page drawn in Chinese',
-    );
+    const zh = JSON.stringify(chinese);
+    assert.match(zh, /联网搜索/);
+    assert.match(zh, /"text":"保存"/);
+    assert.match(zh, /"text":"清除"/);
+    assert.match(zh, /DeepSeek API 密钥/);
+    assert.equal(zh.includes('"text":"Save"'), false, 'no English is left in a Chinese card');
   });
 });
 

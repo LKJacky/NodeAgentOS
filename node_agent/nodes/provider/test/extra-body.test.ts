@@ -323,25 +323,16 @@ test('the fields the provider writes itself cannot be set from extra_body', asyn
   );
 });
 
-test('the page keeps the JSON box behind a folded advanced section', async () => {
-  const page = await run<string>(
+test('the DivKit page gives the extra request body its own field', async () => {
+  const page = await run<{ format: string; json: unknown }>(
     new ProviderNode(context(async () => new Response('{}'))),
     'ui',
     {},
   );
-  const section = /<details id="provider-advanced"[^>]*>([\s\S]*?)<\/details>/.exec(page);
-  assert.ok(section, 'the page has an advanced section');
-  assert.doesNotMatch(
-    section[0],
-    /\sopen[\s>]/,
-    'and it starts folded: the five everyday fields come first',
-  );
-  assert.match(
-    section[1] ?? '',
-    /id="provider-extra-body"/,
-    'the extra body lives inside the fold',
-  );
-  assert.match(page, /form\.advanced/, 'with a sentence of its own');
+  assert.equal(page.format, 'divkit');
+  const text = JSON.stringify(page);
+  assert.match(text, /extra_body/, 'the extra body has a variable');
+  assert.match(text, /Extra request body \(JSON\)/, 'and a label of its own');
 });
 
 test('a protocol with no chat-completions body refuses extra_body instead of dropping it', async () => {

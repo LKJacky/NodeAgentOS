@@ -38,7 +38,7 @@
     "node": ">=23.6"
   },
   "dependencies": {
-    "@node-agent/provider": "^0.1.12",
+    "@node-agent/provider": "^0.1.13",
     "@node-agent/sdk": "^0.1.1",
     "markdown-it": "^14.1.0",
     "re2js": "^2.10.0"
@@ -230,6 +230,10 @@
           "allowAskUser": {
             "type": "boolean",
             "description": "whether the model is offered ask_user: off, a turn that has to ask a person gets the tool’s refusal instead of a question"
+          },
+          "allow_node": {
+            "type": "boolean",
+            "description": "whether the model is offered NODE_TOOLS (list_nodes, list_node_tools, run_on_node): off, they are not offered and calls are refused"
           },
           "reset": {
             "type": "boolean",

@@ -1,5 +1,5 @@
 # The one image both deployment modes run: bus, history, agent, system, the default nodes
-# (provider, webui, notes, todo, timer, search, init) and the Web UI.
+# (provider, webui, notes, files, todo, timer, search, introduce, api-server, nodes) and the Web UI.
 #
 #     docker compose -f deploy/docker-compose.yml up -d --build              # this machine only
 #     docker compose -f deploy/docker-compose.yml --profile public up -d     # plus Caddy and TLS

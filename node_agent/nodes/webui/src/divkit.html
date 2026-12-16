@@ -1,0 +1,200 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="/webui/divkit/client.css" />
+    <style>
+      html, body { margin: 0; min-height: 100%; background: transparent; }
+      body {
+        /* Match the webui shell: a panel iframe must look like part of the same page. */
+        font: 14px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      #root { min-height: 100vh; }
+      #divkit-error {
+        position: fixed; left: 12px; right: 12px; top: 12px; z-index: 10;
+        padding: 10px 12px; border-radius: 10px;
+        background: #fef2f2; color: #991b1b; border: 1px solid #fecaca;
+        font-family: inherit; font-size: 13px; line-height: 1.45;
+        white-space: pre-wrap;
+      }
+      #divkit-error[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="divkit-error" hidden></div>
+    <div id="root"></div>
+    <script id="node-agent-divkit-boot" type="application/json">__NODE_AGENT_DIVKIT_BOOT__</script>
+    <script src="/webui/divkit/client.js"></script>
+    <script>
+      (function () {
+        // Chromium reports a completed ResizeObserver cycle as a window error when a callback
+        // changes layout. DivKit's own measurements are deferred (SafeSizeProvider below); keep
+        // this narrow guard for layout observers inside components that resize themselves.
+        window.addEventListener('error', function (event) {
+          if (typeof event.message === 'string' &&
+              (event.message.indexOf('ResizeObserver loop') === 0 ||
+               event.message.indexOf('ResizeObserver loop limit exceeded') === 0)) {
+            event.preventDefault();
+          }
+        });
+
+        const boot = JSON.parse(document.getElementById('node-agent-divkit-boot').textContent);
+        const target = document.getElementById('root');
+        const errorBox = document.getElementById('divkit-error');
+        let instance = null;
+
+        // DivKit's built-in size_provider updates its layout variable inside the ResizeObserver
+        // callback. Changing the card's column count there changes its height again and Chrome
+        // reports “ResizeObserver loop completed with undelivered notifications”. Defer the
+        // measurement by one frame so layout mutations happen after the observer callback.
+        class SafeSizeProvider {
+          constructor(params) {
+            this.widthVariableName = params && params.width_variable_name;
+            this.heightVariableName = params && params.height_variable_name;
+            this.frame = 0;
+            this.last = {};
+          }
+          setVariable(name, value) {
+            if (!name || !this.context) return false;
+            const variable = this.context.variables.get(name);
+            if (!variable || variable.getType() !== 'integer') return false;
+            const rounded = Math.round(value);
+            if (this.last[name] === rounded) return false;
+            this.last[name] = rounded;
+            variable.setValue(rounded);
+            return true;
+          }
+          recalc() {
+            if (!this.node || !this.context) return;
+            const box = this.node.getBoundingClientRect();
+            this.setVariable(this.widthVariableName, box.width);
+            this.setVariable(this.heightVariableName, box.height);
+          }
+          schedule() {
+            if (this.frame) return;
+            this.frame = requestAnimationFrame(() => {
+              this.frame = 0;
+              this.recalc();
+            });
+          }
+          mountView(node, context) {
+            this.node = node;
+            this.context = context;
+            this.last = {};
+            if (typeof ResizeObserver !== 'undefined') {
+              this.observer = new ResizeObserver(() => this.schedule());
+              this.observer.observe(node);
+            }
+            this.schedule();
+          }
+          unmountView() {
+            if (this.frame) cancelAnimationFrame(this.frame);
+            this.frame = 0;
+            if (this.observer) this.observer.disconnect();
+            this.observer = undefined;
+            this.node = undefined;
+            this.context = undefined;
+          }
+        }
+
+        function showError(message) {
+          errorBox.textContent = message;
+          errorBox.hidden = false;
+        }
+
+        function clearError() {
+          errorBox.hidden = true;
+          errorBox.textContent = '';
+        }
+
+        function isDivKit(value) {
+          return value !== null && typeof value === 'object' && value.format === 'divkit'
+            && value.json !== null && typeof value.json === 'object';
+        }
+
+        async function call(tool, args) {
+          const response = await fetch('/call', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ tool, args: args || {} }),
+          });
+          const answer = await response.json();
+          if (!answer || answer.ok !== true) throw new Error((answer && answer.error) || 'node call failed');
+          return answer.value;
+        }
+
+        function applyUi(value) {
+          if (!isDivKit(value)) {
+            throw new Error('node ui did not return a DivKit card');
+          }
+          // Render a fresh instance for every card. DivKit's `setData` keeps the old variable
+          // values, so a card that returns an emptied field (the saved API key) or a different
+          // provider's form would keep showing what the previous card held. Destroying and
+          // rendering again starts from the new card's variable defaults.
+          if (instance !== null) {
+            instance.$destroy();
+            instance = null;
+          }
+          const extensions = new Map([['size_provider', SafeSizeProvider]]);
+          instance = window.Ya.DivKit.render({
+            id: 'divkit-panel-' + boot.node,
+            target,
+            json: value.json,
+            extensions,
+            theme: value.theme || boot.theme || 'system',
+            onCustomAction: handleCustomAction,
+            onError: function (details) {
+              const error = details && details.error;
+              if (error && error.level === 'error') showError(error.message || String(error));
+            },
+          });
+        }
+
+        async function refreshUi() {
+          const value = await call(boot.node + '.ui', boot.uiArgs || {});
+          applyUi(value);
+        }
+
+        async function handleCustomAction(action) {
+          const payload = action && action.payload;
+          if (!payload || typeof payload !== 'object') {
+            showError('DivKit custom action has no payload');
+            return;
+          }
+          let tool = typeof payload.tool === 'string' ? payload.tool : null;
+          if (tool === null && typeof payload.cap === 'string') tool = boot.node + '.' + payload.cap;
+          if (tool === null) {
+            showError('DivKit custom action payload needs `tool` or `cap`');
+            return;
+          }
+          try {
+            clearError();
+            // Keep the visit's arguments (language, ...) on every action; a node's form action
+            // carries only the values it changed.
+            const actionArgs =
+              payload.args && typeof payload.args === 'object' ? payload.args : {};
+            const value = await call(tool, { ...(boot.uiArgs || {}), ...actionArgs });
+            if (isDivKit(value)) {
+              applyUi(value);
+            } else if (payload.refresh !== false) {
+              await refreshUi();
+            }
+          } catch (error) {
+            showError(error instanceof Error ? error.message : String(error));
+          }
+        }
+
+        window.addEventListener('error', function (event) {
+          showError(event.message || 'DivKit panel error');
+        });
+
+        try {
+          applyUi({ format: 'divkit', json: boot.json, theme: boot.theme });
+        } catch (error) {
+          showError(error instanceof Error ? error.message : String(error));
+        }
+      })();
+    </script>
+  </body>
+</html>

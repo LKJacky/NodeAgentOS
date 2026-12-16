@@ -21,11 +21,11 @@
 // request - and it is forgotten as soon as the stream ends, fails or is cancelled.
 import { connection } from './providers/connection.js';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import {
   Node,
   loadResource,
-  paintPage,
+  pageLanguage,
+  resourceTexts,
   type NodeContext,
   type NodeHandlers,
   type Resource,
@@ -42,6 +42,15 @@ import type {
   ToolSpec,
 } from './core.js';
 import { resolveUpstream, upstreamChoices } from './providers/ai-upstream.js';
+import {
+  blankForm,
+  configFromForm,
+  formFromArgs,
+  formFromProvider,
+  providerPanel,
+  type ProviderForm,
+  type ProviderNotice,
+} from './ui.js';
 import {
   buildProvider,
   sdkRow,
@@ -60,13 +69,25 @@ export type ProviderState = { providers: InstalledProvider[]; persistent: boolea
 
 const PANEL = 'ui';
 
-const PAGE = readFileSync(new URL('./ui.html', import.meta.url), 'utf8').replace(
-  '"__AI_UPSTREAMS__"',
-  () => JSON.stringify(upstreamChoices),
-);
-
 /** The page's words, read from beside the compiled JS (`npm run build` copies src/i18n there). */
 const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
+const RESOURCE_TEXTS = resourceTexts(RESOURCE);
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorText(
+  key: string,
+  language: string,
+  params?: Record<string, string | number>,
+): string {
+  return RESOURCE_TEXTS[key]?.get(language, params) ?? key;
+}
+
+function protocolLabel(id: unknown): string {
+  return upstreamChoices.find((choice) => choice.id === id)?.label ?? String(id ?? '');
+}
 
 let mutation: Promise<void> = Promise.resolve();
 
@@ -400,11 +421,96 @@ export class ProviderNode extends Node {
       start_stream: (args) => manager.startStream(args),
       stream_ready: (args) => manager.streamReady(args),
       cancel_stream: (args) => manager.cancelStream(args),
-      // The registered bus name, not the package id: the page calls back with it.
-      // `paintPage` writes the page's words in the language this visit asked for, and leaves the
-      // markers the browser half redraws when the user switches language.
-      [PANEL]: (args) =>
-        paintPage(PAGE, RESOURCE, args).replace('"__NODE__"', () => JSON.stringify(ctx.nodeId)),
+      // The page is a DivKit card. Its actions come back through this same capability, so a save,
+      // a connection test and a reset all answer with an updated card (and keep the visit's
+      // language, which the webui wrapper merges into every action).
+      [PANEL]: async (args) => {
+        const language = pageLanguage(args);
+        const say = (key: string, params?: Record<string, string | number>) =>
+          errorText(key, language, params);
+        let state = await manager.list({});
+        let selected = '';
+        let form: ProviderForm;
+        let notice: ProviderNotice = null;
+        const action = typeof args.action === 'string' ? args.action : '';
+
+        if (action === 'save') {
+          form = formFromArgs(args);
+          const built = configFromForm(form);
+          if (!built.ok) {
+            notice = { kind: 'bad', text: say(`error.${built.error}`) };
+            selected = form.name;
+          } else {
+            try {
+              state = await manager.mutate('save', { name: built.name, config: built.config });
+              selected = built.name;
+              form = formFromProvider(state.providers.find((item) => item.name === selected));
+              notice = { kind: 'ok', text: say('status.saved', { name: selected }) };
+            } catch (error) {
+              notice = { kind: 'bad', text: messageOf(error) };
+              selected = form.name;
+            }
+          }
+        } else if (action === 'test') {
+          form = formFromArgs(args);
+          selected = form.name;
+          const built = configFromForm(form);
+          if (!built.ok) {
+            notice = { kind: 'bad', text: say(`error.${built.error}`) };
+          } else {
+            try {
+              const result = await manager.connection({
+                mode: 'test',
+                discover: true,
+                name: built.name,
+                config: built.config,
+              });
+              if ('protocol' in result && result.ok) {
+                notice = {
+                  kind: 'ok',
+                  text: say('test.success', { protocol: protocolLabel(result.protocol) }),
+                };
+              } else {
+                const reason = 'reason' in result ? result.reason : 'failed';
+                const status =
+                  'status' in result && result.status ? ` (HTTP ${result.status})` : '';
+                notice = {
+                  kind: 'bad',
+                  text: say(`test.${reason || 'failed'}`) + status,
+                };
+              }
+            } catch (error) {
+              notice = { kind: 'bad', text: messageOf(error) };
+            }
+          }
+        } else if (action === 'delete') {
+          form = formFromArgs(args);
+          const target = form.name.trim();
+          try {
+            state = await manager.mutate('delete', { name: target });
+            selected = state.providers[0]?.name ?? '';
+            form = formFromProvider(state.providers.find((item) => item.name === selected));
+            notice = { kind: 'ok', text: say('status.deleted', { name: target }) };
+          } catch (error) {
+            notice = { kind: 'bad', text: messageOf(error) };
+            selected = target;
+          }
+        } else if (action === 'select') {
+          const wanted = typeof args.provider === 'string' ? args.provider : '';
+          const chosen = state.providers.find((item) => item.name === wanted) ?? state.providers[0];
+          form = formFromProvider(chosen);
+          selected = chosen?.name ?? '';
+        } else if (action === 'new') {
+          form = blankForm();
+        } else {
+          const wanted = typeof args.provider === 'string' ? args.provider : '';
+          const chosen = state.providers.find((item) => item.name === wanted) ?? state.providers[0];
+          form = formFromProvider(chosen);
+          selected = chosen?.name ?? '';
+        }
+
+        return providerPanel({ state, form, selected, notice, language, texts: RESOURCE_TEXTS });
+      },
     };
   }
 }

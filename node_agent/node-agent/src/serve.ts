@@ -25,6 +25,7 @@ import { createServer } from 'node:net';
 import { privateNodeToken } from './bus/index.js';
 import { RuntimeClient, RuntimeServer, UsageError, busArgsOrExit, busUsage } from './index.js';
 import { LocalRuntime } from './local.js';
+import { callNode } from './call_node.js';
 import { startMultiUserProxy, type ProxyMultiUserOptions } from './proxy_multi_user.js';
 import { startProxy } from './proxy.js';
 import type { ProxyHandle, ProxyOptions } from './proxy.js';
@@ -112,7 +113,7 @@ const INTRODUCE = 'node-agent-introduce';
 const API_SERVER = 'node-agent-api-server';
 
 const DEFAULT_NODES =
-  '@node-agent/provider,node-agent-api-server,node-agent-notes,node-agent-files,node-agent-todo,node-agent-timer,node-agent-search,node-agent-introduce';
+  '@node-agent/provider,node-agent-api-server,node-agent-notes,node-agent-files,node-agent-todo,node-agent-timer,node-agent-search,node-agent-introduce,node-agent-nodes';
 
 interface NodeSpec {
   module: string;
@@ -276,6 +277,13 @@ async function main(): Promise<void> {
         NODE_AGENT_API_PORT: String(apiPort ?? 0),
         ...(proxy === undefined ? {} : { NODE_AGENT_API_URL: proxy.url }),
       };
+    } else if (name === 'node-agent-nodes' || name === 'nodes') {
+      // `nodes` starts history projects and must ask the runtime to connect the caller's user
+      // table to each child it starts. The service token stays inside this process's children.
+      return {
+        NODE_AGENT_RUNTIME_URL: address.url,
+        NODE_AGENT_RUNTIME_SERVICE_TOKEN: runtimeToken,
+      };
     } else {
       return {};
     }
@@ -345,9 +353,11 @@ async function main(): Promise<void> {
 
     // 2. Nodes: names only. LocalRuntime discovers the package root, whether it is bundled,
     // a workspace sibling, or a version the runtime installed for a user.
+    let nodesName: string | undefined;
     for (const ref of refs) {
       const handle = await runtime.launchNode(ref, { env: nodeEnv(ref) });
       names.push(handle.name);
+      if (ref === 'node-agent-nodes' || handle.name === 'nodes') nodesName = handle.name;
     }
 
     // 3. The deployment user exists only after the shared nodes do.
@@ -356,6 +366,19 @@ async function main(): Promise<void> {
     // 4. Then grant that user every node this process started. The page node's setup is the page's
     // to run; a stack that is never visited stays uninitialized and says so on its page.
     for (const name of names) await runtime.connect(userId, name);
+
+    // 5. Let `nodes` restore the project nodes it left marked running before the restart. This is
+    // a request over the bus, not a runtime protocol change: the node's own list-nodes path does
+    // the comparison with runtime sessions and relaunches what is gone.
+    if (nodesName !== undefined) {
+      try {
+        await callNode(bus, userTenant, nodesName, 'list-nodes', {}, 30_000);
+      } catch (error) {
+        console.warn(
+          `nodes: startup recovery failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
   } catch (e: unknown) {
     await runtime.stopBus().catch(() => undefined);
     await runtimeApi.stop();

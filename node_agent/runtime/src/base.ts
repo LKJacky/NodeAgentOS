@@ -104,7 +104,7 @@ export interface Runtime {
   /** Stop one shared node. Idempotent. */
   stopNode(node: string): Promise<void>;
   /** Compose: ensure the bus and node, then connect that user to the node. */
-  connect(user: string, node: string, options?: NodeOptions): Promise<NodeHandle>;
+  connect(user: string, node: string): Promise<NodeHandle>;
   /** Compose: remove the user's access. The shared node and bus stay up. */
   disconnect(user: string, node: string): Promise<void>;
   /** One user's table, or every user's table when no user is named. */

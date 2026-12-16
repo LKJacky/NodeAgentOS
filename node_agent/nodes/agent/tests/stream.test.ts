@@ -390,6 +390,58 @@ test('a sub-agent streams on its own topic, under its own name', async () => {
   }
 });
 
+test('malformed tool arguments are normalized before they are stored', async () => {
+  class BadToolThenAnswer implements Provider {
+    readonly requests: ChatRequest[] = [];
+
+    async chat(): Promise<ChatReply> {
+      return { content: 'not streamed', previous_response_id: null };
+    }
+
+    async *stream(request: ChatRequest): AsyncGenerator<StreamEvent> {
+      this.requests.push(request);
+      if (this.requests.length === 1) {
+        yield {
+          type: 'tool_call',
+          index: 0,
+          id: 'bad',
+          name: 'run_on_node',
+          arguments: '{"node": computer, "tool": "shell"}',
+        };
+        yield { type: 'end', previous_response_id: null };
+        return;
+      }
+      yield { type: 'content', text: 'recovered' };
+      yield { type: 'end', previous_response_id: null };
+    }
+  }
+
+  const provider = new BadToolThenAnswer();
+  const agent = await startAgent({ net: new FakeNet(), provider });
+  try {
+    await agent.call('chat', { msg: { role: 'user', content: 'go' } });
+    const lines = commits(agent.net).flat() as Array<{
+      role?: string;
+      content?: string | null;
+      tool_call_id?: string;
+      tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }>;
+    }>;
+    const assistant = lines.find(
+      (line) => line.role === 'assistant' && line.tool_calls !== undefined,
+    );
+    assert.equal(assistant?.tool_calls?.[0]?.function.arguments, '{}');
+    const result = lines.find((line) => line.role === 'tool' && line.tool_call_id === 'bad');
+    assert.match(String(result?.content), /arguments are not valid JSON/);
+    assert.equal(provider.requests.length, 2);
+    const replay = provider.requests[1]?.messages.find(
+      (message) => message.role === 'assistant' && message.tool_calls !== undefined,
+    );
+    assert.equal(replay?.tool_calls?.[0]?.function.arguments, '{}');
+  } finally {
+    await agent.stop();
+  }
+});
+
 test('a round that streams no news publishes no stream at all', async () => {
   const provider = new ScriptedStream([{ type: 'end', previous_response_id: null }]);
   const agent = await startAgent({ net: new FakeNet(), provider });
