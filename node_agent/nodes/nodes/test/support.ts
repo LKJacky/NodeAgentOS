@@ -4,6 +4,9 @@
 // child processes are detached. A test kills any process it started explicitly, or its throwaway
 // process group would outlive the test.
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   NodeHost,
@@ -13,7 +16,9 @@ import {
   type ToolArgs,
 } from '@node-agent/sdk';
 import { Bus } from 'node-agent-bus';
+import { RuntimeServer } from '@node-agent/runtime';
 import { HistoryNode as HistoryNodeClass } from 'node-agent-history';
+import { LocalRuntime } from '../../../node-agent/src/local.ts';
 import NodesNode from '../src/index.ts';
 import type { HistoryCall } from '../src/vfs.ts';
 
@@ -23,6 +28,8 @@ export const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 export const token = 'nodes-test-token';
 /** The runtime supervisor's credential: the only connection the bus lets change a user table. */
 export const control = 'nodes-test-control';
+/** The HTTP runtime credential nodes uses to ask the local runtime to start a project process. */
+export const runtimeToken = 'nodes-runtime-test-token';
 
 /** A tenant name no other test shares, so one test's processes cannot answer another's question. */
 export function tenant(): string {
@@ -69,6 +76,27 @@ export function withEnv(
       else process.env[name] = value;
     }
   });
+}
+
+/** A local runtime that owns `bus` and serves the HTTP runtime API `run-node` calls. */
+export async function withRuntime(
+  t: { after: (fn: () => void | Promise<void>) => void },
+  bus: Bus,
+): Promise<{ runtime: LocalRuntime; url: string }> {
+  const home = await mkdtemp(join(tmpdir(), 'nodes-runtime-test-'));
+  const runtime = new LocalRuntime({ home, bus });
+  const server = new RuntimeServer({ runtime, token: runtimeToken });
+  const address = await server.start();
+  withEnv(t, {
+    NODE_AGENT_RUNTIME_URL: address.url,
+    NODE_AGENT_RUNTIME_SERVICE_TOKEN: runtimeToken,
+  });
+  t.after(async () => {
+    await server.stop();
+    await runtime.stopAll();
+    await rm(home, { recursive: true, force: true });
+  });
+  return { runtime, url: address.url };
 }
 
 /** The package mounted the way the store mounts it: package.json is the manifest, the SDK host makes

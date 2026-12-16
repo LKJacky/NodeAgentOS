@@ -7,6 +7,14 @@ import { registerHooks } from 'node:module';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    // The local runtime's source imports the workspace bus/runtime by their package-relative
+    // names; point those at the source files when a test imports local.ts directly.
+    if (context.parentURL?.endsWith('/node-agent/src/local.ts')) {
+      if (specifier === './bus/index.js')
+        return nextResolve('../../bus/src/index.ts', context);
+      if (specifier === './runtime/index.js')
+        return nextResolve('../../runtime/src/index.ts', context);
+    }
     try {
       return nextResolve(specifier, context);
     } catch (error) {

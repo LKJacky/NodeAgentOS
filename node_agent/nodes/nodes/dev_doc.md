@@ -56,7 +56,7 @@ Every capability, as the bus dispatches it (a project is a directory in history,
 | `nodes.files-tree` | `{path?}` | JSON entries for the page's tree |
 | `nodes.files-read` | `{path}` | JSON preview: `{ok, kind: text\|image, …}`, or a refusal |
 | `nodes.files-write` | `{path, content, expectedRevision?}` | JSON with the new revision; a stale revision is refused |
-| `nodes.run-node` | `{path, args?, name?, yield_ms?, timeout_ms?, max_output?}` | the session line and the first output, or the exit line |
+| `nodes.run-node` | `{path, args?, name?, yield_ms?, timeout_ms?, max_output?}` | the session line and the first output, or the exit line; the project is started through the SDK in a permission sandbox limited to the throwaway project directory |
 | `nodes.list-nodes` | `{}` | JSON: `[{node_name, status, entry}]`, running first |
 | `nodes.kill-node` | `{name?, session_id?, signal?}` | which process was stopped |
 | `nodes.read-dev-doc` | `{}` | this document |

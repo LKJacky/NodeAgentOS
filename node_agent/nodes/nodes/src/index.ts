@@ -2,17 +2,16 @@
 //
 // This node does not inherit the shell: it has no host filesystem abilities, no raw `exec`, no
 // publishing capability and no shell sessions. `read` / `write` / `edit` / `list` / `glob` / `grep` and
-// the page's `files-*` all go through `VirtualFiles` (one history unit per file). `run-node`
-// materialises one project to a throwaway directory and starts its entry; `list-nodes` / `kill-node`
-// are the only process controls, reading the run registry in history.
+// the page's `files-*` all go through `VirtualFiles` (one history unit per file). `run-node` asks
+// the runtime to materialise one project into a throwaway directory and start its SDK node package
+// in a permission sandbox: filesystem access is limited to that directory, and child processes,
+// workers, addons and FFI are denied. `list-nodes` / `kill-node` are the only process controls,
+// reading the run registry in history.
 //
 // The SDK host makes one node per invocation. Nothing is kept on the instance or in a process-level
-// map: a started process is detached, and its pid, session, project and timeout live in the
-// `state/runs` history unit. Every capability reads that unit when it needs to list or stop a run.
-import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, openSync, readFileSync, rmSync } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+// map: a started process is detached by the runtime, and its session, project and timeout live in
+// the `state/runs` history unit. Every capability reads that unit when it needs to list or stop a run.
+import { readFileSync, rmSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { RuntimeClient } from '@node-agent/runtime';
@@ -90,6 +89,8 @@ const RUNS_UNIT = 'state/runs';
 /** How long connect waits for a freshly started child to register before reporting the miss. */
 const RUNTIME_CONNECT_WAIT_MS = 3_000;
 const RUNTIME_CONNECT_RETRY_MS = 100;
+/** How often a running project's runtime-written exit file is checked. */
+const PROCESS_POLL_MS = 25;
 /** What a started process is, in one clause: it joins the bus with the shared credential. */
 const IDENTITY = 'as a shared node';
 
@@ -101,7 +102,6 @@ type RunRecord = {
   name: string;
   path: string;
   args: string[];
-  pid: number;
   root: string;
   startedAt: number;
   timeoutAt: number | null;
@@ -117,32 +117,36 @@ function projectOf(path: string): string {
   return path.split('/')[0] ?? '';
 }
 
-/** Is the pid still a live process? The pid is the only handle a later invocation has. */
-function isAlive(pid: number): boolean {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+type ExitOutcome = {
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  stopped: boolean;
+};
+
+/** The runtime writes the child's exit outcome beside its log; it owns the process, so this is the
+ *  only status nodes needs to read. */
+function readExitOutcome(root: string): ExitOutcome | null {
+  if (root === '') return null;
   try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
+    const raw = readFileSync(join(root, '.exit.json'), 'utf8');
+    if (raw.trim() === '') return null;
+    const value = JSON.parse(raw) as { exitCode?: unknown; signal?: unknown; stopped?: unknown };
+    return {
+      exitCode: typeof value.exitCode === 'number' ? value.exitCode : null,
+      signal: typeof value.signal === 'string' ? (value.signal as NodeJS.Signals) : null,
+      stopped: value.stopped === true,
+    };
+  } catch {
+    return null;
   }
 }
 
-/** Signal the detached process group started by `spawn(..., {detached: true})`, falling back to the
- *  pid itself when the group is already gone. */
-function signalPid(pid: number, signal: NodeJS.Signals): void {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return;
-  try {
-    process.kill(-pid, signal);
-    return;
-  } catch {
-    // Not a group leader any more (or the group is gone); try the pid directly.
-  }
-  try {
-    process.kill(pid, signal);
-  } catch {
-    // already gone
-  }
+function finishedStatus(outcome: ExitOutcome): RunStatus {
+  return outcome.stopped || outcome.signal !== null
+    ? 'killed'
+    : outcome.exitCode === 0
+      ? 'exited'
+      : 'failed';
 }
 
 function removeRoot(root: string): void {
@@ -160,7 +164,6 @@ function parseRun(value: unknown): RunRecord | null {
   const session = typeof object.session === 'string' ? object.session : '';
   const name = typeof object.name === 'string' ? object.name : '';
   const path = typeof object.path === 'string' ? object.path : '';
-  const pid = typeof object.pid === 'number' && Number.isSafeInteger(object.pid) ? object.pid : 0;
   const startedAt = typeof object.startedAt === 'number' ? object.startedAt : 0;
   if (session === '' || name === '' || path === '' || startedAt <= 0) return null;
   const status = RUN_STATUSES.includes(object.status as RunStatus)
@@ -171,7 +174,6 @@ function parseRun(value: unknown): RunRecord | null {
     name,
     path,
     args: Array.isArray(object.args) ? object.args.map((arg) => String(arg)) : [],
-    pid,
     root: typeof object.root === 'string' ? object.root : '',
     startedAt,
     timeoutAt: typeof object.timeoutAt === 'number' ? object.timeoutAt : null,
@@ -305,7 +307,7 @@ class NodesRunner {
       case 'run-node':
         return this.runNode(ctx.tenantId, args);
       case 'list-nodes':
-        return this.listRuns();
+        return this.listRuns(ctx.tenantId);
       case 'kill-node':
         return this.killNode(ctx.tenantId, args);
       case 'read-dev-doc':
@@ -420,7 +422,7 @@ class NodesRunner {
     let doc = '';
     if (tab === 'nodes') {
       try {
-        const raw = JSON.parse(await this.listRuns()) as unknown;
+        const raw = JSON.parse(await this.listRuns(ctx.tenantId)) as unknown;
         if (Array.isArray(raw)) {
           projects = raw.flatMap((row) => {
             if (row === null || typeof row !== 'object') return [];
@@ -510,20 +512,6 @@ class NodesRunner {
     });
   }
 
-  /** The bus address and credential a node started here joins with. It reuses the credential this
-   *  `nodes` node was started with rather than minting a private token: in the normal stack that is
-   *  the shared bus token, so the child registers as a shared node and can use shared services such
-   *  as `history` for persistence. `runNode` still passes the caller's tenant in
-   *  `NODE_AGENT_TENANT`, so the child's calls are made in that user's space. */
-  private busOf(): { url: string; token: string } {
-    const url = (process.env.NODE_AGENT_BUS_URL ?? '').trim();
-    const credential = (process.env.NODE_AGENT_TOKEN ?? '').trim();
-    if (url === '' || credential === '') {
-      throw new Error('run-node needs this nodes node to be joined to a bus');
-    }
-    return { url, token: credential };
-  }
-
   /** Read the run registry unit. The whole table is one history unit, updated with its revision so
    *  two stateless invocations cannot silently overwrite one another. */
   private async readRuns(): Promise<{ revision: number; runs: RunRecord[] }> {
@@ -550,28 +538,56 @@ class NodesRunner {
     throw new Error('could not save the run registry');
   }
 
-  /** Reconcile persisted runs with the OS: expired runs are stopped, and a vanished pid becomes a
-   *  terminal record instead of claiming to run forever. */
+  /** Reconcile persisted runs with the runtime: expired runs are stopped through the runtime, and
+   *  a runtime-written exit outcome becomes a terminal record. */
   private async reconcileRuns(): Promise<RunRecord[]> {
+    const state = await this.readRuns();
+    const outcomes = new Map<string, ExitOutcome>();
+    const expired: RunRecord[] = [];
+    for (const run of state.runs) {
+      if (run.status !== 'running') continue;
+      const outcome = readExitOutcome(run.root);
+      if (outcome !== null) {
+        // A runtime-initiated stop is what a stack restart looks like; keep the run desired and
+        // let restoreRuns start it again if the runtime no longer has it. A timeout that elapsed
+        // while the stack was down still wins over that restore.
+        if (!outcome.stopped) outcomes.set(run.session, outcome);
+        else if (run.timeoutAt !== null && Date.now() >= run.timeoutAt) expired.push(run);
+        continue;
+      }
+      if (run.timeoutAt !== null && Date.now() >= run.timeoutAt) expired.push(run);
+    }
+    if (outcomes.size === 0 && expired.length === 0) return state.runs;
+    const client = this.runtimeClient();
+    for (const run of expired) {
+      if (client === null) continue;
+      try {
+        await client.stopNode(run.name);
+      } catch {
+        // The runtime may already be gone; the timeout record still stands.
+      }
+    }
+    const expiredSessions = new Set(expired.map((run) => run.session));
     return await this.updateRuns((runs) => {
       let changed = false;
       const next = runs.map((run) => {
         if (run.status !== 'running') return run;
-        if (run.timeoutAt !== null && Date.now() >= run.timeoutAt) {
-          if (isAlive(run.pid)) {
-            signalPid(run.pid, 'SIGTERM');
-            signalPid(run.pid, 'SIGKILL');
-          }
+        if (expiredSessions.has(run.session)) {
           removeRoot(run.root);
           changed = true;
-          return { ...run, status: 'timeout' as const, root: '' };
+          return { ...run, status: 'timeout' as const, exitCode: null, signal: null, root: '' };
         }
-        if (!isAlive(run.pid)) {
-          removeRoot(run.root);
-          changed = true;
-          return { ...run, status: 'exited' as const, root: '' };
-        }
-        return run;
+        const outcome = outcomes.get(run.session);
+        if (outcome === undefined) return run;
+        removeRoot(run.root);
+        changed = true;
+        return {
+          ...run,
+          status: finishedStatus(outcome),
+          exitCode: outcome.exitCode,
+          signal: outcome.signal,
+          root: '',
+        };
       });
       return changed ? next : runs;
     });
@@ -629,10 +645,9 @@ class NodesRunner {
     }
   }
 
-  /** Materialise the project and start its entry. No build step: run-node runs what history holds.
-   *
-   *  The child joins with this node's shared bus credential and answers in `tenant` - the user whose
-   *  call started it. */
+  /** Ask the runtime to materialise the project and start its SDK node package. No build step:
+   *  run-node runs what history holds. The runtime owns the sandboxed child process and injects
+   *  the bus credential; this node keeps the session line and the run registry in history. */
   private async runNode(tenant: string, args: ToolArgs): Promise<string> {
     const path = pathParts(text(args.path)).join('/');
     const parts = pathParts(path);
@@ -640,59 +655,25 @@ class NodesRunner {
       throw new Error('run-node path wants a file inside a project, e.g. hello/src/index.ts');
     const project = parts[0] ?? '';
     const entryRel = parts.slice(1).join('/');
+    if (extname(entryRel).toLowerCase() === '.py')
+      throw new Error(
+        'run-node sandbox only supports Node entries (.js, .mjs, .ts); Python projects cannot be sandboxed',
+      );
+    if (!/\.(?:js|mjs|cjs|ts|mts|cts)$/i.test(entryRel))
+      throw new Error('run-node sandbox only supports Node entries (.js, .mjs, .ts): ' + entryRel);
     const name = text(args.name).trim() || project;
     const extra = Array.isArray(args.args) ? args.args.map((arg) => String(arg)) : [];
     const yieldMs = Math.min(count(args.yield_ms) ?? DEFAULT_YIELD_MS, MAX_YIELD_MS);
     const maxOutput = count(args.max_output) ?? MAX_OUTPUT;
     const timeoutMs = count(args.timeout_ms) ?? 0;
-    const bus = this.busOf();
+    const client = this.runtimeClient();
+    if (client === null) throw new Error('run-node needs the runtime (NODE_AGENT_RUNTIME_URL)');
     await this.reconcileRuns();
 
-    const root = await mkdtemp(join(tmpdir(), 'nodes-run-'));
-    const cwd = join(root, project);
-    try {
-      await this.files.materialize(project, cwd);
-    } catch (error) {
-      removeRoot(root);
-      throw error;
-    }
-    const entry = join(cwd, entryRel);
-    const python = extname(entry).toLowerCase() === '.py';
-    const command = python ? process.env.NODE_AGENT_PYTHON?.trim() || 'python3' : process.execPath;
-    const logPath = join(root, 'output.log');
-    let logFd: number;
-    try {
-      logFd = openSync(logPath, 'a');
-    } catch (error) {
-      removeRoot(root);
-      throw error;
-    }
-    let child: ChildProcess;
-    try {
-      child = spawn(command, [entry, ...extra], {
-        cwd,
-        env: {
-          PATH: process.env.PATH ?? '',
-          HOME: process.env.HOME ?? '',
-          TMPDIR: process.env.TMPDIR ?? tmpdir(),
-          NODE_AGENT_BUS_URL: bus.url,
-          NODE_AGENT_TOKEN: bus.token,
-          // The tenant the node answers in: without it the SDK's runner falls back to `default`, and
-          // the node's own outbound calls would land outside the space that started it.
-          NODE_AGENT_TENANT: tenant,
-          NODE_AGENT_NODE_NAME: name,
-          PYTHONUNBUFFERED: '1',
-        },
-        detached: true,
-        stdio: ['ignore', logFd, logFd],
-      });
-    } catch (error) {
-      closeSync(logFd);
-      removeRoot(root);
-      throw error;
-    }
-    closeSync(logFd);
-    child.unref();
+    const url = `nodes://${encodeURIComponent(tenant)}/${encodeURIComponent(project)}`;
+    const handle = await client.launchNode(name, { dir: url, name, args: extra });
+    const root = handle.dir;
+    if (root === '') throw new Error(`run-node: runtime did not report a directory for ${name}`);
     const startedAt = Date.now();
     const timeoutAt = timeoutMs > 0 ? startedAt + timeoutMs : null;
     const record: RunRecord = {
@@ -700,7 +681,6 @@ class NodesRunner {
       name,
       path,
       args: extra,
-      pid: child.pid ?? 0,
       root,
       startedAt,
       timeoutAt,
@@ -708,28 +688,32 @@ class NodesRunner {
       exitCode: null,
       signal: null,
     };
-    // Listen before the first await: a one-line script can exit while the record is being saved.
+
+    // Watch the runtime's exit file before the first await: a one-line script can exit while the
+    // registry is being saved.
     let closed = false;
     let exitCode: number | null = null;
     let signal: NodeJS.Signals | null = null;
-    let spawnError: string | null = null;
     let resolveClosed: () => void = () => {};
     const closedPromise = new Promise<void>((resolve) => {
       resolveClosed = resolve;
     });
-    const onClose = (code: number | null, why: NodeJS.Signals | null): void => {
-      closed = true;
-      exitCode = code;
-      signal = why;
-      resolveClosed();
+    let watching = true;
+    const watch = async (): Promise<void> => {
+      while (watching && !closed) {
+        const outcome = readExitOutcome(root);
+        if (outcome !== null) {
+          closed = true;
+          exitCode = outcome.exitCode;
+          signal = outcome.signal;
+          resolveClosed();
+          return;
+        }
+        await sleep(PROCESS_POLL_MS);
+      }
     };
-    const onError = (error: Error): void => {
-      spawnError = reasonOf(error);
-      closed = true;
-      resolveClosed();
-    };
-    child.once('close', onClose);
-    child.once('error', onError);
+    void watch();
+
     try {
       // Allocate the session inside the atomic update: two concurrent run-node calls must not both
       // claim n1 just because they read the registry before either wrote it.
@@ -738,9 +722,7 @@ class NodesRunner {
         return [...runs, { ...record }];
       });
     } catch (error) {
-      child.off('close', onClose);
-      child.off('error', onError);
-      signalPid(record.pid, 'SIGKILL');
+      watching = false;
       removeRoot(root);
       throw error;
     }
@@ -751,7 +733,6 @@ class NodesRunner {
       if (timeoutMs <= 0) return;
       timeoutTimer = setTimeout(() => {
         timedOut = true;
-        signalPid(record.pid, 'SIGTERM');
         resolve('timeout');
       }, timeoutMs);
     });
@@ -768,18 +749,17 @@ class NodesRunner {
 
     if (!closed && (timedOut || (timeoutAt !== null && Date.now() >= timeoutAt))) {
       timedOut = true;
-      signalPid(record.pid, 'SIGTERM');
-      if (!(await this.waitForDead(record.pid, 500))) {
-        signalPid(record.pid, 'SIGKILL');
-        await this.waitForDead(record.pid, 500);
+      try {
+        await client.stopNode(name);
+      } catch {
+        // The runtime owns the process; it may already have stopped it.
       }
       await Promise.race([closedPromise, sleep(150)]);
     }
 
     const runtimeWarning = await connectPromise;
-    const output = this.readOutput(record, maxOutput, spawnError);
-    child.off('close', onClose);
-    child.off('error', onError);
+    const output = this.readOutput(record, maxOutput);
+    watching = false;
     if (!closed && timedOut) {
       const timedOutRecord: RunRecord = { ...record, status: 'timeout', root: '' };
       removeRoot(record.root);
@@ -788,19 +768,17 @@ class NodesRunner {
     }
     if (!closed) {
       const notice = runtimeWarning === null ? '' : `\nruntime connect: ${runtimeWarning}`;
-      return `running: session ${record.session} (pid ${record.pid}, ${nowSeconds(record.startedAt)}, ${IDENTITY})\n${output}${notice}`;
+      return `running: session ${record.session} (${nowSeconds(record.startedAt)}, ${IDENTITY})\n${output}${notice}`;
     }
 
     const status: RunStatus =
       timedOut || (timeoutAt !== null && Date.now() >= timeoutAt)
         ? 'timeout'
-        : spawnError !== null
-          ? 'failed'
-          : signal !== null
-            ? 'killed'
-            : exitCode === 0
-              ? 'exited'
-              : 'failed';
+        : signal !== null
+          ? 'killed'
+          : exitCode === 0
+            ? 'exited'
+            : 'failed';
     const finalRecord: RunRecord = {
       ...record,
       status,
@@ -823,7 +801,7 @@ class NodesRunner {
     }
   }
 
-  private readOutput(run: RunRecord, max: number, spawnError: string | null = null): string {
+  private readOutput(run: RunRecord, max: number): string {
     let all = '';
     if (run.root !== '') {
       try {
@@ -832,7 +810,6 @@ class NodesRunner {
         all = '';
       }
     }
-    if (spawnError !== null) all += (all === '' ? '' : '\n') + spawnError;
     if (all.length > MAX_BUFFER) all = all.slice(-MAX_BUFFER);
     return all.length > max ? `${all.slice(0, max)}\n… (${all.length - max} more characters)` : all;
   }
@@ -848,12 +825,91 @@ class NodesRunner {
     return body === '' ? status : `${status}\n${body}`;
   }
 
-  private async listRuns(): Promise<string> {
+  /** Running project nodes are runtime-owned; after a stack restart they must be started again
+   *  when this node is read. If a persisted run still says running but the runtime no longer has
+   *  that node, launch it through the same `nodes://` path. */
+  private async restoreRuns(tenant: string, runs: RunRecord[]): Promise<RunRecord[]> {
+    const client = this.runtimeClient();
+    if (client === null) return runs;
+    let sessions: Record<string, unknown>;
+    try {
+      sessions = await client.sessions();
+    } catch {
+      return runs;
+    }
+    const running = new Set<string>();
+    const users = Array.isArray(sessions.users) ? sessions.users : [];
+    for (const entry of users) {
+      if (entry === null || typeof entry !== 'object') continue;
+      const nodes = (entry as { nodes?: unknown }).nodes;
+      if (!Array.isArray(nodes)) continue;
+      for (const node of nodes) {
+        if (node === null || typeof node !== 'object') continue;
+        const view = node as { name?: unknown; running?: unknown };
+        if (view.running === true && typeof view.name === 'string') running.add(view.name);
+      }
+    }
+    const latest = new Map<string, RunRecord>();
+    for (const run of runs) {
+      const previous = latest.get(run.name);
+      if (previous === undefined || run.startedAt > previous.startedAt) latest.set(run.name, run);
+    }
+    const stale = [...latest.values()].filter(
+      (run) => run.status === 'running' && !running.has(run.name),
+    );
+    if (stale.length === 0) return runs;
+
+    const changed = new Map<string, RunRecord>();
+    for (const run of stale) {
+      const project = projectOf(run.path);
+      const entry = await this.files.entry(project);
+      if (entry === null) {
+        removeRoot(run.root);
+        changed.set(run.session, { ...run, status: 'failed', root: '' });
+        continue;
+      }
+      if (run.timeoutAt !== null && Date.now() >= run.timeoutAt) {
+        removeRoot(run.root);
+        changed.set(run.session, { ...run, status: 'timeout', root: '' });
+        continue;
+      }
+      try {
+        const url = `nodes://${encodeURIComponent(tenant)}/${encodeURIComponent(project)}`;
+        const handle = await client.launchNode(run.name, {
+          dir: url,
+          name: run.name,
+          args: run.args,
+        });
+        if (handle.dir === '') throw new Error('runtime did not report a directory');
+        removeRoot(run.root);
+        const next: RunRecord = {
+          ...run,
+          path: entry,
+          root: handle.dir,
+          startedAt: Date.now(),
+          status: 'running',
+          exitCode: null,
+          signal: null,
+        };
+        changed.set(run.session, next);
+        void this.connectToRuntime(tenant, run.name, () => readExitOutcome(handle.dir) !== null);
+      } catch {
+        removeRoot(run.root);
+        changed.set(run.session, { ...run, status: 'failed', root: '' });
+      }
+    }
+    return await this.updateRuns((current) =>
+      current.map((run) => changed.get(run.session) ?? run),
+    );
+  }
+
+  private async listRuns(tenant: string): Promise<string> {
     // Every project in history is a node under development, even before it has been started; a
     // persisted process record for the same name overrides its status.
     const projects = await this.files.projects();
     const present = new Set(projects);
     let runs = await this.reconcileRuns();
+    runs = await this.restoreRuns(tenant, runs);
     if (runs.some((run) => run.status !== 'running' && !present.has(projectOf(run.path)))) {
       runs = await this.updateRuns((current) =>
         current.filter((run) => run.status === 'running' || present.has(projectOf(run.path))),
@@ -909,27 +965,37 @@ class NodesRunner {
       return `node ${run.name} (session ${run.session}) has already finished${notice}`;
     }
     const signalName = (text(args.signal) || 'SIGTERM') as NodeJS.Signals;
-    signalPid(run.pid, signalName);
-    if (!(await this.waitForDead(run.pid, 2_500))) {
-      signalPid(run.pid, 'SIGKILL');
-      await this.waitForDead(run.pid, 1_000);
+    const client = this.runtimeClient();
+    if (client === null) throw new Error('kill-node needs the runtime (NODE_AGENT_RUNTIME_URL)');
+    try {
+      await client.stopNode(run.name);
+    } catch (error) {
+      throw new Error(`kill-node: runtime could not stop ${run.name}: ${reasonOf(error)}`);
     }
-    if (isAlive(run.pid)) throw new Error(`node ${run.name} is still running (pid ${run.pid})`);
+    const outcome = await this.waitForExit(run.root, 2_500);
+    if (outcome === null) throw new Error(`node ${run.name} is still running`);
     removeRoot(run.root);
-    const killed: RunRecord = { ...run, status: 'killed', signal: signalName, root: '' };
+    const killed: RunRecord = {
+      ...run,
+      status: 'killed',
+      signal: signalName,
+      exitCode: outcome.exitCode,
+      root: '',
+    };
     await this.replaceRun(killed);
     const warning = await this.disconnectFromRuntime(tenant, run.name);
     const notice = warning === null ? '' : `\nruntime disconnect: ${warning}`;
-    return `killed node ${run.name} (session ${run.session}, pid ${run.pid})${notice}`;
+    return `killed node ${run.name} (session ${run.session})${notice}`;
   }
 
-  private async waitForDead(pid: number, ms: number): Promise<boolean> {
+  private async waitForExit(root: string, ms: number): Promise<ExitOutcome | null> {
     const until = Date.now() + ms;
     while (Date.now() < until) {
-      if (!isAlive(pid)) return true;
-      await sleep(50);
+      const outcome = readExitOutcome(root);
+      if (outcome !== null) return outcome;
+      await sleep(PROCESS_POLL_MS);
     }
-    return !isAlive(pid);
+    return readExitOutcome(root);
   }
 
   /** Drop finished process records for a project that was deleted. */
@@ -938,7 +1004,8 @@ class NodesRunner {
       await this.updateRuns((runs) =>
         runs.filter(
           (run) =>
-            projectOf(run.path) !== project || (run.status === 'running' && isAlive(run.pid)),
+            projectOf(run.path) !== project ||
+            (run.status === 'running' && readExitOutcome(run.root) === null),
         ),
       );
     } catch {

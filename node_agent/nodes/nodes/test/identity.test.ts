@@ -12,44 +12,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Bus, MemoryHistory, NodesNode, context, tenant, token, withEnv } from './support.ts';
-import type { ToolArgs } from '@node-agent/sdk';
+import {
+  Bus,
+  MemoryHistory,
+  NodesNode,
+  context,
+  tenant,
+  token,
+  withEnv,
+  withRuntime,
+} from './support.ts';
+import { Node, NodeHost, WebSocketBusSession, type ToolArgs } from '@node-agent/sdk';
 
-/** A project that registers itself with the environment it was started with, then waits: what it
- *  joined as is then visible in the bus's own tables, not in what it prints. */
+/** A minimal SDK node package: what it joined as is visible in the bus's own tables, not in what it
+ *  prints. */
 const PROBE = [
-  'const url = process.env.NODE_AGENT_BUS_URL ?? "";',
-  'const credential = process.env.NODE_AGENT_TOKEN ?? "";',
-  'const name = process.env.NODE_AGENT_NODE_NAME ?? "probe";',
-  'const socket = new WebSocket(`${url}?token=${encodeURIComponent(credential)}`);',
-  'socket.addEventListener("open", () => {',
-  '  socket.send(',
-  '    JSON.stringify({',
-  '      id: "reg",',
-  '      type: "register",',
-  '      from: "",',
-  '      to: name,',
-  '      tenantId: "*",',
-  '      deadline: Date.now() + 5000,',
-  '      payload: {',
-  '        manifest: {',
-  '          packageId: name,',
-  '          name,',
-  '          caps: { ping: { type: "object", properties: {} } },',
-  '          desc: "identity probe",',
-  '          version: "1.0.0",',
-  '          publisher: "probe",',
-  '          icon: "<svg/>",',
-  '        },',
-  '      },',
-  '    }),',
-  '  );',
-  '  console.log("joined " + name);',
-  '});',
-  'socket.addEventListener("message", (event) => console.log("answer " + String(event.data)));',
-  'socket.addEventListener("error", () => console.log("bus error"));',
+  "import { Node } from '@node-agent/sdk';",
+  'export default class extends Node {',
+  '  handlers = {};',
+  '}',
   'setInterval(() => {}, 1000);',
-  '',
 ].join('\n');
 
 /** A caller's node over one `nodes`, with the bus it is told about in its environment. */
@@ -60,6 +42,7 @@ async function probe(
 ): Promise<{ bus: Bus; url: string; node: NodesNode }> {
   const bus = await new Bus(token).listen(0);
   const url = `ws://127.0.0.1:${bus.port}`;
+  await withRuntime(t, bus);
   const history = new MemoryHistory();
   // `run-node` hands the child the bus the host itself was started with, read from the environment.
   withEnv(t, { NODE_AGENT_BUS_URL: url, NODE_AGENT_TOKEN: credential });
@@ -67,7 +50,74 @@ async function probe(
   // `ctx.call(node, cap, args)` is the only door to history; the double is a table in memory.
   const call = async (_node: string, cap: string, args: ToolArgs): Promise<unknown> =>
     await history.call(cap, args);
+  // `nodes://` makes the runtime ask the nodes node for the project files over the bus. In this
+  // in-memory test there is no hosted nodes package, so a small provider answers from the same
+  // MemoryHistory the direct node uses.
+  class PackageProvider extends Node {
+    readonly handlers = {
+      glob: async (args: ToolArgs) => {
+        const base = String(args.path ?? '').replace(/^\/+|\/+$/g, '');
+        const prefix = `files/${base}/`;
+        const listed = (await history.call('list', {})) as {
+          units?: Array<{ unitId?: unknown }>;
+        };
+        return (listed.units ?? [])
+          .map((entry) => entry.unitId)
+          .filter((id): id is string => typeof id === 'string' && id.startsWith(prefix))
+          .map((id) => id.slice('files/'.length))
+          .join('\n');
+      },
+      read: async (args: ToolArgs) => {
+        const path = String(args.path ?? '');
+        const loaded = (await history.call('load', { unitId: `files/${path}` })) as {
+          unit?: { meta?: { content?: unknown } };
+        };
+        const content = loaded.unit?.meta?.content;
+        if (typeof content !== 'string') throw new Error(`no text for ${path}`);
+        return content;
+      },
+    };
+  }
+  const provider = new NodeHost({
+    definition: {
+      manifest: {
+        packageId: 'nodes',
+        name: 'nodes',
+        caps: {
+          glob: { type: 'object', properties: {} },
+          read: { type: 'object', properties: {} },
+        },
+        desc: 'package provider',
+        version: '1.0.0',
+        publisher: 'test',
+        icon: '<svg/>',
+      },
+      Node: PackageProvider,
+    },
+    bus: new WebSocketBusSession(),
+  });
+  await provider.start(url, token);
+  bus.user(who, true)?.connect('nodes');
+  t.after(async () => {
+    await provider.stop();
+  });
   const node = new NodesNode(context(who, { call }));
+  await node.handle('write', {
+    path: 'probe/package.json',
+    content: JSON.stringify({
+      name: 'probe',
+      version: '0.0.0',
+      type: 'module',
+      publisher: 'test',
+      node: {
+        id: 'probe',
+        desc: 'identity probe',
+        entry: 'src/probe.mjs',
+        caps: { ping: { type: 'object', properties: {} } },
+        icon: '<svg/>',
+      },
+    }),
+  });
   await node.handle('write', { path: 'probe/src/probe.mjs', content: PROBE });
   await node.handle('run-node', { path: 'probe/src/probe.mjs', name: 'probe', yield_ms: 300 });
   return { bus, url, node };

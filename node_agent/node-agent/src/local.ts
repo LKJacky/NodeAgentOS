@@ -5,22 +5,26 @@
 // only removes the table entry and leaves the node and the runtime-owned bus running.
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
+  closeSync,
   createWriteStream,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  symlinkSync,
   readdirSync,
   writeFileSync,
   type Dirent,
 } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { homedir, tmpdir } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { Bus, SERVICE_TENANT } from './bus/index.js';
+import { callNode } from './call_node.js';
 import {
   RuntimeError,
   nodeName,
@@ -37,11 +41,24 @@ import {
   type UserHandle,
 } from './runtime/index.js';
 
+/** Conventional source entries of a history project whose package points at a built dist/. */
+const SOURCE_ENTRIES = [
+  'src/index.ts',
+  'src/index.mjs',
+  'src/index.js',
+  'src/index.cjs',
+  'index.ts',
+  'index.mjs',
+  'index.js',
+  'index.cjs',
+] as const;
+
 interface ProcessRecord {
   /** A child process, or a worker thread when the runtime is in one-process mode. */
   readonly child: ChildProcess | Worker;
   readonly worker?: Worker;
-  readonly log: ReturnType<typeof createWriteStream>;
+  /** Null for a sandboxed entry whose stdout/stderr go straight to its log file. */
+  readonly log: ReturnType<typeof createWriteStream> | null;
   output: string;
   exitCode: number | null;
   exited: Promise<void>;
@@ -65,6 +82,11 @@ interface NodeRecord extends ProcessRecord {
   readonly dir: string;
   state: RuntimeState;
   handle: NodeHandle;
+  /** True once the runtime itself asked this process to stop (a stack shutdown or an explicit
+   *  stop), so a reader can tell that exit from the node choosing to exit. */
+  stopping?: boolean;
+  /** True for a throwaway history project; only projects may be replaced by another launch. */
+  project?: boolean;
 }
 
 function envStrings(env: Env | undefined): Record<string, string> {
@@ -116,6 +138,33 @@ function nodeAgentRoot(): string {
  *  `<node-agent-home>/runtime`. An explicit option remains for tests and embedders. */
 function runtimeRoot(explicit?: string): string {
   return explicit === undefined ? join(nodeAgentRoot(), 'runtime') : resolve(explicit);
+}
+
+/** Is `target` the same as `root` or inside it? Resolved paths only. */
+function isInside(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/** Leave the exit outcome where the caller can read it: a sandboxed entry is a detached child, and
+ *  its owner has only its pid and directory. */
+function writeExitFile(
+  file: string,
+  exitCode: number | null,
+  signal: NodeJS.Signals | null,
+  stopped: boolean,
+): void {
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ exitCode, signal, stopped }));
+  } catch {
+    // The caller has already removed the throwaway directory, or the disk refused the write.
+  }
+}
+
+export interface LocalRuntimeOptions extends RuntimeServerOptions {
+  /** An already-listening bus to own instead of launching one (embedders and tests). */
+  bus?: Bus;
 }
 
 function startProcess(
@@ -202,14 +251,14 @@ function startWorker(
 
 async function stopProcess(record: ProcessRecord): Promise<void> {
   if (record.exitCode !== null) {
-    record.log.end();
+    record.log?.end();
     return;
   }
   const exited = record.exited;
   if (record.worker !== undefined) {
     await record.worker.terminate();
     await Promise.race([exited, new Promise<void>((resolve) => setTimeout(resolve, 3_000))]);
-    record.log.end();
+    record.log?.end();
     return;
   }
   const child = record.child as ChildProcess;
@@ -231,7 +280,7 @@ async function stopProcess(record: ProcessRecord): Promise<void> {
     }
     await exited;
   }
-  record.log.end();
+  record.log?.end();
 }
 
 /** Resolve a package name or a package root to the directory holding package.json. */
@@ -328,15 +377,41 @@ export interface LocalNode {
 export class LocalRuntime implements Runtime {
   /** One node launch at a time: two users asking at startup must not spawn the same shared node twice. */
   private launchQueue: Promise<void> = Promise.resolve();
-  private readonly options: RuntimeServerOptions;
+  private readonly options: LocalRuntimeOptions;
   private readonly logger?: RuntimeLogger;
   private busRecord: BusRecord | undefined;
   private readonly nodes = new Map<string, NodeRecord>();
   private readonly knownUsers = new Set<string>();
 
-  constructor(options: RuntimeServerOptions = {}) {
+  constructor(options: LocalRuntimeOptions = {}) {
     this.options = options;
     this.logger = options.logger;
+    if (options.bus !== undefined) this.busRecord = this.adoptBus(options.bus);
+  }
+
+  private adoptBus(bus: Bus): BusRecord {
+    const record: BusRecord = {
+      bus,
+      host: new URL(bus.url).hostname,
+      port: bus.port,
+      url: bus.url,
+      token: bus.token,
+      state: 'running',
+      handle: undefined as unknown as BusHandle,
+    };
+    record.handle = {
+      kind: 'bus',
+      host: record.host,
+      port: record.port,
+      url: record.url,
+      token: record.token,
+      pid: process.pid,
+      get state() {
+        return record.state;
+      },
+      stop: async () => await this.stopBus(),
+    };
+    return record;
   }
 
   /** The shared bus, once it is listening. Used by the process entry to print its user table. */
@@ -381,6 +456,15 @@ export class LocalRuntime implements Runtime {
       if (this.busId(known) === text) return known;
     }
     return text;
+  }
+
+  /** A user's table id on the bus. Tests sometimes hand the bus a raw user id; accept that already
+   *  existing space before deriving the runtime's hashed tenant. */
+  private busSpaceFor(user: string): string {
+    const who = this.resolveUser(user);
+    const bus = this.busRecord?.bus;
+    if (bus !== undefined && bus.users.has(who)) return who;
+    return this.busId(who);
   }
 
   async tenant(user: string): Promise<string> {
@@ -574,6 +658,8 @@ export class LocalRuntime implements Runtime {
   }
 
   private async launchNodeNow(node: string, options: NodeOptions = {}): Promise<NodeHandle> {
+    if (options.dir?.startsWith('nodes://') === true)
+      return await this.launchNodesUrlNow(options.dir, options);
     const root = this.resolveNode(options.dir ?? node);
     const name = nodeName(options.name ?? manifestName(root));
     const version = manifestVersion(root);
@@ -660,10 +746,265 @@ export class LocalRuntime implements Runtime {
     return nodeRecord.handle;
   }
 
+  /** Resolve `nodes://<tenant>/<project>` by asking the nodes node for the project files, then
+   *  materialise the downloaded package on the runtime's own disk and run it through the same
+   *  sandbox path as a local development project. */
+  private async launchNodesUrlNow(dir: string, options: NodeOptions): Promise<NodeHandle> {
+    const match = /^nodes:\/\/([^/]+)\/([^/?#]+)$/.exec(dir);
+    if (match === null)
+      throw new RuntimeError('invalid_node', `dir must be nodes://<tenant>/<project>, got ${dir}`);
+    const tenant = decodeURIComponent(match[1] ?? '');
+    const project = decodeURIComponent(match[2] ?? '');
+    if (tenant === '') throw new RuntimeError('invalid_node', 'nodes:// URL needs a tenant');
+    nodeName(project);
+    const name = nodeName(options.name?.trim() || project);
+    const files = await this.fetchNodesProject(tenant, project);
+    // A history project is a development copy, even when its package.json was written for a
+    // published build (node.entry = dist/...). If that build is absent, point the temporary
+    // manifest at the conventional source entry so the SDK can start it.
+    if (files['package.json'] !== undefined) {
+      let manifest: Record<string, unknown>;
+      try {
+        const parsed = JSON.parse(files['package.json']) as unknown;
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+          throw new Error('package.json must be an object');
+        manifest = parsed as Record<string, unknown>;
+      } catch (error) {
+        throw new RuntimeError(
+          'invalid_node',
+          `project package.json is not valid: ${errorText(error)}`,
+        );
+      }
+      const block =
+        typeof manifest.node === 'object' && manifest.node !== null && !Array.isArray(manifest.node)
+          ? (manifest.node as Record<string, unknown>)
+          : {};
+      const declared = typeof block.entry === 'string' ? block.entry : '';
+      if (declared === '' || files[declared] === undefined) {
+        const source = SOURCE_ENTRIES.find((entry) => files[entry] !== undefined);
+        if (source !== undefined) {
+          delete manifest.bin;
+          files['package.json'] = JSON.stringify({
+            ...manifest,
+            node: { ...block, entry: source },
+          });
+        }
+      }
+    }
+    const root = await mkdtemp(join(tmpdir(), 'node-agent-project-'));
+    try {
+      for (const [relative, content] of Object.entries(files)) {
+        if (typeof content !== 'string')
+          throw new RuntimeError('invalid_node', `file ${relative} must be text`);
+        const target = resolve(root, relative);
+        if (!isInside(root, target))
+          throw new RuntimeError('invalid_node', `project path escapes its root: ${relative}`);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, content, 'utf8');
+      }
+    } catch (error) {
+      await rm(root, { recursive: true, force: true });
+      if (error instanceof RuntimeError) throw error;
+      throw new RuntimeError('invalid_node', `could not materialise project: ${errorText(error)}`);
+    }
+    try {
+      return await this.launchProjectNow(root, name, options);
+    } catch (error) {
+      await rm(root, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  /** Fetch the files of one project from the nodes node on the bus, as the caller's tenant. */
+  private async fetchNodesProject(
+    tenant: string,
+    project: string,
+  ): Promise<Record<string, string>> {
+    const listed = await this.callNodes<string>(tenant, 'glob', { path: project, pattern: '**' });
+    const relative = listed
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '' && line !== '(no matches)');
+    if (relative.length === 0)
+      throw new RuntimeError('node_start_failed', `nodes://${tenant}/${project} has no files`);
+    const files: Record<string, string> = {};
+    for (const listedPath of relative) {
+      const full = listedPath.startsWith(`${project}/`) ? listedPath : `${project}/${listedPath}`;
+      const rel = full.slice(project.length + 1);
+      if (rel === '' || rel.startsWith('/') || rel.includes('\\') || rel.split('/').includes('..'))
+        throw new RuntimeError('invalid_node', `nodes returned an unsafe path: ${listedPath}`);
+      const value = await this.callNodes<unknown>(tenant, 'read', { path: full });
+      if (typeof value !== 'string')
+        throw new RuntimeError('node_start_failed', `nodes.read did not return text for ${rel}`);
+      files[rel] = value;
+    }
+    return files;
+  }
+
+  /** One capability call to a node on this runtime's bus, from a temporary service node. */
+  private async callNodes<T>(
+    tenant: string,
+    cap: string,
+    args: Record<string, unknown>,
+  ): Promise<T> {
+    const bus = await this.launchBus();
+    // The caller's tenant space exists once it is connected; launch can run first, so make sure
+    // the bus has the space before asking it to route a call there.
+    this.busRecord?.bus.user(tenant, true);
+    try {
+      return await callNode<T>(bus, tenant, 'nodes', cap, args);
+    } catch (error) {
+      throw new RuntimeError(
+        'node_start_failed',
+        `nodes ${cap} failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /** Launch one throwaway project under Node's permission sandbox. It uses the same node table
+   *  and NodeHandle as a package launch, but has no installed manifest and does not wait for bus
+   *  registration: `connect` follows once the child is on the bus, and the exit outcome is written
+   *  beside the log for the caller to read after the process is gone. */
+  private async launchProjectNow(
+    root: string,
+    name: string,
+    options: NodeOptions,
+  ): Promise<NodeHandle> {
+    const existing = this.nodes.get(name);
+    if (existing !== undefined) {
+      if (existing.project !== true)
+        throw new RuntimeError('invalid_node', `node ${name} is already a shared node`);
+      await this.stopNode(name);
+    }
+
+    const bus = await this.launchBus();
+    const home = join(root, '.home');
+    const tmp = join(root, '.tmp');
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    mkdirSync(tmp, { recursive: true, mode: 0o700 });
+    const env: Record<string, string> = {
+      ...envStrings(options.env),
+      PATH: process.env.PATH ?? '',
+      HOME: home,
+      TMPDIR: tmp,
+      NODE_AGENT_BUS_URL: bus.url,
+      NODE_AGENT_TOKEN: bus.token,
+      // Like every shared node, the project registers under the service tenant; the caller's
+      // access is granted afterwards by `connect`, not baked into the child's environment.
+      NODE_AGENT_TENANT: SERVICE_TENANT,
+      NODE_AGENT_NODE_NAME: name,
+    };
+    const logPath = join(root, 'output.log');
+    const exitFile = join(root, '.exit.json');
+    // Start the project through the SDK's package runner, exactly like a shared node. The project
+    // owns its package.json and Node class; the runtime does not pick an entry file for it.
+    const sdkEntry = createRequire(import.meta.url).resolve('@node-agent/sdk');
+    const sdkRoot = resolve(dirname(sdkEntry), '..');
+    const sdkLink = join(root, 'node_modules', '@node-agent', 'sdk');
+    mkdirSync(dirname(sdkLink), { recursive: true });
+    try {
+      symlinkSync(sdkRoot, sdkLink, 'dir');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const bootstrap = [
+      `import { servePackage } from ${JSON.stringify(pathToFileURL(sdkEntry).href)};`,
+      'try {',
+      `  const host = await servePackage(${JSON.stringify(root)}, { id: ${JSON.stringify(name)} });`,
+      '  const stop = () => { void host.stop().finally(() => process.exit(0)); };',
+      "  process.once('SIGTERM', stop);",
+      "  process.once('SIGINT', stop);",
+      '} catch (error) {',
+      '  console.error(error instanceof Error ? error.message : String(error));',
+      '  process.exit(1);',
+      '}',
+    ].join('\n');
+    const nodeArgs = [
+      '--permission',
+      `--allow-fs-read=${root}`,
+      `--allow-fs-read=${sdkRoot}`,
+      `--allow-fs-write=${root}`,
+      // The child is a bus node; network stays open for its WebSocket and any outbound calls it is
+      // allowed to make. Filesystem and process capabilities are what the permission model removes.
+      '--allow-net',
+      '--disable-warning=ExperimentalWarning',
+      '--input-type=module',
+      '--eval',
+      bootstrap,
+      ...(options.args ?? []).map((arg) => String(arg)),
+    ];
+
+    let logFd: number;
+    try {
+      logFd = openSync(logPath, 'a');
+    } catch (error) {
+      throw new RuntimeError('spawn_failed', `could not open ${logPath}: ${errorText(error)}`);
+    }
+    let child: ChildProcess;
+    try {
+      child = spawn(this.options.nodeBinary ?? process.execPath, nodeArgs, {
+        cwd: root,
+        env,
+        detached: true,
+        stdio: ['ignore', logFd, logFd],
+      });
+    } catch (error) {
+      closeSync(logFd);
+      throw new RuntimeError('spawn_failed', `could not spawn ${name}: ${errorText(error)}`);
+    }
+    closeSync(logFd);
+    const pid = child.pid;
+    if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 0)
+      throw new RuntimeError('spawn_failed', `could not spawn ${name}: no pid`);
+    child.unref();
+
+    let resolveExit!: () => void;
+    const exited = new Promise<void>((resolve) => (resolveExit = resolve));
+    const base: ProcessRecord = { child, log: null, output: '', exitCode: null, exited };
+    const nodeRecord: NodeRecord = {
+      ...base,
+      outputRef: base,
+      name,
+      version: '',
+      dir: root,
+      state: 'running',
+      project: true,
+      handle: undefined as unknown as NodeHandle,
+    };
+    nodeRecord.handle = {
+      kind: 'node',
+      name,
+      version: '',
+      dir: root,
+      pid,
+      get state() {
+        return nodeRecord.state;
+      },
+      stop: async () => await this.stopNode(name),
+    };
+    child.once('exit', (code, why) => {
+      nodeRecord.exitCode = code;
+      nodeRecord.state = 'stopped';
+      writeExitFile(exitFile, code, why, nodeRecord.stopping === true);
+      resolveExit();
+    });
+    child.once('error', (error) => {
+      nodeRecord.exitCode = 1;
+      nodeRecord.state = 'failed';
+      writeExitFile(exitFile, 1, null, nodeRecord.stopping === true);
+      this.logger?.warn(`project ${name}: ${error.message}`);
+      resolveExit();
+    });
+    this.nodes.set(name, nodeRecord);
+    this.logger?.info(`node ${name}: pid ${pid}`);
+    return nodeRecord.handle;
+  }
+
   async stopNode(node: string): Promise<void> {
     const name = nodeName(node);
     const record = this.nodes.get(name);
     if (record === undefined) return;
+    record.stopping = true;
     record.state = 'stopped';
     await stopProcess(record);
     this.nodes.delete(name);
@@ -718,7 +1059,7 @@ export class LocalRuntime implements Runtime {
     if (existing === undefined) {
       const external = this.busRecord?.bus.envelopeNodes.get(name);
       if (external !== undefined) {
-        this.busRecord!.bus.user(this.busId(who), true)!.connect(name);
+        this.busRecord!.bus.user(this.busSpaceFor(who), true)!.connect(name);
         return {
           kind: 'node',
           name,
@@ -739,7 +1080,7 @@ export class LocalRuntime implements Runtime {
       existing !== undefined && existing.state === 'running' && existing.exitCode === null
         ? existing.handle
         : await this.launchNode(node, resolved);
-    this.busRecord!.bus.user(this.busId(who), true)!.connect(handle.name);
+    this.busRecord!.bus.user(this.busSpaceFor(who), true)!.connect(handle.name);
     return handle;
   }
 
@@ -747,7 +1088,8 @@ export class LocalRuntime implements Runtime {
     const who = this.resolveUser(user);
     userName(who);
     const name = nodeName(node);
-    if (this.busRecord !== undefined) this.busRecord.bus.user(this.busId(who))?.disconnect(name);
+    if (this.busRecord !== undefined)
+      this.busRecord.bus.user(this.busSpaceFor(who))?.disconnect(name);
   }
 
   /** Every user this runtime has connected, and the shared nodes each one may reach. */

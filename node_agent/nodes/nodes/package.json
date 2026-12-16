@@ -254,7 +254,7 @@
         "required": [
           "path"
         ],
-        "description": "Materialise one history project into a throwaway directory and start its entry with this bus URL and token"
+        "description": "Ask the runtime to materialise one history project into a throwaway directory and start its SDK node package under Node's permission sandbox (filesystem limited to that directory, no child processes or addons)"
       },
       "list-nodes": {
         "type": "object",
