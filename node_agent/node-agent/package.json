@@ -1,6 +1,6 @@
 {
   "name": "@node-agent/local",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "type": "module",
   "description": "Run NodeAgentOS locally: one persistent agent, one bus, and the core nodes in a single command.",
   "bin": {
@@ -65,7 +65,7 @@
     "@deepseek-ai/dsh-web": "0.1.5-rc.3",
     "@deepseek-ai/dsh-web-fetch-http": "0.1.5-rc.3",
     "@deepseek-ai/dsh-web-search-deepseek": "0.1.5-rc.3",
-    "@node-agent/provider": "^0.1.13",
+    "@node-agent/provider": "^0.1.14",
     "@node-agent/sdk": "^0.1.1",
     "ai": "^7.1.5",
     "google-auth-library": "^11.4.0",
