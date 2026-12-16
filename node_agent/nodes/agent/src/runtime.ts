@@ -37,12 +37,6 @@ import {
   utcNow,
   type Priority,
 } from './helpers.js';
-// Cache-only generation stays bounded while allowing full sequential reads across long inputs.
-// All cache-only workloads share this default; deployments can still override it explicitly.
-const CACHE_TOOL_CALL_LIMIT = Math.max(
-  1,
-  Math.floor(Number(process.env.NODE_AGENT_MAX_TOOL_CALLS ?? '200')) || 200,
-);
 import {
   CachedModel,
   NodeProvider,
@@ -51,6 +45,7 @@ import {
   STREAM_TOPIC_PREFIX,
   StatedModel,
   StreamHub,
+  noSystemPrompts,
   streamIdleMs,
   type ModelOptions,
 } from './model.js';
@@ -335,7 +330,6 @@ export class AgentRuntime {
   #wake: (() => void) | null = null;
   #idleWaiters: (() => void)[] = [];
   #pumping = false;
-  #toolCallsThisTurn = 0;
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #seq = 0;
   /** The answer this runtime is writing right now, or null between rounds. One per runtime: a
@@ -1152,7 +1146,7 @@ export class AgentRuntime {
           continue;
         } else if (maxSteps > 0 && steps >= maxSteps) {
           agentLog('warn', 'turn.max-steps', { agent: this.name, maxSteps });
-          if (model !== null) {
+          if (model !== null && !noSystemPrompts()) {
             await model
               .pushMessages([
                 {
@@ -1161,7 +1155,7 @@ export class AgentRuntime {
                 },
               ])
               .catch(() => undefined);
-          } else {
+          } else if (model === null) {
             agentLog('warn', 'turn.max-steps.no-model', { agent: this.name });
           }
           turnEnded = true;
@@ -1315,12 +1309,6 @@ export class AgentRuntime {
     if (!canceled) {
       const results: { id: string; content: string }[] = [];
       for (const call of calls) {
-        if (process.env.NODE_AGENT_TOOL_PROFILE === 'cache-only' && this.#toolCallsThisTurn >= CACHE_TOOL_CALL_LIMIT) {
-          await model.appendUnclosedToolResults(`Tool call not executed: per-question limit of ${CACHE_TOOL_CALL_LIMIT} reached.`);
-          await model.pushMessages([{ role: 'assistant', content: '', finish_reason: 'tool_call_limit' }]);
-          return true;
-        }
-        this.#toolCallsThisTurn += 1; // Count individual attempts, including rejected calls.
         const toolStarted = Date.now();
         agentLog('debug', 'tool.start', { agent: this.name, tool: call.function.name });
         if (this.#step !== null) this.#step.tool = call;
@@ -1368,7 +1356,9 @@ export class AgentRuntime {
       // A line written between an assistant's tool_calls and the tool lines answering it makes the
       // transcript invalid, so the unanswered calls are closed first, at a round boundary.
       await model.appendUnclosedToolResults(CANCELLED);
-      await model.pushMessages([{ role: 'system', content: 'aborted by user' }]);
+      if (!noSystemPrompts()) {
+        await model.pushMessages([{ role: 'system', content: 'aborted by user' }]);
+      }
       return true;
     }
     return calls.length === 0;
@@ -1397,7 +1387,7 @@ export class AgentRuntime {
   /** Put a round that raised into the transcript, so the turn does not end on silence. */
   async #recordFailure(error: Error): Promise<void> {
     const model = this.model;
-    if (model === null) return;
+    if (model === null || noSystemPrompts()) return;
     try {
       await model.pushMessages([
         { role: 'system', content: `the model round failed: ${error.message}` },
@@ -1408,7 +1398,6 @@ export class AgentRuntime {
   }
 
   #finish(error: Error | null): void {
-    this.#toolCallsThisTurn = 0;
     agentLog(error === null ? 'info' : 'error', 'turn.end', {
       agent: this.name,
       ok: error === null,

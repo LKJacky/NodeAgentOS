@@ -188,9 +188,6 @@ export class AgentBusEnv {
     if (!this.#allowSearchCache) {
       tools = tools.filter((tool) => tool.function.name !== 'search_cache');
     }
-    if (process.env.NODE_AGENT_TOOL_PROFILE === 'cache-only') {
-      return tools.filter((tool) => ['read_all_tools', 'read_cache', 'search_cache'].includes(tool.function.name));
-    }
     if (!this.#allow_node) {
       tools = tools.filter((tool) => !NODE_TOOL_NAMES.has(tool.function.name));
     }
@@ -300,9 +297,6 @@ export class AgentBusEnv {
   async execute(call: ToolCall, signal?: AbortSignal): Promise<string> {
     if (signal?.aborted === true) return CANCELLED;
     const name = call.function.name;
-    if (process.env.NODE_AGENT_TOOL_PROFILE === 'cache-only' && !this.tools.some((tool) => tool.function.name === name)) {
-      return `Tool not available in the cache-only profile: ${name}`;
-    }
     const raw = call.function.arguments;
     let args: unknown;
     try {

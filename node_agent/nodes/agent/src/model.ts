@@ -24,7 +24,6 @@ import {
   wellFormed,
 } from './helpers.js';
 import { isEmptyDelta, type StreamDelta } from './stream.js';
-import { RULER_GUIDED_READ } from './guidance.js';
 import type {
   ChatReply,
   ChatRequest,
@@ -53,9 +52,15 @@ export const CONTINUE_TEXT =
 
 export const CONTINUE_MESSAGE: Message = { role: 'system', content: CONTINUE_TEXT };
 
-/** How many continuation requests may follow the initial length-cut response. Nine continuations
- *  plus the initial response cap a pathological length streak at ten model requests in total. */
+/** How many times one round may be asked to go on after the output cap cut it off. Each ask is a
+ *  pricey round of its own, so a small number: past it the cut is kept as the answer it is, and the
+ *  turn's own round cap is where a model that will not stop is finally stopped. */
 export const MAX_CONTINUE = 9;
+
+/** RL/SFT protocol switch: no system-role guidance is inserted into the transcript. */
+export function noSystemPrompts(): boolean {
+  return process.env.NODE_AGENT_NO_SYSTEM === '1';
+}
 
 /** The one tool a request carries after a radical forget: the real definitions are gone from the
  *  wire, so the model has to recover them from the transcript. */
@@ -76,27 +81,17 @@ export function wireTools(
   forgotten: number,
   enabled: boolean,
 ): readonly ToolSpec[] {
+  // SFT and RL render the request without request-level tool declarations.
+  if (process.env.NODE_AGENT_WIRE_TOOLS === '0') return [];
   if (!enabled) return tools;
-  if (forgotten > 0 && process.env.NODE_AGENT_TOOL_PROFILE !== 'cache-only') return [EMPTY_TOOL];
+  if (forgotten > 0) return [EMPTY_TOOL];
   const readAll = tools.find((tool) => tool.function.name === 'read_all_tools');
   return readAll === undefined ? [] : [readAll];
 }
 
 /** What is written when a cut is announced: how many leading messages go, and a quote of the first
  *  and the last of them, so the model can see what it is losing. */
-export const COMPRESSION_NOTICE = RULER_GUIDED_READ
-  ? `{count} earlier messages are too old to keep; they will be dropped from this transcript soon. Only
-the first and the last of them are quoted below — the ones in between go with them.
-Before the cut, write a checkpoint in your reply using exactly these fields:
-NEXT_READ_START = <the next unread page number reported by read_cache>
-COLLECTED_VALUES = [<every matching value found so far, verbatim; use [] if none>]
-Do this checkpoint before any further read_cache call. The checkpoint is not the final answer and
-must not end the turn: in the SAME response, immediately call read_cache(start_page=NEXT_READ_START).
-After the cut, continue from the checkpoint, not from start_page=0. For all-values, counting, or
-frequency tasks, carry the collected state compactly and update it after each read; finish only at
-the end of the cache entry. Do not answer with only the latest value.
-`
-  : `{count} earlier messages are too old to keep; they will be dropped from this transcript soon. Only
+export const COMPRESSION_NOTICE = `{count} earlier messages are too old to keep; they will be dropped from this transcript soon. Only
 the first and the last of them are quoted below — the ones in between go with them. If any of it
 still matters (a fact, a path, a name, a decision), say it in your reply or save it with a tool
 now: after the cut it cannot be recovered.
@@ -391,7 +386,7 @@ export class CachedModel {
       throw new Error('no model round left in this turn');
     }
     let round = await this.#round(tools, options);
-    for (let left = MAX_CONTINUE; left > 0; left -= 1) {
+    for (let left = noSystemPrompts() ? 0 : MAX_CONTINUE; left > 0; left -= 1) {
       const { message, canceled } = round;
       if (canceled || message.finish_reason !== 'length') return round;
       if ((message.tool_calls?.length ?? 0) > 0) return round; // the call is written; let it run
@@ -575,7 +570,7 @@ export class CachedModel {
   /** Warn once, then forget, but only at a round boundary. */
   async maybeCompress(tools: readonly ToolSpec[]): Promise<void> {
     // 0 disables compression: no transcript is ever old enough to be cut.
-    if (this.compressionThreshold <= 0) return;
+    if (noSystemPrompts() || this.compressionThreshold <= 0) return;
     if (this.cachedNumTokens <= this.compressionThreshold) return;
     if (this.nextForgetIndex === -1) {
       const notice = this.getCompressionMsg();
