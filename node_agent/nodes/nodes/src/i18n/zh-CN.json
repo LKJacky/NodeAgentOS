@@ -74,6 +74,9 @@
         "name": "名称",
         "session_id": "会话 ID",
         "signal": "信号"
+      },
+      "read-dev-doc": {
+        "language": "语言"
       }
     }
   },

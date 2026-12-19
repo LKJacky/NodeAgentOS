@@ -11,16 +11,22 @@ files go, how to build a DivKit page, where state lives, and how to run and test
 serves this file through its `read-dev-doc` capability, so the page's **Doc** tab shows exactly what
 you are reading, and an agent can read it without a checkout.
 
-1. [Using this node](#1-using-this-node)
-2. [The node contract](#2-the-node-contract)
-3. [A minimal DivKit node](#3-a-minimal-divkit-node)
-4. [Where the files go](#4-where-the-files-go)
-5. [The page: DivKit and its words](#5-the-page-divkit-and-its-words)
-6. [Calling other nodes, events and bindings](#6-calling-other-nodes-events-and-bindings)
-7. [Persistence: history in the cloud, the disk at the edge](#7-persistence-history-in-the-cloud-the-disk-at-the-edge)
-8. [Running it](#8-running-it)
-9. [Testing it](#9-testing-it)
-10. [Checklist](#10-checklist)
+- [Using and writing a node](#using-and-writing-a-node)
+  - [1. Using this node](#1-using-this-node)
+  - [2. The node contract](#2-the-node-contract)
+  - [3. A minimal DivKit node](#3-a-minimal-divkit-node)
+  - [4. Where the files go](#4-where-the-files-go)
+  - [5. The page: DivKit and its words](#5-the-page-divkit-and-its-words)
+    - [Return a DivKit envelope](#return-a-divkit-envelope)
+    - [A React page, or any browser bundle](#a-react-page-or-any-browser-bundle)
+    - [Actions and variables](#actions-and-variables)
+    - [Words and labels](#words-and-labels)
+  - [6. Calling other nodes, events and bindings](#6-calling-other-nodes-events-and-bindings)
+    - [Bindings: one object per tenant](#bindings-one-object-per-tenant)
+  - [7. Persistence: history in the cloud, the disk at the edge](#7-persistence-history-in-the-cloud-the-disk-at-the-edge)
+  - [8. Running it](#8-running-it)
+  - [9. Testing it](#9-testing-it)
+  - [10. Checklist](#10-checklist)
 
 ---
 
@@ -59,7 +65,7 @@ Every capability, as the bus dispatches it (a project is a directory in history,
 | `nodes.run-node` | `{path, args?, name?, yield_ms?, timeout_ms?, max_output?}` | the session line and the first output, or the exit line; the project is started through the SDK in a permission sandbox limited to the throwaway project directory |
 | `nodes.list-nodes` | `{}` | JSON: `[{node_name, status, entry}]`, running first |
 | `nodes.kill-node` | `{name?, session_id?, signal?}` | which process was stopped |
-| `nodes.read-dev-doc` | `{}` | this document |
+| `nodes.read-dev-doc` | `{language?}` | this document; `zh-CN` returns the Chinese guide |
 | `nodes.ui` | `{tab?, action?, …}` | the DivKit page above; actions come back here |
 
 So a model (or a shell) develops a node the same way a person does in the page:
@@ -251,7 +257,7 @@ code:
   "type": "module",
   "publisher": "node-agent",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "files": ["dist", "src/icon.svg", "dev_doc.md"],
+  "files": ["dist", "src/icon.svg"],
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "start": "node-agent-sdk ."
@@ -322,8 +328,53 @@ CSS or JavaScript for its page.
   `{ type: 'integer', name: 'card_width', value: 0 }`, add
   `extensions: [{ id: 'size_provider', params: { width_variable_name: 'card_width' } }]` to a container,
   and use `@{card_width >= 820 ? 2 : 1}` for columns.
-- Return only the DivKit envelope from `ui`. The shell owns the page wrapper, the renderer assets and
-  the transport, so a node never ships HTML, CSS or JavaScript for its page.
+- Return only the DivKit envelope from `ui` when using DivKit. The shell owns the page wrapper, the
+  renderer assets and the transport. For a page with its own HTML/CSS/JavaScript, see the React and
+  browser-bundle section below.
+
+### A React page, or any browser bundle
+
+A `ui` capability may instead return a whole HTML document — a plain string, or
+`{ format: 'html', html }`. This is the path for React server rendering and for any page that
+needs its own CSS or client-side JavaScript.
+
+```ts
+// ui: server-render the same component the browser will hydrate
+const html = renderToString(<App />);
+return {
+  format: 'html',
+  html: `<!doctype html><html><head></head><body>
+    <div id="root">${html}</div>
+    <script type="module" src="/assets/client.js"></script>
+  </body></html>`,
+};
+```
+
+For the browser bundle, declare an `asset` capability beside `ui`:
+
+```ts
+asset: async ({ path }) => {
+  if (!path.startsWith('assets/')) return null;
+  return {
+    content: await readFile(new URL(`../dist/${path}`, import.meta.url), 'utf8'),
+    type: path.endsWith('.css') ? 'text/css' : 'text/javascript',
+    cache: 'no-cache',
+  };
+};
+```
+
+The answer is either a string (UTF-8 text) or
+`{ content, type?, encoding?: 'utf8' | 'base64', cache? }`. The webui calls it with `{ path, query }`
+for `GET /panel/<node>/<path>`; it never reads the node's filesystem itself.
+
+- The panel is served with `<base href="/panel/<node>/">` when it has no base of its own, so
+  relative `./assets/...` URLs work.
+- Vite's default root-relative `/assets/...` URLs are rewritten to the panel prefix. That keeps
+  fonts and images referenced from a CSS file under the same node as well.
+- A missing `asset` capability, a bad path (`..`, absolute paths) or a missing file is a 404 for that
+  asset; the panel itself still renders.
+- Use `Buffer` / `encoding: 'base64'` for binary files. Return `null` for a path the node does not
+  serve.
 
 ### Actions and variables
 

@@ -162,6 +162,51 @@ test('the first visit tells the system node what the browser reads, once', async
   });
 });
 
+test('a React panel keeps its assets under the panel and serves them', async () => {
+  await withTenant(async () => {
+    const { bus, calls, answering } = busDouble({
+      nodes: [{ name: 'demo', desc: 'demo', icon: '', scope: 'shared' }],
+      caps: () => [
+        { cap: 'ui', parameters: { type: 'object', properties: {} } },
+        { cap: 'asset', parameters: { type: 'object', properties: {} } },
+      ],
+    });
+    const webui = new WebuiNode(bus as never);
+
+    answering({
+      ok: true,
+      value:
+        '<!doctype html><html><head></head><body><div id="root"></div>' +
+        '<script type="module" src="/assets/app.js"></script></body></html>',
+    });
+    const page = await visit(webui, '/panel/demo', 'en');
+    assert.equal(page.status, 200);
+    assert.match(page.body, /<base href="\/panel\/demo\/">/);
+    assert.match(page.body, /src="\/panel\/demo\/assets\/app\.js"/);
+
+    answering({
+      ok: true,
+      value: { content: 'console.log(1)', type: 'text/javascript', cache: 'public, max-age=60' },
+    });
+    const asset = await visit(webui, '/panel/demo/assets/app.js');
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers['content-type'], 'text/javascript');
+    assert.equal(asset.headers['cache-control'], 'public, max-age=60');
+    assert.equal(asset.body, 'console.log(1)');
+    assert.deepEqual(calls.find((call) => call.to === 'demo' && call.cap === 'asset')?.args, {
+      path: 'assets/app.js',
+    });
+
+    // Vite's default `/assets/...` URL has no node in it; the page that requested it is the owner.
+    const rootRelative = request('/assets/app.js');
+    rootRelative.headers.referer = 'http://webui/panel/demo';
+    const fromPage = new Response();
+    await webui.onRequest(rootRelative, fromPage as unknown as ServerResponse);
+    assert.equal(fromPage.status, 200);
+    assert.equal(fromPage.body, 'console.log(1)');
+  });
+});
+
 test('a first visit through /panels decides the language as well', async () => {
   await withTenant(async () => {
     const { bus, calls } = busDouble();

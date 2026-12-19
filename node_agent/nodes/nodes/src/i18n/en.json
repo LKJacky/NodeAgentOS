@@ -74,6 +74,9 @@
         "name": "Name",
         "session_id": "Session id",
         "signal": "Signal"
+      },
+      "read-dev-doc": {
+        "language": "Language"
       }
     }
   },

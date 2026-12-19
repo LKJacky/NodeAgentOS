@@ -99,4 +99,9 @@ patchImports(join(targetRoot, 'nodes', 'nodes'), [
   ["from '@node-agent/runtime'", "from '../../../runtime/index.js'"],
 ]);
 
+// The nodes Developer guide lives at the repository root; carry it inside the installable dist so
+// the bundled nodes package can answer read-dev-doc without a checkout.
+const docs = join(projectRoot, '..', 'docs', 'node_dev');
+if (existsSync(docs)) cpSync(docs, join(targetRoot, 'docs', 'node_dev'), { recursive: true });
+
 console.log('copied runtime, bus and core nodes into dist');

@@ -63,9 +63,26 @@ const CAPABILITIES = [
  *  folder `node.i18n` names. The page is written in English, so English is also its first paint. */
 const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
 const RESOURCE_TEXTS = resourceTexts(RESOURCE);
-// The guide sits at the package root, which is the same directory from src (tests) and dist
-// (a deployment): one copy, no build step, and edits are visible on the next call.
-const DEV_DOC = new URL('../dev_doc.md', import.meta.url);
+// The guide is shared by every package in this checkout, not copied into one node's package. In the
+// workspace and in the cloud image it is four levels up; @node-agent/local carries a copy under
+// dist/docs so an installed package can answer without a checkout.
+const DOC_ROOTS = [
+  new URL('../../../../docs/node_dev/', import.meta.url),
+  new URL('../../../docs/node_dev/', import.meta.url),
+];
+
+/** The guide in the reader's language; English is the fallback. */
+function devDoc(language: string): string {
+  const name = language === 'zh-CN' ? 'zh.md' : 'en.md';
+  for (const root of DOC_ROOTS) {
+    try {
+      return readFileSync(new URL(name, root), 'utf8');
+    } catch {
+      // Try the copy inside the packaged dist/.
+    }
+  }
+  throw new Error(`developer guide not found: docs/node_dev/${name}`);
+}
 
 /** The capability schemas from this package's manifest, read once so the detailed prompt can list
  *  every interface with the same argument names (and optionality) the bus validates. */
@@ -311,7 +328,7 @@ class NodesRunner {
       case 'kill-node':
         return this.killNode(ctx.tenantId, args);
       case 'read-dev-doc':
-        return readFileSync(DEV_DOC, 'utf8');
+        return devDoc(pageLanguage(args));
       case PANEL:
         return this.panel(ctx, args);
       default:
@@ -491,7 +508,7 @@ class NodesRunner {
       }
     } else if (tab === 'doc') {
       try {
-        doc = readFileSync(DEV_DOC, 'utf8');
+        doc = devDoc(language);
       } catch (error) {
         notice = { kind: 'bad', text: t('doc.loadFailed', { error: reasonOf(error) }) };
       }

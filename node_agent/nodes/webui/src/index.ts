@@ -4,6 +4,7 @@
 //   GET  /            the shell page (webui.html): a list of pages, plus a frame to show one in
 //   GET  /panels      who has a page, straight out of the bus directory
 //   GET  /panel/<id>  that node's page — HTML or a DivKit card, the node rendered it itself
+//   GET  /panel/<id>/<path>  one page asset, from that node's optional `asset` capability
 //   POST /call        {tool, args} -> the bus call, verbatim: how a page talks back
 //   GET  /events      ?feed=<node>:<topic> (repeated); legacy node/topic URLs still work
 //   POST /events/subscriptions {client, feeds} -> update a shell's stream in place
@@ -25,9 +26,12 @@
 //
 // The convention is one word: a node that wants a page declares the `ui` capability. Its answer is
 // either a whole HTML document (the legacy shape, a plain string) or a DivKit envelope
-// `{ format: 'divkit', json: { card, templates? }, theme? }`. That is the entire contract between the
-// front end and the nodes — no import, no registration call, nothing a supervisor has to wire up. A
-// node that joins later has a page the moment it says so.
+// `{ format: 'divkit', json: { card, templates? }, theme? }`. A page that hydrates React (or ships
+// any other browser bundle) may also declare `asset`; webui asks it for `{ path, query }` and accepts
+// a string, or `{ content, type?, encoding?: 'utf8'|'base64', cache? }`. The page is served with a
+// panel-relative <base>, and Vite's root-relative `/assets/...` URLs are routed back to that node.
+// That is the entire contract between the front end and the nodes — no import, no registration call,
+// nothing a supervisor has to wire up. A node that joins later has a page the moment it says so.
 //
 // Together /call and /events are the two directions of the binding: a page writes with a call and
 // is told about every change on a stream — including changes it did not make itself, which is what
@@ -200,6 +204,18 @@ type Panel = {
   descs?: Readonly<Record<string, string>>;
 };
 
+/** What an optional `asset` capability answers for a React (or any bundled) page. A string is
+ *  UTF-8 text; the object form carries the MIME type and may carry binary content as base64. */
+type AssetReply =
+  | string
+  | {
+      content: string;
+      type?: string;
+      encoding?: 'utf8' | 'base64';
+      cache?: string;
+    }
+  | null;
+
 /** What a `ui` capability can answer: HTML (the legacy string, or an explicit envelope) or a DivKit
  *  card. The webui does not interpret the DivKit tree itself — it only gives it to the renderer. */
 type DivKitUi = {
@@ -220,6 +236,58 @@ function isHtmlUi(value: unknown): value is { format: 'html'; html: string } {
   if (value === null || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
   return v.format === 'html' && typeof v.html === 'string';
+}
+
+/** A panel bundle path: relative, never a traversal, query kept separately. */
+function assetPath(value: string): string | null {
+  let path: string;
+  try {
+    path = decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+  if (path === '' || path.startsWith('/') || path.includes('\\') || path.includes('\0'))
+    return null;
+  if (path.split('/').some((part) => part === '..' || part === '.')) return null;
+  return path;
+}
+
+/** A page loaded from a panel: the node whose assets a root-relative `/assets/...` belongs to. */
+function panelFromReferer(req: IncomingMessage): string | null {
+  const referer = req.headers.referer;
+  if (typeof referer !== 'string' || referer === '') return null;
+  try {
+    const path = new URL(referer, 'http://webui').pathname;
+    if (!path.startsWith('/panel/')) return null;
+    const node = path.slice('/panel/'.length).split('/')[0] ?? '';
+    return PAGE_ID.test(node) ? node : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A response header a node may choose, but only one line of it. */
+function headerValue(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim() !== '' && !/[\r\n]/.test(value)
+    ? value
+    : fallback;
+}
+
+/** Give a panel a stable base and keep its Vite `/assets/...` references under the panel route. */
+function panelHtml(html: string, node: string): string {
+  const base = `/panel/${encodeURIComponent(node)}/`;
+  let next = html;
+  if (!/<base\b/i.test(next)) {
+    const tag = `<base href="${base}">`;
+    next = /<head\b[^>]*>/i.test(next)
+      ? next.replace(/<head\b[^>]*>/i, (head) => head + tag)
+      : /<html\b[^>]*>/i.test(next)
+        ? next.replace(/<html\b[^>]*>/i, (html) => html + tag)
+        : tag + next;
+  }
+  // Vite writes absolute `/assets/...` by default. Rewriting it here keeps CSS-relative fonts and
+  // images under the same panel prefix, where `/panel/<node>/<path>` can serve them.
+  return next.replace(/(\b(?:src|href)=["'])\/assets\//g, `$1${base}assets/`);
 }
 
 /** The DivKit wrapper page and the renderer assets. They are served beside the shell, not read from a
@@ -714,14 +782,27 @@ export class WebuiNode {
       );
     }
 
+    if (req.method === 'GET' && url.startsWith('/assets/')) {
+      const tenant = this.tenantOf(req);
+      if (tenant === null) return this.unauthorized(res);
+      // Vite's default base is `/`; keep root-relative assets with the panel that asked for them.
+      const node = panelFromReferer(req) ?? new URLSearchParams(search).get('node');
+      if (node === null) return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
+      return this.onAsset(tenant, node, url.slice('/assets/'.length), search, res);
+    }
+
     if (req.method === 'GET' && url.startsWith('/panel/')) {
       const tenant = this.tenantOf(req);
       if (tenant === null) return this.unauthorized(res);
+      const rest = url.slice('/panel/'.length);
+      const slash = rest.indexOf('/');
+      if (slash >= 0 && slash < rest.length - 1)
+        return this.onAsset(tenant, rest.slice(0, slash), rest.slice(slash + 1), search, res);
       // The same decision the shell made: a page is drawn in the language of this visit.
       const language = await this.languageOf(tenant, acceptLanguageOf(req));
       return this.onPanel(
         tenant,
-        url.slice('/panel/'.length),
+        slash >= 0 ? rest.slice(0, slash) : rest,
         res,
         language ?? undefined,
         new URLSearchParams(search).get('onboarding') === '1',
@@ -790,6 +871,8 @@ export class WebuiNode {
       html = divkitPage(ui, node, language, onboarding);
     }
 
+    html = panelHtml(html, node);
+
     // Pages without a custom event watcher still have SDK i18n. Give every panel the same
     // transport before its scripts run; inside our frames the broker stays in the parent.
     if (!html.includes('/webui/events-client.js')) {
@@ -800,6 +883,52 @@ export class WebuiNode {
         : scripts + html;
     }
     this.send(res, 200, 'text/html; charset=utf-8', eventTenant(html, tenantId), 'no-store');
+  }
+
+  /** GET /panel/<node>/<path> or /assets/<path> → one file from the node's `asset` capability.
+   *
+   *  A node that renders React on the server can also ship the browser bundle and CSS it hydrates
+   *  with. The webui never reads the node's filesystem: it asks the node for one relative path and
+   *  hands the bytes back unchanged. A missing capability or file is a 404 for the asset, not an
+   *  error page for the whole panel. */
+  async onAsset(
+    tenantId: string,
+    node: string,
+    rawPath: string,
+    search: string,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (!PAGE_ID.test(node))
+      return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
+    const path = assetPath(rawPath);
+    if (path === null) return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
+    const query = search.startsWith('?') ? search.slice(1) : search;
+    const reply = await this.call(
+      tenantId,
+      `${node}.asset`,
+      query === '' ? { path } : { path, query },
+    );
+    if (!reply.ok) return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
+    const value = reply.value as AssetReply | undefined;
+    if (value === null || value === undefined)
+      return this.send(res, 404, 'text/plain; charset=utf-8', 'no such asset\n');
+    const record = typeof value === 'object' ? (value as Record<string, unknown>) : null;
+    const content = typeof value === 'string' ? value : record?.content;
+    if (typeof content !== 'string')
+      return this.send(
+        res,
+        502,
+        'text/plain; charset=utf-8',
+        'asset capability returned no content\n',
+      );
+    const binary = record?.encoding === 'base64';
+    const type = headerValue(
+      record?.type,
+      binary ? 'application/octet-stream' : 'text/plain; charset=utf-8',
+    );
+    const cache = headerValue(record?.cache, 'no-cache');
+    const body = binary ? Buffer.from(content, 'base64') : content;
+    return this.send(res, 200, type, body, cache);
   }
 
   /** GET /events?feed=<node>:<topic> → multiplexed SSE (repeated feed allowed).

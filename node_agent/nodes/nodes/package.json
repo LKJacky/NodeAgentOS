@@ -13,7 +13,6 @@
   "files": [
     "dist",
     "src/icon.svg",
-    "dev_doc.md",
     "LICENSE"
   ],
   "scripts": {
@@ -281,7 +280,12 @@
       },
       "read-dev-doc": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "language": {
+            "type": "string",
+            "description": "the reader's language: en or zh-CN"
+          }
+        },
         "description": "Read the developer guide of this package: how a node is written, run and tested"
       },
       "ui": {

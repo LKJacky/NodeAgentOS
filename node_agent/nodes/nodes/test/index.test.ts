@@ -149,9 +149,17 @@ test('read-dev-doc answers the developer guide, and it is the file on disk', asy
   assert.equal(typeof answer, 'string');
   const guide = String(answer);
   assert.match(guide, /^# Using and writing a node/);
-  // The guide must be the file a developer edits, not a stale copy inside dist.
-  const onDisk = readFileSync(new URL('../dev_doc.md', import.meta.url), 'utf8');
+  // The guide must be the shared file a developer edits, not a stale copy inside dist.
+  const onDisk = readFileSync(new URL('../../../../docs/node_dev/en.md', import.meta.url), 'utf8');
   assert.equal(answer, onDisk);
+
+  const chinese = await node.handle('read-dev-doc', { language: 'zh-CN' });
+  assert.equal(typeof chinese, 'string');
+  assert.match(String(chinese), /^# 使用和编写 node/);
+  assert.equal(
+    chinese,
+    readFileSync(new URL('../../../../docs/node_dev/zh.md', import.meta.url), 'utf8'),
+  );
   // And it has to keep the parts a reader looks for, the page's tabs first of all.
   for (const heading of [
     '## 1. Using this node',
