@@ -64,6 +64,7 @@ Every capability, as the bus dispatches it (a project is a directory in history,
 | `nodes.files-write` | `{path, content, expectedRevision?}` | JSON with the new revision; a stale revision is refused |
 | `nodes.run-node` | `{path, args?, name?, yield_ms?, timeout_ms?, max_output?}` | the session line and the first output, or the exit line; the project is started through the SDK in a permission sandbox limited to the throwaway project directory |
 | `nodes.list-nodes` | `{}` | JSON: `[{node_name, status, entry}]`, running first |
+| `nodes.restore` | `{}` | reconcile the run registry and relaunch project nodes that were running before a restart; the runtime calls it after a stack starts |
 | `nodes.kill-node` | `{name?, session_id?, signal?}` | which process was stopped |
 | `nodes.read-dev-doc` | `{language?}` | this document; `zh-CN` returns the Chinese guide |
 | `nodes.ui` | `{tab?, action?, …}` | the DivKit page above; actions come back here |

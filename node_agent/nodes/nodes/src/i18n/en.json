@@ -15,6 +15,7 @@
       "files-write": "Save file (page)",
       "run-node": "Run node",
       "list-nodes": "List running nodes",
+      "restore": "Restore project nodes",
       "kill-node": "Stop node",
       "read-dev-doc": "Developer guide",
       "ui": "Nodes page"

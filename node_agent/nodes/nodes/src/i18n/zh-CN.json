@@ -15,6 +15,7 @@
       "files-write": "保存文件（页面）",
       "run-node": "运行节点",
       "list-nodes": "列出运行中的节点",
+      "restore": "恢复项目节点",
       "kill-node": "停止节点",
       "read-dev-doc": "开发指南",
       "ui": "节点页面"

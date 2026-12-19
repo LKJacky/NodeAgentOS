@@ -260,6 +260,12 @@
         "properties": {},
         "description": "List node projects in history plus the processes this instance started: node_name and status"
       },
+      "restore": {
+        "type": "object",
+        "properties": {},
+        "description": "Reconcile the persisted run registry with the runtime and relaunch project nodes that were running before a stack restart; called by the runtime after startup",
+        "expose": false
+      },
       "kill-node": {
         "type": "object",
         "properties": {

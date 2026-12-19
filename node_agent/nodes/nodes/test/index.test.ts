@@ -18,6 +18,7 @@ const CAPABILITIES = [
   'files-write',
   'run-node',
   'list-nodes',
+  'restore',
   'kill-node',
   'read-dev-doc',
   'ui',

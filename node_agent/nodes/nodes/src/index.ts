@@ -54,6 +54,7 @@ const CAPABILITIES = [
   'files-write',
   'run-node',
   'list-nodes',
+  'restore',
   'kill-node',
   'read-dev-doc',
   PANEL,
@@ -325,6 +326,8 @@ class NodesRunner {
         return this.runNode(ctx.tenantId, args);
       case 'list-nodes':
         return this.listRuns(ctx.tenantId);
+      case 'restore':
+        return this.restore(ctx.tenantId);
       case 'kill-node':
         return this.killNode(ctx.tenantId, args);
       case 'read-dev-doc':
@@ -920,13 +923,23 @@ class NodesRunner {
     );
   }
 
+  /** The runtime calls this once, after all of a reader's nodes are on the bus. It reconciles the
+   *  persisted run registry and relaunches every project that was running before the restart;
+   *  the page itself must not be the trigger, because a reader who never opens it still expects
+   *  their project nodes to come back. */
+  private async restore(tenant: string): Promise<string> {
+    const runs = await this.reconcileRuns(tenant);
+    const next = await this.restoreRuns(tenant, runs);
+    const running = next.filter((run) => run.status === 'running').length;
+    return `restored ${running} running project node${running === 1 ? '' : 's'}`;
+  }
+
   private async listRuns(tenant: string): Promise<string> {
     // Every project in history is a node under development, even before it has been started; a
     // persisted process record for the same name overrides its status.
     const projects = await this.files.projects();
     const present = new Set(projects);
     let runs = await this.reconcileRuns(tenant);
-    runs = await this.restoreRuns(tenant, runs);
     if (runs.some((run) => run.status !== 'running' && !present.has(projectOf(run.path)))) {
       runs = await this.updateRuns((current) =>
         current.filter((run) => run.status === 'running' || present.has(projectOf(run.path))),

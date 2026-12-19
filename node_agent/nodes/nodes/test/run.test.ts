@@ -334,13 +334,14 @@ test('run-node without a runtime says so', async (t) => {
   process.env.NODE_AGENT_RUNTIME_URL = before;
 });
 
-test('a runtime-stopped run is started again when nodes is listed after a restart', async (t) => {
+test('the restore capability starts a runtime-stopped run after a restart', async (t) => {
   const { runtime, call } = await opened(t, 'nodes-restore-test-');
   await writeProject(call, 'keep', 'setInterval(() => {}, 1000);\n');
   await call('run-node', { path: 'keep/src/index.mjs', name: 'keep', yield_ms: 200 });
   // This is what a stack shutdown does to the runtime-owned process; the run record is still
-  // marked running, so the next listing must start it again.
+  // marked running, so the runtime's startup restore must start it again.
   await runtime.stopNode('keep');
+  await call('restore', {});
   const rows = JSON.parse(String(await call('list-nodes'))) as {
     node_name: string;
     status: string;

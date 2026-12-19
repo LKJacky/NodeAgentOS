@@ -19,9 +19,7 @@ import { TOKEN, connectProbe, userTenantOf } from './probe.mjs';
 
 const API_TOKEN = (() => {
   const tenant = userTenantOf(TOKEN);
-  const signature = createHmac('sha256', TOKEN)
-    .update(`api-server:${tenant}`)
-    .digest('base64url');
+  const signature = createHmac('sha256', TOKEN).update(`api-server:${tenant}`).digest('base64url');
   return `${tenant}.${signature}`;
 })();
 

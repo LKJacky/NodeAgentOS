@@ -368,11 +368,11 @@ async function main(): Promise<void> {
     for (const name of names) await runtime.connect(userId, name);
 
     // 5. Let `nodes` restore the project nodes it left marked running before the restart. This is
-    // a request over the bus, not a runtime protocol change: the node's own list-nodes path does
-    // the comparison with runtime sessions and relaunches what is gone.
+    // a request over the bus, not a runtime protocol change: the node reconciles its run registry
+    // with runtime sessions and relaunches what is gone.
     if (nodesName !== undefined) {
       try {
-        await callNode(bus, userTenant, nodesName, 'list-nodes', {}, 30_000);
+        await callNode(bus, userTenant, nodesName, 'restore', {}, 30_000);
       } catch (error) {
         console.warn(
           `nodes: startup recovery failed: ${error instanceof Error ? error.message : String(error)}`,

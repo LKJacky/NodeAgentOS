@@ -53,6 +53,7 @@ node 是总线上的一个具名参与者：它声明若干能力，并回答这
 | `nodes.files-write` | `{path, content, expectedRevision?}` | JSON 和新 revision；revision 过期会拒绝 |
 | `nodes.run-node` | `{path, args?, name?, yield_ms?, timeout_ms?, max_output?}` | session 行和第一批输出，或退出行；项目在权限沙箱里的临时目录启动 |
 | `nodes.list-nodes` | `{}` | 项目列表及本实例启动的进程：node_name 和 status |
+| `nodes.restore` | `{}` | 核对 run registry，并重启重启前处于 running 的项目节点；runtime 在 stack 启动后调用 |
 | `nodes.kill-node` | `{name?, session_id?}` | 停止 run-node 启动的进程 |
 | `nodes.read-dev-doc` | `{language?}` | 这份开发指南；`language` 为 `zh-CN` 时返回中文 |
 | `nodes.ui` | `{tab?, action?, …}` | 页面卡片；所有 action 回到这里 |
