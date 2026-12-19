@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadNodePackage, manifestFromPackage, nodeManifestOfPackage, packLocalPackage } from './dist/index.js';
+import { isServeId } from './dist/package.js';
 
 const root = mkdtempSync(join(tmpdir(), 'node-agent-package-'));
 mkdirSync(join(root, 'dist'), { recursive: true });
@@ -38,6 +39,10 @@ assert.deepEqual(manifest, {
   icon: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
   caps: { ping: { type: 'object', properties: {} } },
 });
+
+// The runtime gives a project node the public `private.<local>` identity; the bus adds the tenant.
+assert.equal(isServeId('private.notes'), true);
+assert.equal(isServeId('private.alice.notes'), false, 'the SDK never sees a routing tenant');
 
 // A package that names its i18n folder gets its display names from the files in it — and its
 // identifiers stay exactly what the manifest declared.

@@ -137,7 +137,7 @@ test('run-node asks the runtime to connect the caller to the child it started', 
   assert.deepEqual(connects.at(-1), {
     path: '/nodes/connect',
     authorization: `Bearer ${serviceToken}`,
-    body: { user: id, name: 'demo' },
+    body: { user: id, name: 'private.demo' },
   });
   // A runtime-owned project child is stopped through the same node lifecycle as a package node.
   const launches = seen.filter((entry) => entry.path === '/node/launch');
@@ -152,13 +152,13 @@ test('run-node asks the runtime to connect the caller to the child it started', 
   assert.match(String(await call('kill-node', { name: 'demo' })), /killed node demo/);
   const stops = seen.filter((entry) => entry.path === '/node/stop');
   assert.equal(stops.length, 1);
-  assert.deepEqual(stops[0]?.body, { node: 'demo' });
+  assert.deepEqual(stops[0]?.body, { node: 'demo', user: id });
   const disconnects = seen.filter((entry) => entry.path === '/nodes/disconnect');
   assert.equal(disconnects.length, 1);
   assert.deepEqual(disconnects[0], {
     path: '/nodes/disconnect',
     authorization: `Bearer ${serviceToken}`,
-    body: { user: id, name: 'demo' },
+    body: { user: id, name: 'private.demo' },
   });
 });
 

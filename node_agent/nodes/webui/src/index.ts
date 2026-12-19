@@ -159,8 +159,10 @@ const OPEN = BIND === '0.0.0.0' ? '127.0.0.1' : BIND;
 const MAX_BODY = 8 << 20;
 
 /** A page id is a node id, and node ids are tame — so refuse anything odd before it reaches the
- *  bus (no "..", no slashes, no dots that would mean a different node). */
+ *  bus (no "..", no slashes, no dots that would mean a different node). The one dotted name the
+ *  runtime hands a node is its reserved `private.<local>` display name. */
 const ID = /^[A-Za-z0-9_-]+$/;
+const PAGE_ID = /^(?:private\.)?[A-Za-z0-9_-]+$/;
 
 /** Event topics are node ids with optional dot-separated channels (`mindmap.view`). Every segment
  *  follows the node-id alphabet, so namespaced topics work without admitting paths or empty parts. */
@@ -444,7 +446,9 @@ export class WebuiNode {
   }
 
   private async call(tenantId: string, tool: string, args: ToolArgs): Promise<LegacyReply> {
-    const dot = tool.indexOf('.');
+    // Capability names cannot contain dots; a private node's display name can (`private.notes`).
+    // Split at the last dot so both ordinary and private addresses reach the right node.
+    const dot = tool.lastIndexOf('.');
     if (dot <= 0 || dot === tool.length - 1) return { ok: false, error: `not an address: ${tool}` };
     try {
       const reply = await this.bus.call({
@@ -767,7 +771,7 @@ export class WebuiNode {
     onboarding = false,
   ): Promise<void> {
     const known = (await this.panels(tenantId)).some((p) => p.node === node);
-    if (!ID.test(node) || !known) {
+    if (!PAGE_ID.test(node) || !known) {
       return this.send(res, 404, 'text/plain; charset=utf-8', `no such node "${node}"\n`);
     }
 

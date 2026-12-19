@@ -219,6 +219,38 @@ test('a panel carries the display name its node publishes, and the canonical nam
   });
 });
 
+test('a private-prefixed node can be opened as a page', async () => {
+  await withTenant(async () => {
+    const { bus, answering, calls } = busDouble({
+      nodes: [
+        {
+          name: 'private.ledger',
+          desc: 'ledger',
+          icon: '',
+          scope: 'shared',
+        },
+      ],
+      caps: () => [
+        {
+          cap: 'ui',
+          parameters: { type: 'object', properties: {}, description: 'Ledger' },
+        },
+      ],
+    });
+    const webui = new WebuiNode(bus as never);
+
+    answering({ ok: true, value: '<!doctype html><html lang="en"></html>' });
+    const page = await visit(webui, '/panel/private.ledger', 'en');
+    assert.equal(page.status, 200);
+    assert.match(page.body, /<html lang="en">/);
+    assert.deepEqual(
+      calls.filter((call) => call.cap === 'ui').map((call) => call.to),
+      ['private.ledger'],
+      'the dotted display name must survive address splitting',
+    );
+  });
+});
+
 test('a request with no browser preference asks with no header rather than an empty one', async () => {
   await withTenant(async () => {
     const { bus, calls } = busDouble();

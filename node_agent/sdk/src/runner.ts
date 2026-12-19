@@ -3,7 +3,7 @@
 import { NodeHost } from './host.js';
 import { LegacyBusSession } from './legacy_session.js';
 import { WebSocketBusSession } from './bus_session.js';
-import { isNodeId, loadNodePackage } from './package.js';
+import { isServeId, loadNodePackage } from './package.js';
 import type { NodeManifest } from './envelope.js';
 import type { LocalizedText } from './i18n-resource.js';
 
@@ -33,7 +33,7 @@ function manifestOf(
 ): NodeManifest {
   let next = manifest;
   if (id !== undefined) {
-    if (!isNodeId(id)) throw new Error(`serve id is not a bus name: ${id}`);
+    if (!isServeId(id)) throw new Error(`serve id is not a bus name: ${id}`);
     // The package id is the node id (see package.ts), so a rename renames both halves of it.
     next = { ...next, name: id, packageId: id };
   }

@@ -65,6 +65,48 @@ interface EnvelopeRegistration {
 
 const PRIVATE_TOKEN_PREFIX = 'private-node:';
 
+/** The reserved prefix for a node that `nodes` starts for one tenant. Its wire name is
+ * `private.<tenant>.<local>`, but a node only ever sees `private.<local>`; the tenant stays in
+ * the bus's routing table, never in a name handed to a node. */
+export const PRIVATE_NODE_PREFIX = 'private.';
+const PRIVATE_NODE_LOCAL = /^[a-z][a-z0-9-]{0,63}$/;
+
+export function privateNodeParts(name: string): { tenant: string; local: string } | null {
+  if (!name.startsWith(PRIVATE_NODE_PREFIX)) return null;
+  const rest = name.slice(PRIVATE_NODE_PREFIX.length);
+  const dot = rest.lastIndexOf('.');
+  if (dot <= 0 || dot === rest.length - 1) return null;
+  const tenant = rest.slice(0, dot);
+  const local = rest.slice(dot + 1);
+  return PRIVATE_NODE_LOCAL.test(local) ? { tenant, local } : null;
+}
+
+/** How a node's wire name is shown inside one tenant's space. */
+export function publicNodeName(tenant: string, name: string): string {
+  const parts = privateNodeParts(name);
+  return parts !== null && parts.tenant === tenant ? `${PRIVATE_NODE_PREFIX}${parts.local}` : name;
+}
+
+/** The wire name a tenant's public `private.<local>` refers to. */
+function wireNodeName(tenant: string, name: string): string {
+  if (!name.startsWith(PRIVATE_NODE_PREFIX)) return name;
+  const parts = privateNodeParts(name);
+  if (parts !== null && parts.tenant === tenant) return name;
+  const local = name.slice(PRIVATE_NODE_PREFIX.length);
+  return PRIVATE_NODE_LOCAL.test(local) ? `${PRIVATE_NODE_PREFIX}${tenant}.${local}` : name;
+}
+
+/** The wire name a trusted shared connection may register. `owner` comes from the connection's
+ *  query, never from the manifest: a node cannot choose somebody else's reader. */
+function ownerWireName(name: string, owner: string): string | null {
+  if (!name.startsWith(PRIVATE_NODE_PREFIX)) return name;
+  const parts = privateNodeParts(name);
+  if (parts !== null) return owner === '' || parts.tenant === owner ? name : null;
+  if (owner === '') return null;
+  const local = name.slice(PRIVATE_NODE_PREFIX.length);
+  return PRIVATE_NODE_LOCAL.test(local) ? `${PRIVATE_NODE_PREFIX}${owner}.${local}` : null;
+}
+
 /** Mint the credential used only on the trusted runtime-to-bus hop for one user's outside node. */
 export function privateNodeToken(busToken: string, tenantId: string): string {
   const signature = createHmac('sha256', busToken)
@@ -216,13 +258,15 @@ class User {
   }
 
   connect(name: string): void {
-    if (!this.bus.envelopeNodes.has(name)) throw new Error(`no such shared node: ${name}`);
-    this.nodes.add(name);
+    const wire = wireNodeName(this.id, name);
+    if (!this.bus.envelopeNodes.has(wire)) throw new Error(`no such shared node: ${name}`);
+    this.nodes.add(wire);
   }
 
   disconnect(name: string): void {
-    const shared = this.bus.envelopeNodes.get(name);
-    this.nodes.delete(name);
+    const wire = wireNodeName(this.id, name);
+    const shared = this.bus.envelopeNodes.get(wire);
+    this.nodes.delete(wire);
     if (shared === undefined) return;
     for (const [topic, audience] of this.subscriptions) {
       audience.delete(shared);
@@ -231,8 +275,9 @@ class User {
   }
 
   resolve(name: string): EnvelopeRegistration | undefined {
+    const wire = wireNodeName(this.id, name);
     return (
-      (this.nodes.has(name) ? this.bus.envelopeNodes.get(name) : undefined) ??
+      (this.nodes.has(wire) ? this.bus.envelopeNodes.get(wire) : undefined) ??
       this.bus.privateNodes.get(this.id)?.get(name)
     );
   }
@@ -257,10 +302,16 @@ class User {
   /** Shared nodes win by name; private nodes fill the names no connected shared node owns. */
   entries(): NodeEntry[] {
     const entries = new Map<string, NodeEntry>();
-    const entryOf = (node: EnvelopeRegistration, scope: NodeEntry['scope']): NodeEntry => ({
-      name: node.manifest.name,
+    const entryOf = (
+      node: EnvelopeRegistration,
+      scope: NodeEntry['scope'],
+      name = node.manifest.name,
+      wire = node.manifest.name,
+    ): NodeEntry => ({
+      name,
       desc: node.manifest.desc,
-      packageId: node.manifest.packageId,
+      // A reserved private name is a routing detail. Do not leak its tenant through packageId.
+      packageId: privateNodeParts(wire) === null ? node.manifest.packageId : name,
       version: node.manifest.version,
       publisher: node.manifest.publisher,
       bindings: node.manifest.bindings,
@@ -270,9 +321,13 @@ class User {
     });
     for (const [name, node] of this.bus.privateNodes.get(this.id) ?? [])
       entries.set(name, entryOf(node, 'private'));
-    for (const name of this.nodes) {
-      const node = this.bus.envelopeNodes.get(name);
-      if (node !== undefined) entries.set(name, entryOf(node, 'shared'));
+    for (const wire of this.nodes) {
+      const node = this.bus.envelopeNodes.get(wire);
+      if (node === undefined) continue;
+      const parts = privateNodeParts(wire);
+      if (parts !== null && parts.tenant !== this.id) continue;
+      const name = parts === null ? wire : `${PRIVATE_NODE_PREFIX}${parts.local}`;
+      entries.set(name, entryOf(node, 'shared', name, wire));
     }
     return [...entries.values()];
   }
@@ -315,7 +370,7 @@ class User {
 
     busLog('debug', 'call', {
       tenant: this.id,
-      from: caller.manifest.name,
+      from: publicNodeName(this.id, caller.manifest.name),
       to: targetName,
       cap: frame.payload.cap,
       id: frame.id,
@@ -370,9 +425,19 @@ class User {
     const timer = setTimeout(() => this.expire(key), expires - now);
     timer.unref();
     const alias = typeof frame.from === 'string' ? frame.from.trim() : '';
-    const from = caller.super && alias !== '' && TOPIC.test(alias) ? alias : caller.manifest.name;
+    const from =
+      caller.super && alias !== '' && TOPIC.test(alias)
+        ? alias
+        : publicNodeName(this.id, caller.manifest.name);
     this.pending.set(key, { caller, target, id: frame.id, from, timer });
-    tell(target.link, { ...frame, from, tenantId: this.id });
+    // The target's SDK checks `to` against its own manifest name, which is the wire name. Only
+    // the caller-facing `from` is sanitized; the tenant never reaches either side.
+    tell(target.link, {
+      ...frame,
+      to: publicNodeName(this.id, target.manifest.name),
+      from,
+      tenantId: this.id,
+    });
   }
 
   /** The wait a call's frame allowed is over: drop it and tell the caller what became of it. */
@@ -396,13 +461,8 @@ class User {
 
   event(frame: EventEnvelope, from: EnvelopeRegistration): void {
     // `from` is the bus's authenticated registration; a payload cannot choose or forge it.
-    this.notify(
-      from.manifest.name,
-      frame.payload?.topic ?? '',
-      frame.payload.value,
-      undefined,
-      from.manifest.name,
-    );
+    const name = publicNodeName(this.id, from.manifest.name);
+    this.notify(name, frame.payload?.topic ?? '', frame.payload.value, undefined, name);
   }
 
   /** Register this exact node connection's interest in a node/topic pair. */
@@ -453,7 +513,7 @@ class User {
         id: randomUUID(),
         type: 'event',
         from,
-        to: entry.manifest.name,
+        to: publicNodeName(this.id, entry.manifest.name),
         tenantId: this.id,
         payload: { node, topic, value },
       });
@@ -530,7 +590,7 @@ class User {
     tell(caller.link, {
       id: randomUUID(),
       type: 'result',
-      from: caller.manifest.name,
+      from: publicNodeName(this.id, caller.manifest.name),
       to: frame.from,
       replyTo: frame.id,
       tenantId: this.id,
@@ -546,8 +606,8 @@ class User {
   ): void {
     busLog('debug', 'call.done', {
       tenant: this.id,
-      from: target.manifest.name,
-      to: caller.manifest.name,
+      from: publicNodeName(this.id, target.manifest.name),
+      to: publicNodeName(this.id, caller.manifest.name),
       id: replyTo,
       ok: outcome.ok,
       ...(outcome.ok ? {} : { error: outcome.error }),
@@ -555,8 +615,8 @@ class User {
     tell(caller.link, {
       id: randomUUID(),
       type: 'result',
-      from: target.manifest.name,
-      to: caller.manifest.name,
+      from: publicNodeName(this.id, target.manifest.name),
+      to: publicNodeName(this.id, caller.manifest.name),
       replyTo,
       tenantId: this.id,
       payload: outcome,
@@ -658,8 +718,8 @@ export class Bus {
       payload: {
         cap: AUTHORIZE_CAP,
         args: {
-          caller: caller.manifest.name,
-          target: target.manifest.name,
+          caller: publicNodeName(user.id, caller.manifest.name),
+          target: publicNodeName(user.id, target.manifest.name),
           cap: frame.payload.cap,
           tenant: user.id,
           defaultCallers,
@@ -879,8 +939,7 @@ class Connection {
     if (user === undefined) {
       // The user was destroyed while this frame was in flight. Dropping the frame is right:
       // recreating the space would leak it, and answering a call for a dead space helps nobody.
-      if (frame.type === 'call')
-        return this.result(frame, { ok: false, error: 'no such user' });
+      if (frame.type === 'call') return this.result(frame, { ok: false, error: 'no such user' });
       return;
     }
     switch (frame.type) {
@@ -1012,14 +1071,25 @@ class Connection {
     const policyError = normalizeManifestPolicy(manifest);
     if (policyError !== null) return this.refuse(frame, policyError);
 
-    const name = manifest.name;
+    const trustedShared = this.isControl || this.isSuper || this.link.token === this.bus.token;
+    const owner = this.link.owner;
+    if (owner !== '' && (!trustedShared || !isUserId(owner)))
+      return this.refuse(frame, 'invalid private owner');
+
     const scope: NodeEntry['scope'] = tenantId === undefined ? 'shared' : 'private';
+    const requested = manifest.name;
+    if (requested.startsWith(PRIVATE_NODE_PREFIX) && tenantId !== undefined)
+      return this.refuse(frame, 'the private node prefix is reserved');
+    const name = ownerWireName(requested, owner);
+    if (name === null)
+      return this.refuse(frame, 'a private node name must be private.<tenant>.<node>');
+    const registered = name === requested ? manifest : { ...manifest, name };
     this.link.chunks = frame.payload.chunks === true;
     const registry =
       tenantId === undefined ? this.bus.envelopeNodes : this.bus.privateMap(tenantId, true)!;
     const previous = this.node;
     if (previous !== null && previous.manifest.name === name) {
-      previous.manifest = manifest;
+      previous.manifest = registered;
       this.result(frame, { ok: true, value: { scope } });
       return;
     }
@@ -1038,7 +1108,13 @@ class Connection {
       return this.refuse(frame, `the name "${name}" is already taken by another connection`);
 
     if (previous !== null) this.remove(previous, 'the node re-registered');
-    this.node = { id: randomUUID(), manifest, link: this.link, tenantId, super: this.isSuper };
+    this.node = {
+      id: randomUUID(),
+      manifest: registered,
+      link: this.link,
+      tenantId,
+      super: this.isSuper,
+    };
     registry.set(name, this.node);
     busLog('info', 'node.register', {
       connection: this.id,
@@ -1062,7 +1138,10 @@ class Connection {
 
   private onUnregister(frame: UnregisterEnvelope): void {
     const self = this.node;
-    if (self === null || frame.payload?.name !== self.manifest.name) return;
+    const requested = frame.payload?.name;
+    if (self === null || typeof requested !== 'string') return;
+    const name = ownerWireName(requested, this.link.owner);
+    if (name === null || name !== self.manifest.name) return;
     busLog('info', 'node.unregister', {
       connection: this.id,
       node: self.manifest.name,

@@ -100,8 +100,8 @@ export class RuntimeClient implements Runtime {
     return nodeHandle(this, view);
   }
 
-  async stopNode(node: string): Promise<void> {
-    await this.call('POST', '/node/stop', { node });
+  async stopNode(node: string, user?: string): Promise<void> {
+    await this.call('POST', '/node/stop', user === undefined ? { node } : { node, user });
   }
 
   async connect(user: string, node: string): Promise<NodeHandle> {

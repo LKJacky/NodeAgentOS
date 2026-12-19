@@ -183,18 +183,29 @@ function upgrade(sock: Socket, head: Buffer, rest: Buffer): Link | null {
   );
 
   // Whatever arrived behind the head is already frames: a client does not have to wait for the 101.
-  return new Link(sock, rest, tokenOf(request));
+  return new Link(sock, rest, tokenOf(request), ownerOf(request));
+}
+
+/** One query field of the WebSocket URL. */
+function queryOf(request: string, name: string): string {
+  const target = request.split(' ')[1] ?? '/';
+  try {
+    return new URL(target, 'ws://bus').searchParams.get(name) ?? '';
+  } catch {
+    return '';
+  }
 }
 
 /** The bearer query of the WebSocket URL: the token a front door authenticates the upgrade with.
  *  The bus checks it before it accepts a registration. */
 function tokenOf(request: string): string {
-  const target = request.split(' ')[1] ?? '/';
-  try {
-    return new URL(target, 'ws://bus').searchParams.get('token') ?? '';
-  } catch {
-    return '';
-  }
+  return queryOf(request, 'token');
+}
+
+/** The owner a trusted shared connection registers private nodes for. It is only honoured on the
+ *  service/control connection; a node cannot choose another reader by adding a query field. */
+function ownerOf(request: string): string {
+  return queryOf(request, 'owner');
 }
 
 /** One accepted socket, its conversation carried inside WebSocket messages — the bus's half of the
@@ -214,6 +225,8 @@ export class Link implements Wire {
   chunks = false;
   /** The query credential this connection presented, if any; empty when it presented none. */
   readonly token: string;
+  /** The reader a trusted shared connection registers private nodes for, when it said so. */
+  readonly owner: string;
   private lost: ((why: string) => void) | null = null;
   private dead = false;
 
@@ -221,10 +234,11 @@ export class Link implements Wire {
   private buf: Buffer = Buffer.alloc(0);
   private parts: Buffer[] = [];
 
-  constructor(socket: Socket, rest: Buffer, token = '') {
+  constructor(socket: Socket, rest: Buffer, token = '', owner = '') {
     this.socket = socket;
     this.rest = rest;
     this.token = token;
+    this.owner = owner;
   }
 
   receive<F>(onFrame: (frame: F) => void, onLost: (why: string) => void): void {

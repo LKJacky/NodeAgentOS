@@ -29,6 +29,9 @@ export interface NodePackageBlock {
 }
 
 const ID = /^[a-z][a-z0-9-]{0,62}$/;
+/** A runtime-assigned public identity: `private.<local>`. The bus adds and removes the tenant
+ * segment on its side, so the SDK never sees a routing name. */
+const SERVE_ID = /^private\.[a-z][a-z0-9-]{0,63}$/;
 
 /** Is this a key a node may keep an object under? The rule `node.bindings` is held to, exported so
  *  a host refuses at runtime exactly the keys the package schema would have refused. */
@@ -40,6 +43,11 @@ export function isBindingKey(value: string): boolean {
  *  runtime that takes an id from its caller (serve --local) refuses the same values it would. */
 export function isNodeId(value: string): boolean {
   return ID.test(value);
+}
+
+/** A bus name the runtime may assign: the package's own id, or a reserved private identity. */
+export function isServeId(value: string): boolean {
+  return ID.test(value) || SERVE_ID.test(value);
 }
 const PACKAGE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const VERSION =

@@ -1,5 +1,12 @@
 // node-agent-bus: the bus and the envelope wire — it knows no model and no concrete node.
-export { Bus, SERVICE_TENANT, privateNodeToken } from './bus.js';
+export {
+  Bus,
+  PRIVATE_NODE_PREFIX,
+  SERVICE_TENANT,
+  privateNodeParts,
+  privateNodeToken,
+  publicNodeName,
+} from './bus.js';
 export type { AuthorizationVerdict, BusLimits, BusPermissions } from './bus.js';
 export { DEFAULT_HOST, DEFAULT_PORT, busAddress, busFromEnv, socketUrl } from './node.js';
 export { UsageError, busArgsOrExit, busUsage, listenAddress, parseBusArgs } from './args.js';

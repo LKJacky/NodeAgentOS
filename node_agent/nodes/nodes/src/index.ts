@@ -540,7 +540,7 @@ class NodesRunner {
 
   /** Reconcile persisted runs with the runtime: expired runs are stopped through the runtime, and
    *  a runtime-written exit outcome becomes a terminal record. */
-  private async reconcileRuns(): Promise<RunRecord[]> {
+  private async reconcileRuns(tenant: string): Promise<RunRecord[]> {
     const state = await this.readRuns();
     const outcomes = new Map<string, ExitOutcome>();
     const expired: RunRecord[] = [];
@@ -562,7 +562,7 @@ class NodesRunner {
     for (const run of expired) {
       if (client === null) continue;
       try {
-        await client.stopNode(run.name);
+        await client.stopNode(run.name, tenant);
       } catch {
         // The runtime may already be gone; the timeout record still stands.
       }
@@ -621,7 +621,7 @@ class NodesRunner {
     while (Date.now() < deadline) {
       if (stopped()) return null;
       try {
-        await client.connect(tenant, name);
+        await client.connect(tenant, `private.${name}`);
         return null;
       } catch (error) {
         last = reasonOf(error);
@@ -638,7 +638,7 @@ class NodesRunner {
     const client = this.runtimeClient();
     if (client === null) return null;
     try {
-      await client.disconnect(tenant, name);
+      await client.disconnect(tenant, `private.${name}`);
       return null;
     } catch (error) {
       return reasonOf(error);
@@ -668,7 +668,7 @@ class NodesRunner {
     const timeoutMs = count(args.timeout_ms) ?? 0;
     const client = this.runtimeClient();
     if (client === null) throw new Error('run-node needs the runtime (NODE_AGENT_RUNTIME_URL)');
-    await this.reconcileRuns();
+    await this.reconcileRuns(tenant);
 
     const url = `nodes://${encodeURIComponent(tenant)}/${encodeURIComponent(project)}`;
     const handle = await client.launchNode(name, { dir: url, name, args: extra });
@@ -750,7 +750,7 @@ class NodesRunner {
     if (!closed && (timedOut || (timeoutAt !== null && Date.now() >= timeoutAt))) {
       timedOut = true;
       try {
-        await client.stopNode(name);
+        await client.stopNode(name, tenant);
       } catch {
         // The runtime owns the process; it may already have stopped it.
       }
@@ -908,7 +908,7 @@ class NodesRunner {
     // persisted process record for the same name overrides its status.
     const projects = await this.files.projects();
     const present = new Set(projects);
-    let runs = await this.reconcileRuns();
+    let runs = await this.reconcileRuns(tenant);
     runs = await this.restoreRuns(tenant, runs);
     if (runs.some((run) => run.status !== 'running' && !present.has(projectOf(run.path)))) {
       runs = await this.updateRuns((current) =>
@@ -950,7 +950,7 @@ class NodesRunner {
     const session = text(args.session_id).trim();
     if (name === '' && session === '')
       throw new Error('kill-node wants name=<run-node name> or session_id=<session>');
-    const runs = await this.reconcileRuns();
+    const runs = await this.reconcileRuns(tenant);
     const matches = runs.filter((run) =>
       session !== '' ? run.session === session : run.name === name,
     );
@@ -968,7 +968,7 @@ class NodesRunner {
     const client = this.runtimeClient();
     if (client === null) throw new Error('kill-node needs the runtime (NODE_AGENT_RUNTIME_URL)');
     try {
-      await client.stopNode(run.name);
+      await client.stopNode(run.name, tenant);
     } catch (error) {
       throw new Error(`kill-node: runtime could not stop ${run.name}: ${reasonOf(error)}`);
     }

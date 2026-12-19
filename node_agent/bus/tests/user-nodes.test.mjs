@@ -62,6 +62,27 @@ async function register(t, bus, name) {
   return ws;
 }
 
+async function registerOwned(t, bus, owner, name) {
+  const ws = await open(
+    `${bus.url}?token=${encodeURIComponent(TOKEN)}&owner=${encodeURIComponent(owner)}`,
+  );
+  t.after(() => ws.close());
+  ws.send(
+    JSON.stringify({
+      id: `reg-owned-${name}`,
+      type: 'register',
+      from: 'ignored',
+      to: name,
+      tenantId: ALICE,
+      deadline: Date.now() + 5_000,
+      payload: { manifest: MANIFEST(name) },
+    }),
+  );
+  const answer = await next(ws);
+  assert.equal(answer.payload.ok, true);
+  return ws;
+}
+
 async function ask(ws, type, payload) {
   const id = `${type}-${Math.random()}`;
   ws.send(
@@ -337,4 +358,102 @@ test('a shared name cannot collide with a private name', async (t) => {
   assert.equal(answer.payload.ok, false);
   assert.match(answer.payload.error, /already taken by a private node/);
   assert.equal(bus.envelopeNodes.has('external'), false);
+});
+
+test('a reserved private name is shown without its tenant', async (t) => {
+  const bus = await new Bus(TOKEN, CONTROL).listen(0);
+  t.after(() => bus.close());
+  const wire = `private.${ALICE}.notes`;
+  await register(t, bus, wire);
+
+  const alice = bus.user(ALICE, true);
+  alice.connect('private.notes');
+  const entries = alice.entries();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].name, 'private.notes');
+  assert.equal(entries[0].packageId, 'private.notes', 'the tenant is not leaked through packageId');
+  assert.equal(entries[0].scope, 'shared');
+  assert.equal(alice.resolve('private.notes')?.manifest.name, wire);
+
+  const bob = bus.user(BOB, true);
+  assert.deepEqual(bob.entries(), [], 'another tenant does not see the node');
+  assert.equal(bob.resolve('private.notes'), undefined);
+});
+
+test('a shared private registration takes its owner from the connection', async (t) => {
+  const bus = await new Bus(TOKEN, CONTROL).listen(0);
+  t.after(() => bus.close());
+  const wire = `private.${ALICE}.notes`;
+  await registerOwned(t, bus, ALICE, 'private.notes');
+
+  assert.equal(bus.envelopeNodes.has(wire), true, 'the bus stores the routing name');
+  assert.equal(bus.envelopeNodes.has('private.notes'), false);
+
+  const alice = bus.user(ALICE, true);
+  alice.connect('private.notes');
+  assert.deepEqual(
+    alice.entries().map((entry) => entry.name),
+    ['private.notes'],
+    'the node sees only its public identity',
+  );
+  assert.equal(alice.resolve('private.notes')?.manifest.name, wire);
+
+  const bob = bus.user(BOB, true);
+  assert.equal(bob.resolve('private.notes'), undefined, 'another tenant cannot address it');
+});
+
+test('the private prefix is reserved for the runtime', async (t) => {
+  const bus = await new Bus(TOKEN, CONTROL).listen(0);
+  t.after(() => bus.close());
+
+  const privateAnswer = await attemptPrivate(t, bus, ALICE, 'private.external');
+  assert.equal(privateAnswer.payload.ok, false);
+  assert.match(privateAnswer.payload.error, /prefix is reserved/);
+
+  const malformed = await attemptShared(t, bus, 'private.not-a-routing-name');
+  assert.equal(malformed.payload.ok, false);
+  assert.match(malformed.payload.error, /private\.<tenant>\.<node>/);
+});
+
+test('a call to private.<local> reaches the wire name and sees no tenant', async (t) => {
+  const bus = await new Bus(TOKEN, CONTROL).listen(0);
+  t.after(() => bus.close());
+  const wire = `private.${ALICE}.notes`;
+  const caller = await register(t, bus, 'agent');
+  const target = await register(t, bus, wire);
+  const alice = bus.user(ALICE, true);
+  alice.connect('agent');
+  alice.connect('private.notes');
+
+  caller.send(
+    JSON.stringify({
+      id: 'call-1',
+      type: 'call',
+      from: 'agent',
+      to: 'private.notes',
+      tenantId: ALICE,
+      deadline: Date.now() + 5_000,
+      payload: { cap: 'ping', args: {} },
+    }),
+  );
+  const call = await next(target);
+  assert.equal(call.type, 'call');
+  assert.equal(call.to, 'private.notes', 'the target sees its public identity, never the tenant');
+  assert.equal(call.from, 'agent');
+
+  target.send(
+    JSON.stringify({
+      id: 'result-1',
+      type: 'result',
+      from: wire,
+      to: call.from,
+      replyTo: call.id,
+      tenantId: ALICE,
+      payload: { ok: true, value: 'pong' },
+    }),
+  );
+  const result = await next(caller);
+  assert.equal(result.type, 'result');
+  assert.equal(result.from, 'private.notes');
+  assert.equal(result.payload.value, 'pong');
 });

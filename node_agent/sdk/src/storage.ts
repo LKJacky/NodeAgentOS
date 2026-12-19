@@ -140,6 +140,9 @@ class BusBackend implements Backend {
 }
 
 async function backend(ctx: UnitContext): Promise<Backend> {
+  // A node started by `nodes` has the public identity `private.<local>`. Its registration is
+  // shared infrastructure, so its units belong in the tenant's history, not in a local file.
+  if (ctx.nodeId.startsWith('private.')) return new BusBackend(ctx);
   if (typeof ctx.listNodes !== 'function')
     throw new Error(`node ${ctx.nodeId} has no bus directory`);
   const self = (await ctx.listNodes()).find((node) => node.name === ctx.nodeId);
