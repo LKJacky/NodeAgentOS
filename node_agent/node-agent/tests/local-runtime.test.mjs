@@ -61,6 +61,22 @@ test('connect starts a bus and a shared node; disconnect keeps the node', async 
   }
 });
 
+test('process isolation runs the same package under the permission sandbox', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-process-'));
+  const runtime = new LocalRuntime({
+    home,
+    isolation: 'process',
+    env: { NODE_AGENT_WEBUI_PORT: '0' },
+  });
+  try {
+    const node = await runtime.launchNode('webui', { env: { NODE_AGENT_WEBUI_PORT: '0' } });
+    assert.equal(node.name, 'webui');
+    assert.notEqual(node.pid, process.pid, 'process isolation is a separate child');
+  } finally {
+    await runtime.stopAll();
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test('discovery finds local nodes, and launchNode accepts just a name', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-discover-'));
@@ -68,7 +84,9 @@ test('discovery finds local nodes, and launchNode accepts just a name', async ()
   try {
     const nodes = await runtime.discoverNodes();
     assert.equal(new Set(nodes.map((node) => node.dir)).size, nodes.length);
-    assert.ok(nodes.some((node) => node.name === 'history' && node.package === 'node-agent-history'));
+    assert.ok(
+      nodes.some((node) => node.name === 'history' && node.package === 'node-agent-history'),
+    );
     assert.ok(nodes.some((node) => node.name === 'webui' && node.package === 'node-agent-webui'));
     const webui = await runtime.launchNode('webui', { env: { NODE_AGENT_WEBUI_PORT: '0' } });
     assert.equal(webui.name, 'webui');
@@ -102,7 +120,6 @@ test('a generated bus token survives a restart, so a user keeps one history part
   }
 });
 
-
 test('rotating NODE_AGENT_TOKEN keeps every user in the same history partition', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-salt-'));
   const first = new LocalRuntime({ home, token: 'first-bus-token' });
@@ -126,7 +143,6 @@ test('rotating NODE_AGENT_TOKEN keeps every user in the same history partition',
   }
 });
 
-
 test('concurrent users share one launch instead of racing the same node name', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-race-'));
   const runtime = new LocalRuntime({ home, env: { NODE_AGENT_WEBUI_PORT: '0' } });
@@ -143,7 +159,6 @@ test('concurrent users share one launch instead of racing the same node name', a
     await rm(home, { recursive: true, force: true });
   }
 });
-
 
 test('runtime API authenticates and forwards connect/disconnect', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-api-'));
@@ -220,7 +235,6 @@ test('runtime API authenticates and forwards connect/disconnect', async () => {
   }
 });
 
-
 test('createUser makes a home and destroyUser removes it', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-user-'));
   const runtime = new LocalRuntime({ home });
@@ -236,7 +250,6 @@ test('createUser makes a home and destroyUser removes it', async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
-
 
 test('RuntimeClient speaks the same contract over HTTP', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-client-'));

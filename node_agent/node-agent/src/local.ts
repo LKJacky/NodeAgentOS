@@ -167,6 +167,36 @@ export interface LocalRuntimeOptions extends RuntimeServerOptions {
   bus?: Bus;
 }
 
+/** Node's permission-model flags shared by every runtime launch: read the package and SDK, write
+ *  only the node's own home, and open the bus socket. The built-ins that own worker threads get
+ *  `--allow-worker`; only the shell gets `--allow-child-process`, because spawning is its job. */
+function sandboxArgs(options: {
+  read: readonly string[];
+  write: readonly string[];
+  allowWorker?: boolean;
+  allowChildProcess?: boolean;
+}): string[] {
+  const args = ['--permission'];
+  for (const path of new Set(options.read)) args.push(`--allow-fs-read=${resolve(path)}`);
+  for (const path of new Set(options.write)) args.push(`--allow-fs-write=${resolve(path)}`);
+  args.push('--allow-net');
+  if (options.allowWorker === true) args.push('--allow-worker');
+  if (options.allowChildProcess === true) args.push('--allow-child-process');
+  args.push('--disable-warning=ExperimentalWarning');
+  return args;
+}
+
+function sdkRoot(): string {
+  return resolve(dirname(createRequire(import.meta.url).resolve('@node-agent/sdk')), '..');
+}
+
+/** The shell is the one node whose job is to spawn commands; its configured root is also the one
+ *  path it may read and write outside its package. */
+function shellSandboxPaths(env: Record<string, string>): { read: string[]; write: string[] } {
+  const configured = (env.NODE_AGENT_SHELL_ROOT ?? env.NODE_AGENT_WORKSPACE ?? '').trim();
+  return configured === '' ? { read: [], write: [] } : { read: [configured], write: [configured] };
+}
+
 function startProcess(
   command: string,
   args: readonly string[],
@@ -209,6 +239,7 @@ function startWorker(
   args: readonly string[],
   env: Record<string, string>,
   logPath: string,
+  execArgv: readonly string[] = [],
 ): ProcessRecord {
   mkdirSync(dirname(logPath), { recursive: true });
   const log = createWriteStream(logPath, { flags: 'a' });
@@ -220,7 +251,7 @@ function startWorker(
       NODE_OPTIONS: '',
       VSCODE_INSPECTOR_OPTIONS: '',
     },
-    execArgv: [],
+    execArgv: [...execArgv],
     stdin: false,
     stdout: true,
     stderr: true,
@@ -689,14 +720,30 @@ export class LocalRuntime implements Runtime {
       NODE_AGENT_TENANT: SERVICE_TENANT,
       NODE_AGENT_NODE_NAME: name,
     };
+    const shellPaths = name === 'shell' ? shellSandboxPaths(env) : { read: [], write: [] };
+    // A package can live in the workspace while its dependencies are hoisted to any parent
+    // node_modules. Allow the SDK's parent chain as read-only roots, not just the package.
+    const dependencyRoots = [
+      resolve(sdkRoot(), '../..'),
+      resolve(sdkRoot(), '../../..'),
+      resolve(sdkRoot(), '../../../..'),
+    ];
+    const sandbox = sandboxArgs({
+      read: [root, sdkRoot(), ...dependencyRoots, dir, ...shellPaths.read],
+      write: [dir, ...shellPaths.write],
+      // Only the two built-ins that own worker threads get this; a third-party package that
+      // needs one should ask for it explicitly rather than every node weakening the model.
+      allowWorker: name === 'history' || name === 'agent',
+      allowChildProcess: name === 'shell',
+    });
     let record: ProcessRecord;
     try {
       record =
         (this.options.isolation ?? 'worker') === 'worker'
-          ? startWorker(entry, options.args ?? [], env, join(dir, 'logs', `${name}.log`))
+          ? startWorker(entry, options.args ?? [], env, join(dir, 'logs', `${name}.log`), sandbox)
           : startProcess(
               this.options.nodeBinary ?? process.execPath,
-              [entry, ...(options.args ?? [])],
+              [...sandbox, entry, ...(options.args ?? [])],
               env,
               join(dir, 'logs', `${name}.log`),
             );
@@ -920,14 +967,7 @@ export class LocalRuntime implements Runtime {
       '}',
     ].join('\n');
     const nodeArgs = [
-      '--permission',
-      `--allow-fs-read=${root}`,
-      `--allow-fs-read=${sdkRoot}`,
-      `--allow-fs-write=${root}`,
-      // The child is a bus node; network stays open for its WebSocket and any outbound calls it is
-      // allowed to make. Filesystem and process capabilities are what the permission model removes.
-      '--allow-net',
-      '--disable-warning=ExperimentalWarning',
+      ...sandboxArgs({ read: [root, sdkRoot], write: [root] }),
       '--input-type=module',
       '--eval',
       bootstrap,
