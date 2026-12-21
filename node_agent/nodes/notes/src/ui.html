@@ -1340,7 +1340,7 @@
         return { title: $('title').value, text: $('text').value, tag: $('tag').value };
       }
 
-      /** What a write would send, trimmed the way `notes.update` trims it — so "the fields are what
+      /** What a write would send, trimmed the way `notes.rewrite` trims it — so "the fields are what
        *  the node holds" is a comparison that can come out true, and a trailing space the node would
        *  cut is not a document this page saves again every 500 ms. */
       function staged() {
@@ -1986,7 +1986,7 @@
         try {
           reply = creating
             ? await call(`${NODE}.add`, want)
-            : await call(`${NODE}.update`, { id: current, ...want, expectedRevision: from });
+            : await call(`${NODE}.rewrite`, { id: current, ...want, expectedRevision: from });
         } catch {
           // The bus or the network is gone. The draft is already on disk, so nothing is lost and
           // the status says exactly that instead of pretending the text was saved.

@@ -192,14 +192,14 @@ async function openPage(
     made.push(entry);
     return `added id=${entry.id} rev=1: ${entry.title}`;
   };
-  answers['notes.update'] ??= (args) => {
+  answers['notes.rewrite'] ??= (args) => {
     const entry = find(args.id);
     if (entry === undefined) return { error: `no memo with id=${String(args.id)}` };
     entry.revision += 1;
     if (typeof args.title === 'string') entry.title = args.title;
     if (typeof args.text === 'string') entry.text = args.text;
     if (typeof args.tag === 'string') entry.tag = args.tag;
-    return `updated id=${entry.id} rev=${entry.revision}: ${entry.title}`;
+    return `rewrote id=${entry.id} rev=${entry.revision}: ${entry.title}`;
   };
   answers['notes.delete'] ??= (args) => `deleted id=${String(args.id)}: t`;
 
@@ -369,7 +369,7 @@ async function openPage(
     online: () => {
       online = true;
     },
-    writes: () => calls.filter(({ tool }) => tool === 'notes.add' || tool === 'notes.update'),
+    writes: () => calls.filter(({ tool }) => tool === 'notes.add' || tool === 'notes.rewrite'),
   };
 
   await settle();
@@ -449,7 +449,7 @@ test('a document that moved on is a conflict, not an overwrite', async () => {
     memos: [doc(3, 'groceries', 'milk', 2)],
     answers: {
       // The node is at revision 3: the write names 2, so it is refused instead of landing.
-      'notes.update': () => ({
+      'notes.rewrite': () => ({
         error:
           'conflict: memo id=3 has changed (expected revision 2, found 3); reload it, or send expectedRevision=3 to overwrite',
       }),
@@ -462,7 +462,7 @@ test('a document that moved on is a conflict, not an overwrite', async () => {
   page.type('text', 'milk and bread');
   await page.advance(600);
 
-  const update = page.writes().find(({ tool }) => tool === 'notes.update');
+  const update = page.writes().find(({ tool }) => tool === 'notes.rewrite');
   assert.ok(update, 'the page wrote');
   assert.equal(update.args.expectedRevision, 2, 'the write named the revision it read');
   assert.equal(page.value('text'), 'milk and bread', "the reader's text was not replaced");
@@ -482,7 +482,7 @@ test('the two ways out of a conflict: keep mine, or reload the node copy', async
   });
   const mine = await openPage({
     memos: [doc(3, 'groceries', 'milk', 2)],
-    answers: { 'notes.update': conflict },
+    answers: { 'notes.rewrite': conflict },
   });
   await mine.open(3);
   mine.type('text', 'mine');
@@ -493,7 +493,7 @@ test('the two ways out of a conflict: keep mine, or reload the node copy', async
   await mine.click('Keep mine');
   const again = mine
     .writes()
-    .filter(({ tool }) => tool === 'notes.update')
+    .filter(({ tool }) => tool === 'notes.rewrite')
     .at(-1);
   assert.equal(mine.writes().length, 2, 'keeping mine writes a second time');
   assert.equal(again?.args.expectedRevision, 3, 'overwriting names the revision it was told about');
@@ -502,7 +502,7 @@ test('the two ways out of a conflict: keep mine, or reload the node copy', async
   // "Reload" takes the node's copy, and the editor follows it.
   const theirs = await openPage({
     memos: [doc(3, 'groceries', 'milk, bread', 3)],
-    answers: { 'notes.update': conflict },
+    answers: { 'notes.rewrite': conflict },
   });
   await theirs.open(3);
   theirs.type('text', 'mine');
@@ -566,7 +566,7 @@ test('a write that did not land keeps the text, and is tried again', async () =>
   assert.equal(page.state(), 'saved', 'the retry landed');
   const update = page
     .writes()
-    .filter(({ tool }) => tool === 'notes.update')
+    .filter(({ tool }) => tool === 'notes.rewrite')
     .at(-1);
   assert.equal(update?.args.text, 'milk and bread');
   assert.equal(update?.args.expectedRevision, 1);
@@ -592,7 +592,7 @@ test('leaving mid-sentence and coming back finds the words, unsaved and whole', 
   await second.advance(600);
   const update = second
     .writes()
-    .filter(({ tool }) => tool === 'notes.update')
+    .filter(({ tool }) => tool === 'notes.rewrite')
     .at(-1);
   assert.ok(update, 'the restored draft was saved');
   assert.equal(update.args.text, 'milk, bread, eggs');
@@ -629,7 +629,7 @@ test('a draft and an open memo left by the old memory page are still the readerâ
 
   // â€¦and the words land without anyone retyping them.
   await page.advance(600);
-  const update = page.writes().find(({ tool }) => tool === 'notes.update');
+  const update = page.writes().find(({ tool }) => tool === 'notes.rewrite');
   assert.ok(update, 'the restored draft was saved');
   assert.equal(update.args.text, 'milk, bread');
   assert.equal(update.args.expectedRevision, 2, 'against the revision it was written on');

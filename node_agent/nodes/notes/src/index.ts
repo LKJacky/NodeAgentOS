@@ -12,7 +12,7 @@
 //   search {query, tag?}            where a substring appears: line, column and the text around it
 //   tags                            every tag in use, with how many documents carry it
 //   add {title, text?, tag?}        a new document
-//   update {id, title?, text?, tag?, expectedRevision?}
+//   rewrite {id, title?, text?, tag?, expectedRevision?}
 //                                   rewrite the fields that were sent
 //   edit {id, old, new?, replaceAll?}     literal snippet replacement inside the text
 //   append {id, text}               add a line at the end of the text
@@ -37,7 +37,7 @@
 //
 // Every document also carries a **revision**: the count of writes to it, which is the history unit's
 // own revision when there is one. `get` and every summary say which revision the document is at, a
-// write answers with the revision it left behind, and `update` can be told which revision it expects
+// write answers with the revision it left behind, and `rewrite` can be told which revision it expects
 // — `expectedRevision`. A document that is not at that revision is a **conflict**, answered as an
 // error rather than written: two writers (a page left open in two tabs, a model and a page) then
 // find out about each other instead of the second silently eating the first one's words. Writes
@@ -117,7 +117,7 @@ export const NAMES = [
   'search',
   'tags',
   'add',
-  'update',
+  'rewrite',
   'edit',
   'append',
   'delete',
@@ -372,7 +372,7 @@ class NotesService {
     if (cap === 'search') return this.search(args);
     if (cap === 'tags') return this.tags();
     if (cap === 'add') return this.add(args);
-    if (cap === 'update') return this.update(args);
+    if (cap === 'rewrite') return this.rewrite(args);
     if (cap === 'edit') return this.edit(args);
     if (cap === 'append') return this.append(args);
     if (cap === 'delete') return this.remove(args);
@@ -445,25 +445,25 @@ class NotesService {
     return memo;
   }
 
-  /** Only the fields that were sent are touched, so a partial update is a normal update. With
+  /** Only the fields that were sent are touched, so a partial rewrite is a normal rewrite. With
    *  `expectedRevision` it is also a conditional one: a document that moved on since that revision
    *  is a conflict, and the answer says which revision it is at now — the caller reloads, or sends
    *  that number to overwrite on purpose. */
-  async update(args: ToolArgs): Promise<string> {
+  async rewrite(args: ToolArgs): Promise<string> {
     const memo = this.find(id(args));
     this.expect(args, memo.id);
 
     if (args.title !== undefined) {
       const title = text(args.title, 'title');
-      if (title === '') throw new Error('update title cannot be empty');
+      if (title === '') throw new Error('rewrite title cannot be empty');
       memo.title = title;
     }
     if (args.text !== undefined) memo.text = checked(text(args.text, 'text'));
     if (args.tag !== undefined) memo.tag = tag(args);
 
     memo.at = new Date().toISOString();
-    await this.changed('update', memo);
-    return `updated id=${memo.id} rev=${this.revisionOf(memo.id)}: ${memo.title}`;
+    await this.changed('rewrite', memo);
+    return `rewrote id=${memo.id} rev=${this.revisionOf(memo.id)}: ${memo.title}`;
   }
 
   /** edit: literal snippet replacement inside the text — shell.edit's rules, so the two complaints a
@@ -488,7 +488,7 @@ class NotesService {
         : memo.text.slice(0, index) + replacement + memo.text.slice(index + old.length),
     );
     memo.at = new Date().toISOString();
-    await this.changed('update', memo);
+    await this.changed('rewrite', memo);
     return `edited id=${memo.id} rev=${this.revisionOf(memo.id)} (${hits} replacement${hits === 1 ? '' : 's'}): ${memo.title}`;
   }
 
@@ -502,7 +502,7 @@ class NotesService {
     const separator = memo.text === '' || memo.text.endsWith('\n') ? '' : '\n';
     memo.text = checked(`${memo.text}${separator}${line}`);
     memo.at = new Date().toISOString();
-    await this.changed('update', memo);
+    await this.changed('rewrite', memo);
     return `appended to id=${memo.id} rev=${this.revisionOf(memo.id)} (+${Buffer.byteLength(line)} bytes): ${memo.title}`;
   }
 
@@ -517,7 +517,7 @@ class NotesService {
    *  history mode the unit's own revision (the store counts the writes for us), without history this
    *  process's count of the same thing. Either way every write raises it by one, so a reader holding
    *  revision N can tell whether anything has happened to the document since. */
-  private async changed(kind: 'add' | 'update' | 'delete', memo: Memo): Promise<void> {
+  private async changed(kind: 'add' | 'rewrite' | 'delete', memo: Memo): Promise<void> {
     if (!(await this.hasHistory())) {
       if (kind === 'delete') this.memoRevisions.delete(memo.id);
       else this.memoRevisions.set(memo.id, this.revisionOf(memo.id) + 1);

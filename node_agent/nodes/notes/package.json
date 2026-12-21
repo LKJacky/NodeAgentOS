@@ -2,7 +2,7 @@
   "name": "node-agent-notes",
   "version": "0.1.2",
   "type": "module",
-  "description": "The notes node: add, read, update and delete memos (notes), stored in history, with its own page",
+  "description": "The notes node: add, read, rewrite and delete memos (notes), stored in history, with its own page",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -33,7 +33,7 @@
   },
   "node": {
     "id": "notes",
-    "desc": "Persistent memos (notes): read / add / update / delete / search",
+    "desc": "Persistent memos (notes): read / add / rewrite / delete / search",
     "entry": "dist/index.js",
     "icon": "src/icon.svg",
     "i18n": "dist/i18n",
@@ -127,12 +127,12 @@
         ],
         "description": "Add one; returns confirmation text (with id and title)"
       },
-      "update": {
+      "rewrite": {
         "type": "object",
         "properties": {
           "id": {
             "type": "number",
-            "description": "which memo to update"
+            "description": "which memo to rewrite"
           },
           "title": {
             "type": "string",
@@ -217,7 +217,7 @@
       "ui": {
         "type": "object",
         "properties": {},
-        "description": "Documents with tags: read / edit / append / search / add / update / delete",
+        "description": "Documents with tags: read / edit / append / search / add / rewrite / delete",
         "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n  <!-- A page of notes in violet, its lines in amber: what is written down stays. -->\n  <path stroke=\"#7c3aed\" d=\"M14.5 3.5h-7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V8z\" />\n  <path stroke=\"#7c3aed\" d=\"M14.5 3.5V8h4\" />\n  <path stroke=\"#f59e0b\" d=\"M9 12.5h6M9 16.5h3.5\" />\n</svg>\n"
       }
     }

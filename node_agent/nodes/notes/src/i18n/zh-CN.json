@@ -107,7 +107,7 @@
   },
   "label": {
     "node": "笔记",
-    "desc": "持久备忘（notes）：读取 / 新增 / 修改 / 删除 / 搜索",
+    "desc": "持久备忘（notes）：读取 / 新增 / 重写 / 删除 / 搜索",
     "caps": {
       "list": "列表",
       "get": "读取",
@@ -115,7 +115,7 @@
       "search": "搜索",
       "tags": "标签列表",
       "add": "新增",
-      "update": "修改",
+      "rewrite": "重写",
       "edit": "编辑文本",
       "append": "追加",
       "delete": "删除",
@@ -142,7 +142,7 @@
         "text": "正文",
         "tag": "标签"
       },
-      "update": {
+      "rewrite": {
         "id": "笔记 id",
         "title": "标题",
         "text": "正文",

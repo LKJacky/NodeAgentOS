@@ -65,7 +65,7 @@ Default nodes — `history`, `agent` and `system` are core, the rest are the def
 | `system` | privileged: language and timezone, permissions, timers and system settings |
 | `provider` | model endpoints: OpenAI, Anthropic and Responses behind one row |
 | `webui` | the page and its WebSocket to the bus |
-| `notes` | persistent memos: read, add, update, delete, search |
+| `notes` | persistent memos: read, add, rewrite, delete, search |
 | `files` | shared files: list, read, write, delete, rename (any bytes, stored in history) |
 | `todo` | today's card with free text and model-written buttons, plus a tickable list |
 | `timer` | pending timers, how long is left, repeats |

@@ -57,7 +57,7 @@ test('notes content survives a restart through history', async () => {
       assert.equal(indexAfterAdd?.revision, 2);
       assert.equal(memoAfterAdd?.revision, 1);
 
-      const updated = await caller.call('notes.update', { id: 1, text: 'updated body' });
+      const updated = await caller.call('notes.rewrite', { id: 1, text: 'updated body' });
       assert.equal(updated.ok, true);
       assert.equal(history.store.load('default', 'notes', 'memos')?.revision, 2);
       assert.equal(history.store.load('default', 'notes', 'memos.1')?.revision, 2);
@@ -169,16 +169,16 @@ test('a document says which revision it is at, and a write can insist on one', a
     assert.equal((first.value as Memo & { revision: number }).revision, 1);
 
     // A write that names the revision it read goes through, and answers with the new one.
-    const written = await caller.call('notes.update', {
+    const written = await caller.call('notes.rewrite', {
       id,
       text: 'second',
       expectedRevision: 1,
     });
-    assert.equal(written.value, `updated id=${id} rev=2: versioned`);
+    assert.equal(written.value, `rewrote id=${id} rev=2: versioned`);
 
     // The same revision again is a conflict: nothing is written, and the answer says which revision
     // it found — the number a caller sends to overwrite on purpose.
-    const stale = await caller.call('notes.update', {
+    const stale = await caller.call('notes.rewrite', {
       id,
       text: 'third',
       expectedRevision: 1,
@@ -190,29 +190,29 @@ test('a document says which revision it is at, and a write can insist on one', a
     assert.equal((await caller.call('notes.read', { id })).value, 'second');
 
     // Overwriting on purpose is the same write with the revision the conflict named.
-    const overwritten = await caller.call('notes.update', {
+    const overwritten = await caller.call('notes.rewrite', {
       id,
       text: 'third',
       expectedRevision: 2,
     });
-    assert.equal(overwritten.value, `updated id=${id} rev=3: versioned`);
+    assert.equal(overwritten.value, `rewrote id=${id} rev=3: versioned`);
 
     // A write that names no revision stays unconditional: a model that was told to change a
     // document is not made to read it twice first.
-    assert.equal((await caller.call('notes.update', { id, text: 'fourth' })).ok, true);
+    assert.equal((await caller.call('notes.rewrite', { id, text: 'fourth' })).ok, true);
     assert.equal((await caller.call('notes.get', { id })).value.text, 'fourth');
 
     // The revision is not a string the wire may talk us into: it is a whole number, zero or more.
-    const silly = await caller.call('notes.update', { id, text: 'x', expectedRevision: '2' });
+    const silly = await caller.call('notes.rewrite', { id, text: 'x', expectedRevision: '2' });
     assert.equal(silly.ok, false);
     assert.equal(silly.error, 'expectedRevision wants a whole number, zero or more');
     assert.equal(
-      (await caller.call('notes.update', { id, text: 'x', expectedRevision: -1 })).error,
+      (await caller.call('notes.rewrite', { id, text: 'x', expectedRevision: -1 })).error,
       'expectedRevision wants a whole number, zero or more',
     );
 
     // A document that is not there is not a conflict — there is nothing to have moved on.
-    const missing = await caller.call('notes.update', { id: 999, text: 'x', expectedRevision: 1 });
+    const missing = await caller.call('notes.rewrite', { id: 999, text: 'x', expectedRevision: 1 });
     assert.equal(missing.error, 'no memo with id=999');
   });
 });
@@ -499,8 +499,8 @@ test('notes tags are labels: exact match, one per document, counted from the doc
 
     // Refiling is a partial update, and `..` is an ordinary character in a label.
     assert.equal(
-      (await caller.call('notes.update', { id: doubled, tag: '..' })).value,
-      `updated id=${doubled} rev=2: doubled`,
+      (await caller.call('notes.rewrite', { id: doubled, tag: '..' })).value,
+      `rewrote id=${doubled} rev=2: doubled`,
     );
     assert.equal(((await caller.call('notes.list', { tag: '..' })).value as Summary[]).length, 1);
     assert.equal(
@@ -508,7 +508,7 @@ test('notes tags are labels: exact match, one per document, counted from the doc
       0,
     );
 
-    const tooLong = await caller.call('notes.update', { id: doubled, tag: 'x'.repeat(65) });
+    const tooLong = await caller.call('notes.rewrite', { id: doubled, tag: 'x'.repeat(65) });
     assert.equal(tooLong.ok, false);
     assert.equal(tooLong.error, 'tag cannot be longer than 64 characters');
 

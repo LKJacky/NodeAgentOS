@@ -107,7 +107,7 @@
   },
   "label": {
     "node": "Notes",
-    "desc": "Persistent memos (notes): read / add / update / delete / search",
+    "desc": "Persistent memos (notes): read / add / rewrite / delete / search",
     "caps": {
       "list": "List",
       "get": "Get",
@@ -115,7 +115,7 @@
       "search": "Search",
       "tags": "Tags",
       "add": "Add",
-      "update": "Update",
+      "rewrite": "Rewrite",
       "edit": "Edit text",
       "append": "Append",
       "delete": "Delete",
@@ -142,7 +142,7 @@
         "text": "Text",
         "tag": "Tag"
       },
-      "update": {
+      "rewrite": {
         "id": "Note id",
         "title": "Title",
         "text": "Text",
