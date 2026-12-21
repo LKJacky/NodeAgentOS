@@ -118,6 +118,38 @@ test('the compression pair is what decides when the transcript is cut', async ()
   );
 });
 
+test('the compression notice quotes its two lines within the input cap, never more than SNIPPET_CHARS', async () => {
+  const notice = '{count} earlier messages go. ' + 'n'.repeat(1_700);
+  const quoteFor = async (cap: number | null): Promise<string> => {
+    const model = new CachedModel(new QuietProvider(), {
+      compressionThreshold: 1_000,
+      compressionTokens: 250,
+      compressionNotice: notice,
+      maxInputLengthPerTurn: cap,
+    });
+    await model.pushMessages([
+      { role: 'user', content: 'u'.repeat(20_000), usage: { total_tokens: 200 } },
+      { role: 'assistant', content: 'a'.repeat(20_000), usage: { total_tokens: 200 } },
+    ]);
+    model.cachedNumTokens = 5_000;
+    await model.maybeCompress([]);
+    return String(model.messages.at(model.messages.length - 1)?.content ?? '');
+  };
+
+  const capped = await quoteFor(4_500);
+  assert.ok(Array.from(capped).length <= 4_500, 'the whole notice fits the cap');
+  assert.ok(capped.includes('u'.repeat(1_000)), 'and it still quotes a good stretch of the first line');
+  assert.ok(capped.includes('a'.repeat(1_000)), 'and of the last');
+
+  const wider = await quoteFor(8_192);
+  assert.ok(Array.from(wider).length <= 8_192);
+  assert.ok(wider.includes('u'.repeat(1_024)), 'a cap wide enough quotes no more than SNIPPET_CHARS');
+  assert.ok(!wider.includes('u'.repeat(1_025)));
+
+  const uncapped = await quoteFor(null);
+  assert.ok(uncapped.includes('u'.repeat(1_024)), 'no cap keeps the fixed SNIPPET_CHARS');
+});
+
 test('a threshold of 0 never writes a compression notice', async () => {
   const model = new CachedModel(new QuietProvider(), {
     compressionThreshold: 0,

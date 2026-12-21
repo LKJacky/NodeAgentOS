@@ -464,6 +464,8 @@ export class AgentRuntime {
       compressionNotice: this.settings.compressionNotice,
       continueNotice: this.settings.continueNotice,
       radicalForget: this.settings.radicalForget,
+      // The compression notice quotes its two lines within the input cap, so a wider cap quotes more.
+      maxInputLengthPerTurn: this.settings.maxInputLengthPerTurn,
       onCommit: this.options.onCommit ?? ((messages) => this.#announce(messages)),
       onDelta: (delta) => this.#announceDelta(delta),
     };
@@ -837,6 +839,7 @@ export class AgentRuntime {
         settings.maxCompletionTokens > 0 ? settings.maxCompletionTokens : null,
       );
       this.model.setCompressionNotice(settings.compressionNotice);
+      this.model.setMaxInputLength(settings.maxInputLengthPerTurn);
       this.model.setContinueNotice(settings.continueNotice);
       this.model.setRadicalForget(settings.radicalForget);
     }

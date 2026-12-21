@@ -90,7 +90,9 @@ still matters (a fact, a path, a name, a decision), say it in your reply or save
 now: after the cut it cannot be recovered.
 `;
 
-/** How much of a dropped line the compression notice quotes back, in characters. */
+/** How much of a dropped line the compression notice quotes back when no `maxInputLengthPerTurn`
+ *  is known, in characters. With a cap, the quote is sized so the whole notice fits it: the room
+ *  left after the notice is split between the first line and the last (see `snippetChars`). */
 export const SNIPPET_CHARS = 1024;
 
 /** How many prompt tokens the transcript may hold before `maybeCompress` starts letting the oldest
@@ -206,6 +208,10 @@ export type ModelOptions = {
   /** What is written when a cut is announced: the agent's `compressionNotice` setting. `{count}`
    *  is where the number of messages that go is put. */
   readonly compressionNotice?: string;
+  /** The agent's `maxInputLengthPerTurn` setting: the largest a line handed to the model may be.
+   *  The compression notice keeps itself inside it, so the room left after the notice is what the
+   *  two quoted lines share. Null (a deployment that names nothing) keeps the fixed `SNIPPET_CHARS`. */
+  readonly maxInputLengthPerTurn?: number | null;
   /** What is written when a round ran into the output cap: the agent's `continueNotice` setting.
    *  The default is `CONTINUE_MESSAGE`, which asks for the tool call or the answer that was cut off. */
   readonly continueNotice?: string;
@@ -271,6 +277,11 @@ export class CachedModel {
   /** The agent's radical-forget switch. Not readonly: a saved setting is put in force on a model
    *  that was already built (`setRadicalForget`). */
   radicalForget: boolean;
+  /** How long a line handed to the model may be, or null when the deployment named no cap. The
+   *  compression notice quotes its first and last dropped lines within this: the room left after
+   *  the notice is split between them, so a wider cap quotes more. Not readonly: a saved
+   *  `maxInputLengthPerTurn` reaches a model that was already built (`setMaxInputLength`). */
+  maxInputLengthPerTurn: number | null;
   nextForgetIndex = -1;
   /** A note about a cut that happened between two lines: it is written onto the next line
    *  committed, because a log is a field of a line and not a line of its own. */
@@ -286,6 +297,7 @@ export class CachedModel {
     this.compressionNotice = options.compressionNotice ?? COMPRESSION_NOTICE;
     this.continueNotice = options.continueNotice ?? CONTINUE_TEXT;
     this.radicalForget = options.radicalForget ?? false;
+    this.maxInputLengthPerTurn = options.maxInputLengthPerTurn ?? null;
     this.#onCommit = options.onCommit;
     this.#onDelta = options.onDelta;
   }
@@ -323,6 +335,13 @@ export class CachedModel {
   /** Put the radical-forget switch in force: whether the wire discloses tools in two stages. */
   setRadicalForget(enabled: boolean): void {
     this.radicalForget = enabled;
+  }
+
+  /** Put a new input cap in force (the `maxInputLengthPerTurn` setting): the runtime calls this
+   *  when a setting is saved, so a notice written after it quotes as much as the new cap leaves
+   *  room for. */
+  setMaxInputLength(chars: number | null): void {
+    this.maxInputLengthPerTurn = chars;
   }
 
   /** Point the model at another provider. A size belongs to the provider that measured it, so the
@@ -595,24 +614,30 @@ export class CachedModel {
     await this.recomputeCachedNumTokens(tools);
   }
 
+  /** How many characters of each quoted line the notice can afford: the whole notice -- its text,
+   *  its `<too-old>` wrapper, both `role: ` prefixes and the two ellipses -- is kept inside
+   *  `maxInputLengthPerTurn`, the room left after the notice split between the first line and the
+   *  last. Never more than `SNIPPET_CHARS`: a cap wide enough to afford it quotes the same 1024 as
+   *  before, and only a cap too small to hold it quotes less. No cap at all keeps `SNIPPET_CHARS`. */
+  snippetChars(notice: string): number {
+    const cap = this.maxInputLengthPerTurn;
+    if (cap === null) return SNIPPET_CHARS;
+    // The fixed part of the message: the notice with its count, the wrapper around the two quotes,
+    // the longest role prefix the model has, and the `\n...` each trimmed quote carries.
+    const fixed =
+      charCount(notice) +
+      charCount('<too-old>\n') +
+      charCount('\n\n...\n\n') +
+      charCount('\n</too-old>') +
+      2 * charCount('assistant: \n') +
+      2 * charCount('\n...');
+    return Math.min(SNIPPET_CHARS, Math.max(0, Math.floor((cap - fixed) / 2)));
+  }
+
   /** The notice `maybeCompress` writes once: how many leading messages are about to go, and a quote
    *  of the first and the last of them. */
   getCompressionMsg(): Message | null {
     if (this.messages.length === 0) return null;
-    const snippet = (message: Message, head: boolean): string => {
-      let content = String(message.content ?? '');
-      if (!content && message.tool_calls !== undefined && message.tool_calls.length > 0) {
-        const names = message.tool_calls.map((call) => call.function.name || '?').join(', ');
-        content = `(tool_calls: ${names})`;
-      }
-      const excerpt =
-        charCount(content) > SNIPPET_CHARS
-          ? head
-            ? `${headOf(content, SNIPPET_CHARS)}\n...`
-            : `...\n${tailOf(content, SNIPPET_CHARS)}`
-          : content;
-      return `${message.role}: \n${excerpt}`;
-    };
 
     let forgotten = 0;
     let index = 0;
@@ -627,13 +652,30 @@ export class CachedModel {
     while (index + 1 < this.messages.length && this.messages.at(index + 1)?.role === 'tool')
       index += 1;
 
-    const first = snippet(this.messages.at(0) as Message, true);
-    const last = snippet(this.messages.at(index) as Message, false);
     this.nextForgetIndex = this.messages.forgotten + index + 1;
     const count = this.nextForgetIndex - this.messages.forgotten;
+    const notice = this.compressionNotice.replace('{count}', String(count));
+    const keep = this.snippetChars(notice);
+    const snippet = (message: Message, head: boolean): string => {
+      let content = String(message.content ?? '');
+      if (!content && message.tool_calls !== undefined && message.tool_calls.length > 0) {
+        const names = message.tool_calls.map((call) => call.function.name || '?').join(', ');
+        content = `(tool_calls: ${names})`;
+      }
+      const excerpt =
+        charCount(content) > keep
+          ? head
+            ? `${headOf(content, keep)}\n...`
+            : `...\n${tailOf(content, keep)}`
+          : content;
+      return `${message.role}: \n${excerpt}`;
+    };
+
+    const first = snippet(this.messages.at(0) as Message, true);
+    const last = snippet(this.messages.at(index) as Message, false);
     return {
       role: 'system',
-      content: `${this.compressionNotice.replace('{count}', String(count))}<too-old>\n${first}\n\n...\n\n${last}\n</too-old>`,
+      content: `${notice}<too-old>\n${first}\n\n...\n\n${last}\n</too-old>`,
     };
   }
 
