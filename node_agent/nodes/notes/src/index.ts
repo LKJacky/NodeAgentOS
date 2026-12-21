@@ -165,46 +165,188 @@ const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
  *  document every new stack starts with. */
 const SEEDS: { title: string; text: string }[] = [];
 
-/** The wire carries JSON, not TypeScript: every argument is checked before it is used. */
-function text(value: unknown, what: string, required = true): string {
-  if (value === undefined && !required) return '';
-  if (typeof value !== 'string') throw new Error(`${what} wants a string`);
+/** The arguments of every capability in one place: the concrete type each one is called with, the
+ *  check that turns the wire's JSON into it, and the whole shape printed when a call does not fit.
+ *  `NotesService.handle` reads a call through `Args.<cap>(args)` at the dispatch, so every method
+ *  below takes a checked value and parses nothing itself. */
+export class Args {
+  /** The argument schemas the package manifest declares — the ones the model is handed — read once,
+   *  so a malformed call can be answered with the whole shape of the call it should have been. */
+  private static readonly CAPS = (
+    JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      node: {
+        caps: Record<
+          string,
+          { properties?: Record<string, { type?: string }>; required?: string[] }
+        >;
+      };
+    }
+  ).node.caps;
 
-  return value.trim();
+  /** The whole shape of one call: `notes.read {"id": number, "offset"?: integer, "limit"?: integer}`. */
+  static shape(cap: string): string {
+    const schema = Args.CAPS[cap] ?? {};
+    const required = new Set(schema.required ?? []);
+    const type = (property: { type?: string }): string =>
+      typeof property.type === 'string' ? property.type : 'any';
+    const fields = Object.entries(schema.properties ?? {}).map(
+      ([name, property]) => `"${name}"${required.has(name) ? '' : '?'}: ${type(property)}`,
+    );
+
+    return `notes.${cap} {${fields.join(', ')}}`;
+  }
+
+  /** A malformed call is refused with the whole shape of the call in the message: a model that sent
+   *  the wrong arguments is shown what the call looks like, not only which field it got wrong. */
+  private static wrong(cap: string, why: string): never {
+    throw new Error(`${why} -- call it as: ${Args.shape(cap)}`);
+  }
+
+  /** The wire carries JSON, not TypeScript: every argument is checked before it is used. */
+  private static string(cap: string, value: unknown, what: string, required = true): string {
+    if (value === undefined && !required) return '';
+    if (typeof value !== 'string') Args.wrong(cap, `${what} wants a string`);
+
+    return value.trim();
+  }
+
+  /** `id` has to be a whole number — a model that sends "3" gets told, instead of a wrong memo. */
+  private static integer(cap: string, value: unknown, what: string): number {
+    if (typeof value !== 'number' || !Number.isInteger(value))
+      Args.wrong(cap, `${what} wants an integer`);
+
+    return value;
+  }
+
+  /** An optional whole number: `offset`/`limit`, where anything else means "not given" rather than
+   *  a bad argument — a chunk request with a nonsense limit should still read the document. */
+  private static count(value: unknown): number | undefined {
+    return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
+  }
+
+  /** A string used exactly as it arrived. `edit` and `append` work on text, and a snippet that begins
+   *  or ends with a space or a newline is still that snippet: replacing three lines with four has to
+   *  keep the newline it was handed, which is also why shell.edit does not trim its `old`. Titles and
+   *  whole bodies keep going through `string`, which does trim — that has been their contract. */
+  private static raw(cap: string, value: unknown, what: string): string {
+    if (typeof value !== 'string') Args.wrong(cap, `${what} wants a string`);
+
+    return value;
+  }
+
+  /** A tag: a label, not a path. `''` means no tag, outer whitespace goes, and runs of whitespace
+   *  inside a tag collapse to one space — a tag is shown on one line of a dropdown. `/` and `..` are
+   *  ordinary characters here: nothing walks a tag, and `list {tag}` matches it exactly. */
+  static tag(cap: string, value: unknown, what = 'tag'): string {
+    const one = Args.string(cap, value, what, false).replace(/\s+/g, ' ');
+    if (one.length > 64) Args.wrong(cap, `${what} cannot be longer than 64 characters`);
+
+    return one;
+  }
+
+  /** A `tag` left out is not the same as `tag: ''`: absent is no filter at all, `''` is the documents
+   *  that carry no tag. Only a value that was sent is normalized. */
+  private static givenTag(cap: string, value: unknown): string | undefined {
+    return value === undefined ? undefined : Args.tag(cap, value);
+  }
+
+  static list(args: ToolArgs): Args.List {
+    return { tag: Args.givenTag('list', args.tag) };
+  }
+
+  static get(args: ToolArgs): Args.Get {
+    return { id: Args.integer('get', args.id, 'id') };
+  }
+
+  static read(args: ToolArgs): Args.Read {
+    return {
+      id: Args.integer('read', args.id, 'id'),
+      offset: Args.count(args.offset),
+      limit: Args.count(args.limit),
+    };
+  }
+
+  static search(args: ToolArgs): Args.Search {
+    return {
+      query: Args.string('search', args.query, 'query', false),
+      tag: Args.givenTag('search', args.tag),
+    };
+  }
+
+  static add(args: ToolArgs): Args.Add {
+    const title = Args.string('add', args.title, 'title');
+    if (title === '') Args.wrong('add', 'notes.add wants a title');
+
+    return {
+      title,
+      text: args.text === undefined ? undefined : Args.string('add', args.text, 'text'),
+      tag: Args.givenTag('add', args.tag),
+    };
+  }
+
+  static rewrite(args: ToolArgs): Args.Rewrite {
+    const parsed: Args.Rewrite = { id: Args.integer('rewrite', args.id, 'id') };
+    if (args.title !== undefined) {
+      const title = Args.string('rewrite', args.title, 'title');
+      if (title === '') Args.wrong('rewrite', 'rewrite title cannot be empty');
+      parsed.title = title;
+    }
+    if (args.text !== undefined) parsed.text = Args.string('rewrite', args.text, 'text');
+    if (args.tag !== undefined) parsed.tag = Args.tag('rewrite', args.tag);
+    if (args.expectedRevision !== undefined) {
+      const expected = args.expectedRevision;
+      if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0)
+        Args.wrong('rewrite', 'expectedRevision wants a whole number, zero or more');
+      parsed.expectedRevision = expected;
+    }
+
+    return parsed;
+  }
+
+  static edit(args: ToolArgs): Args.Edit {
+    const id = Args.integer('edit', args.id, 'id');
+    const old = Args.raw('edit', args.old, 'old');
+    if (old === '') Args.wrong('edit', 'edit needs the old text to replace (old cannot be empty)');
+
+    return {
+      id,
+      old,
+      new: args.new === undefined ? undefined : Args.raw('edit', args.new, 'new'),
+      replaceAll: args.replaceAll === true,
+    };
+  }
+
+  static append(args: ToolArgs): Args.Append {
+    const id = Args.integer('append', args.id, 'id');
+    const text = Args.raw('append', args.text, 'text');
+    if (text === '') Args.wrong('append', 'append wants the text to add');
+
+    return { id, text };
+  }
+
+  static delete(args: ToolArgs): Args.Delete {
+    return { id: Args.integer('delete', args.id, 'id') };
+  }
 }
 
-/** `id` has to be a whole number — a model that sends "3" gets told, instead of a wrong memo. */
-function id(args: ToolArgs): number {
-  const value = args.id;
-  if (typeof value !== 'number' || !Number.isInteger(value)) throw new Error('id wants an integer');
-
-  return value;
-}
-
-/** An optional whole number: `offset`/`limit`, where anything else means "not given" rather than
- *  a bad argument — a chunk request with a nonsense limit should still read the document. */
-function count(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
-}
-
-/** A string used exactly as it arrived. `edit` and `append` work on text, and a snippet that begins
- *  or ends with a space or a newline is still that snippet: replacing three lines with four has to
- *  keep the newline it was handed, which is also why shell.edit does not trim its `old`. Titles and
- *  whole bodies keep going through `text`, which does trim — that has been their contract. */
-function raw(value: unknown, what: string): string {
-  if (typeof value !== 'string') throw new Error(`${what} wants a string`);
-
-  return value;
-}
-
-/** A tag: a label, not a path. `''` means no tag, outer whitespace goes, and runs of whitespace
- *  inside a tag collapse to one space — a tag is shown on one line of a dropdown. `/` and `..` are
- *  ordinary characters here: nothing walks a tag, and `list {tag}` matches it exactly. */
-function tag(args: ToolArgs, what = 'tag'): string {
-  const value = text(args.tag, what, false).replace(/\s+/g, ' ');
-  if (value.length > 64) throw new Error(`${what} cannot be longer than 64 characters`);
-
-  return value;
+/** The checked arguments of each capability: what a method of `NotesService` takes, never the wire's
+ *  `ToolArgs`. `handle` reads the JSON into one of these with `Args.<cap>(args)`. */
+export namespace Args {
+  export type List = { tag?: string };
+  export type Get = { id: number };
+  export type Read = { id: number; offset?: number; limit?: number };
+  export type Search = { query: string; tag?: string };
+  export type Add = { title: string; text?: string; tag?: string };
+  export type Rewrite = {
+    id: number;
+    title?: string;
+    text?: string;
+    tag?: string;
+    expectedRevision?: number;
+  };
+  export type Edit = { id: number; old: string; new?: string; replaceAll: boolean };
+  export type Append = { id: number; text: string };
+  export type Delete = { id: number };
 }
 
 /** UTF-8 bytes of a body — the unit the size bound is in, so `bytes` in a summary and the 256K
@@ -272,7 +414,8 @@ function checked(body: string): string {
 }
 
 /** The tag a document was stored with. Missing (or not a string) is "no tag": every document
- *  written before tags existed has none, and an old field must not throw a store away. */
+ *  written before tags existed has none, and an old field must not throw a store away. This reads
+ *  the store, not a call's argument — `Args.tag` is the one that checks what a caller sent. */
 function tagOf(value: unknown): string {
   const stored = (value as Partial<Memo>).tag;
   return typeof stored === 'string' ? stored : '';
@@ -305,7 +448,7 @@ class NotesService {
   private tenantId = 'default';
 
   constructor() {
-    for (const seed of SEEDS) this.addLocal(seed as ToolArgs);
+    for (const seed of SEEDS) this.addLocal({ title: seed.title, text: seed.text });
   }
 
   /** The host builds a context per call; the store keeps the one its work runs under and reads its
@@ -361,21 +504,24 @@ class NotesService {
   }
 
   /** Reads return document data -- summaries for `list`, places for `search`, an entry for `get`,
-   *  text for `read`; writes return confirmation text. */
+   *  text for `read`; writes return confirmation text. This is where the wire's JSON is parsed: the
+   *  dispatch reads the arguments of the capability it is calling through `Args.<cap>(args)` into the
+   *  concrete `Args.X` type, so the method below takes checked values and never a `ToolArgs`. A call
+   *  that does not parse is refused there, with the whole shape of the call in the message. */
   handle(
     cap: string,
     args: ToolArgs,
   ): Summary[] | Result | Entry | TagCount[] | string | Promise<string> {
-    if (cap === 'list') return this.list(args);
-    if (cap === 'get') return this.get(args);
-    if (cap === 'read') return this.read(args);
-    if (cap === 'search') return this.search(args);
+    if (cap === 'list') return this.list(Args.list(args));
+    if (cap === 'get') return this.get(Args.get(args));
+    if (cap === 'read') return this.read(Args.read(args));
+    if (cap === 'search') return this.search(Args.search(args));
     if (cap === 'tags') return this.tags();
-    if (cap === 'add') return this.add(args);
-    if (cap === 'rewrite') return this.rewrite(args);
-    if (cap === 'edit') return this.edit(args);
-    if (cap === 'append') return this.append(args);
-    if (cap === 'delete') return this.remove(args);
+    if (cap === 'add') return this.add(Args.add(args));
+    if (cap === 'rewrite') return this.rewrite(Args.rewrite(args));
+    if (cap === 'edit') return this.edit(Args.edit(args));
+    if (cap === 'append') return this.append(Args.append(args));
+    if (cap === 'delete') return this.remove(Args.delete(args));
     throw new Error(`notes only provides ${NAMES.join('/')}/ui (got "${cap}")`);
   }
 
@@ -402,42 +548,38 @@ class NotesService {
   /** The documents, newest first, as summaries — one per document, body excluded on purpose (that
    *  is what `get` is for). `tag` keeps the ones filed under exactly that label; it is a label, so
    *  `work` does not reach `work/reports` the way a folder argument used to. */
-  list(args: ToolArgs): Summary[] {
+  list(args: Args.List): Summary[] {
     if (args.tag === undefined) return this.all().map((memo) => this.summary(memo));
 
-    const scope = tag(args);
     return this.all()
-      .filter((memo) => memo.tag === scope)
+      .filter((memo) => memo.tag === args.tag)
       .map((memo) => this.summary(memo));
   }
 
   /** The entry, body included, with the revision it is at: what a writer keeps to send back as
    *  `expectedRevision`, and what tells a page whether the copy it holds is still the current one. */
-  get(args: ToolArgs): Entry {
-    const memo = this.find(id(args));
+  get(args: Args.Get): Entry {
+    const memo = this.find(args.id);
     return { ...memo, revision: this.revisionOf(memo.id) };
   }
 
   /** The text of one document, in line chunks — the file half of `get`, which is the entry half. */
-  read(args: ToolArgs): string {
-    return chunk(this.find(id(args)).text, count(args.offset), count(args.limit));
+  read(args: Args.Read): string {
+    return chunk(this.find(args.id).text, args.offset, args.limit);
   }
 
-  async add(args: ToolArgs): Promise<string> {
+  async add(args: Args.Add): Promise<string> {
     const memo = this.addLocal(args);
     await this.changed('add', memo);
     return `added id=${memo.id} rev=${this.revisionOf(memo.id)}: ${memo.title}`;
   }
 
-  private addLocal(args: ToolArgs): Memo {
-    const title = text(args.title, 'title');
-    if (title === '') throw new Error('notes.add wants a title');
-
+  private addLocal(args: Args.Add): Memo {
     const memo: Memo = {
       id: this.nextId,
-      title,
-      text: checked(text(args.text, 'text', false)),
-      tag: tag(args),
+      title: args.title,
+      text: checked(args.text ?? ''),
+      tag: args.tag ?? '',
       at: new Date().toISOString(),
     };
     this.nextId += 1;
@@ -449,17 +591,13 @@ class NotesService {
    *  `expectedRevision` it is also a conditional one: a document that moved on since that revision
    *  is a conflict, and the answer says which revision it is at now — the caller reloads, or sends
    *  that number to overwrite on purpose. */
-  async rewrite(args: ToolArgs): Promise<string> {
-    const memo = this.find(id(args));
-    this.expect(args, memo.id);
+  async rewrite(args: Args.Rewrite): Promise<string> {
+    const memo = this.find(args.id);
+    this.expect(args.expectedRevision, memo.id);
 
-    if (args.title !== undefined) {
-      const title = text(args.title, 'title');
-      if (title === '') throw new Error('rewrite title cannot be empty');
-      memo.title = title;
-    }
-    if (args.text !== undefined) memo.text = checked(text(args.text, 'text'));
-    if (args.tag !== undefined) memo.tag = tag(args);
+    if (args.title !== undefined) memo.title = args.title;
+    if (args.text !== undefined) memo.text = checked(args.text);
+    if (args.tag !== undefined) memo.tag = args.tag;
 
     memo.at = new Date().toISOString();
     await this.changed('rewrite', memo);
@@ -468,22 +606,20 @@ class NotesService {
 
   /** edit: literal snippet replacement inside the text — shell.edit's rules, so the two complaints a
    *  model learned there (no such text / not unique) are the complaints it gets here. */
-  async edit(args: ToolArgs): Promise<string> {
-    const memo = this.find(id(args));
-    const old = raw(args.old, 'old');
-    if (old === '') throw new Error('edit needs the old text to replace (old cannot be empty)');
-
-    const replacement = args.new === undefined ? '' : raw(args.new, 'new');
+  async edit(args: Args.Edit): Promise<string> {
+    const memo = this.find(args.id);
+    const old = args.old;
+    const replacement = args.new ?? '';
     const hits = memo.text.split(old).length - 1;
     if (hits === 0) throw new Error(`there is no such text in the document id=${memo.id}`);
-    if (hits > 1 && args.replaceAll !== true)
+    if (hits > 1 && !args.replaceAll)
       throw new Error(
         `old appears ${hits} times in the document id=${memo.id}: give more context, or pass replaceAll:true`,
       );
 
     const index = memo.text.indexOf(old);
     memo.text = checked(
-      args.replaceAll === true
+      args.replaceAll
         ? memo.text.split(old).join(replacement)
         : memo.text.slice(0, index) + replacement + memo.text.slice(index + old.length),
     );
@@ -494,10 +630,9 @@ class NotesService {
 
   /** append: one more line at the end — `>>` for a document. A body that does not end in a newline
    *  gets one first, so appending twice can never glue two entries into the same line. */
-  async append(args: ToolArgs): Promise<string> {
-    const memo = this.find(id(args));
-    const line = raw(args.text, 'text');
-    if (line === '') throw new Error('append wants the text to add');
+  async append(args: Args.Append): Promise<string> {
+    const memo = this.find(args.id);
+    const line = args.text;
 
     const separator = memo.text === '' || memo.text.endsWith('\n') ? '' : '\n';
     memo.text = checked(`${memo.text}${separator}${line}`);
@@ -506,8 +641,8 @@ class NotesService {
     return `appended to id=${memo.id} rev=${this.revisionOf(memo.id)} (+${Buffer.byteLength(line)} bytes): ${memo.title}`;
   }
 
-  async remove(args: ToolArgs): Promise<string> {
-    const memo = this.find(id(args));
+  async remove(args: Args.Delete): Promise<string> {
+    const memo = this.find(args.id);
     this.memos = this.memos.filter((m) => m !== memo);
     await this.changed('delete', memo);
     return `deleted id=${memo.id}: ${memo.title}`;
@@ -557,11 +692,8 @@ class NotesService {
    *  what a model that was simply told to change a document wants — and a number that does not match
    *  is a conflict: the caller is told which revision it found, and nothing is written. Zero is a
    *  revision like any other: a document this process holds but has never written is at 0. */
-  private expect(args: ToolArgs, memoId: number): void {
-    if (args.expectedRevision === undefined) return;
-    const expected = args.expectedRevision;
-    if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0)
-      throw new Error('expectedRevision wants a whole number, zero or more');
+  private expect(expected: number | undefined, memoId: number): void {
+    if (expected === undefined) return;
 
     const found = this.revisionOf(memoId);
     if (found !== expected)
@@ -710,10 +842,10 @@ class NotesService {
    *  An empty query is "everything" — which is what the search box sends while it is empty — and
    *  every document in scope comes back as its own summary with no matches: there is nothing to
    *  truncate. The search itself is case-insensitive; what comes back is the document's own text. */
-  search(args: ToolArgs): Result {
-    const scope = args.tag === undefined ? null : tag(args);
-    const scoped = this.all().filter((memo) => scope === null || memo.tag === scope);
-    const query = text(args.query, 'query', false).toLowerCase();
+  search(args: Args.Search): Result {
+    const scope = args.tag;
+    const scoped = this.all().filter((memo) => scope === undefined || memo.tag === scope);
+    const query = args.query.toLowerCase();
 
     if (query === '') {
       const hits: Hit[] = scoped.map((memo) => ({

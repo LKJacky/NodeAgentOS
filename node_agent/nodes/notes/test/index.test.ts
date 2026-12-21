@@ -205,15 +205,52 @@ test('a document says which revision it is at, and a write can insist on one', a
     // The revision is not a string the wire may talk us into: it is a whole number, zero or more.
     const silly = await caller.call('notes.rewrite', { id, text: 'x', expectedRevision: '2' });
     assert.equal(silly.ok, false);
-    assert.equal(silly.error, 'expectedRevision wants a whole number, zero or more');
+    // A malformed call is answered with the whole shape of the call it should have been.
+    assert.equal(
+      silly.error,
+      'expectedRevision wants a whole number, zero or more -- call it as: notes.rewrite ' +
+        '{"id": number, "title"?: string, "text"?: string, "tag"?: string, "expectedRevision"?: integer}',
+    );
     assert.equal(
       (await caller.call('notes.rewrite', { id, text: 'x', expectedRevision: -1 })).error,
-      'expectedRevision wants a whole number, zero or more',
+      silly.error,
     );
 
     // A document that is not there is not a conflict — there is nothing to have moved on.
     const missing = await caller.call('notes.rewrite', { id: 999, text: 'x', expectedRevision: 1 });
     assert.equal(missing.error, 'no memo with id=999');
+  });
+});
+
+test('a malformed call is refused with the whole shape of the call it should have been', async () => {
+  await withCaller(async (caller) => {
+    const wrongId = await caller.call('notes.get', { id: '3' });
+    assert.equal(wrongId.ok, false);
+    assert.equal(wrongId.error, 'id wants an integer -- call it as: notes.get {"id": number}');
+
+    const badQuery = await caller.call('notes.search', { query: 5 });
+    assert.equal(
+      badQuery.error,
+      'query wants a string -- call it as: notes.search {"query": string, "tag"?: string}',
+    );
+
+    const noTitle = await caller.call('notes.add', {});
+    assert.equal(
+      noTitle.error,
+      'title wants a string -- call it as: notes.add {"title": string, "text"?: string, "tag"?: string}',
+    );
+
+    const noText = await caller.call('notes.append', { id: 1 });
+    assert.equal(
+      noText.error,
+      'text wants a string -- call it as: notes.append {"id": number, "text": string}',
+    );
+
+    const noOld = await caller.call('notes.edit', { id: 1 });
+    assert.equal(
+      noOld.error,
+      'old wants a string -- call it as: notes.edit {"id": number, "old": string, "new"?: string, "replaceAll"?: boolean}',
+    );
   });
 });
 
@@ -271,7 +308,11 @@ test('notes edits a snippet, and refuses the two edits shell refuses', async () 
     assert.equal((await caller.call('notes.read', { id })).value, 'ALPHA\nALPHA');
 
     const empty = await caller.call('notes.edit', { id, old: '', new: 'x' });
-    assert.equal(empty.error, 'edit needs the old text to replace (old cannot be empty)');
+    assert.equal(
+      empty.error,
+      'edit needs the old text to replace (old cannot be empty) -- call it as: notes.edit ' +
+        '{"id": number, "old": string, "new"?: string, "replaceAll"?: boolean}',
+    );
   });
 });
 
@@ -297,7 +338,10 @@ test('notes appends one line at the end of a document', async () => {
     // caller sent, so a line made of spaces is a line.
     const nothing = await caller.call('notes.append', { id, text: '' });
     assert.equal(nothing.ok, false);
-    assert.equal(nothing.error, 'append wants the text to add');
+    assert.equal(
+      nothing.error,
+      'append wants the text to add -- call it as: notes.append {"id": number, "text": string}',
+    );
     assert.equal((await caller.call('notes.append', { id, text: '   ' })).ok, true);
   });
 });
@@ -510,7 +554,11 @@ test('notes tags are labels: exact match, one per document, counted from the doc
 
     const tooLong = await caller.call('notes.rewrite', { id: doubled, tag: 'x'.repeat(65) });
     assert.equal(tooLong.ok, false);
-    assert.equal(tooLong.error, 'tag cannot be longer than 64 characters');
+    assert.equal(
+      tooLong.error,
+      'tag cannot be longer than 64 characters -- call it as: notes.rewrite ' +
+        '{"id": number, "title"?: string, "text"?: string, "tag"?: string, "expectedRevision"?: integer}',
+    );
 
     // A search scopes by tag the way list does — exactly.
     assert.equal(
