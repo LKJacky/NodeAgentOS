@@ -83,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/node/launch":
             self._send(201, {"name": body["node"], "version": "1.0.0", "dir": "/nodes/webui", "pid": 43, "state": "running"})
         elif path == "/connect":
-            self._send(200, {"user": body["user"], "name": body["node"], "version": "1.0.0", "dir": "/nodes/webui", "pid": 43, "running": True})
+            self._send(200, {"user": body["user"], "name": body["name"], "version": "1.0.0", "dir": "/nodes/webui", "pid": 43, "running": True})
         elif path in {"/bus/stop", "/node/stop", "/disconnect", "/users/destroy"}:
             self._send(200, {"ok": True})
         else:

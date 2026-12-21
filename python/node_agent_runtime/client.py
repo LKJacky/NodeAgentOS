@@ -221,12 +221,12 @@ class AsyncRuntimeClient:
             self._request,
             "POST",
             "/connect",
-            {"user": user, "node": node, "options": dict(options or {})},
+            {"user": user, "name": node, "options": dict(options or {})},
         )
         return self._node(view)
 
     async def disconnect(self, user: str, node: str) -> None:
-        await self._run(self._request, "POST", "/disconnect", {"user": user, "node": node})
+        await self._run(self._request, "POST", "/disconnect", {"user": user, "name": node})
 
     async def sessions(self, user: str | None = None) -> Json:
         path = "/sessions"
