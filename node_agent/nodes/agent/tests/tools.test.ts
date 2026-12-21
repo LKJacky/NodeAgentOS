@@ -114,3 +114,79 @@ test('models may only list shared and local providers, even on legacy nodes', as
   }
   assert.deepEqual(calls, ['provider.providers', 'local-provider.providers']);
 });
+
+test('run_on_node refuses arguments the capability does not take, and coerces the numbers it does', async () => {
+  const agent = env();
+  const calls: Record<string, unknown>[] = [];
+  Object.assign(agent.host.bus, {
+    listNodes: async () => [{ name: 'notes' }],
+    listCapabilities: async () => [
+      {
+        cap: 'read',
+        parameters: {
+          type: 'object',
+          properties: {
+            id: { type: 'number' },
+            offset: { type: 'integer' },
+            limit: { type: 'integer' },
+          },
+          required: ['id'],
+        },
+      },
+      {
+        cap: 'tags',
+        parameters: { type: 'object', properties: {} },
+      },
+    ],
+    call: async (_node: string, _cap: string, args: Record<string, unknown>) => {
+      calls.push(args);
+      return 'ok';
+    },
+  });
+
+  const stray = await agent.runOnNode({
+    node: 'notes',
+    tool_name: 'read',
+    tool_args: { id: 1, pages: 4 },
+  });
+  assert.match(stray, /notes\.read: unknown argument pages/);
+  assert.match(stray, /notes\.read takes id, offset, limit/);
+  assert.equal(calls.length, 0, 'nothing crossed the bus');
+
+  const wrongType = await agent.runOnNode({
+    node: 'notes',
+    tool_name: 'read',
+    tool_args: { id: 1, limit: 'many' },
+  });
+  assert.match(wrongType, /notes\.read: limit must be an integer, not "many"/);
+
+  const noArgs = await agent.runOnNode({
+    node: 'notes',
+    tool_name: 'tags',
+    tool_args: { tag: 'x' },
+  });
+  assert.match(noArgs, /notes\.tags: unknown argument tag/);
+  assert.match(noArgs, /notes\.tags takes no arguments/);
+
+  // A name every object inherits is not an argument the schema names: `toString` is refused
+  // like any other name the capability does not take, one level down and at the top.
+  const inherited = await agent.runOnNode({
+    node: 'notes',
+    tool_name: 'read',
+    tool_args: { id: 1, toString: 'x' },
+  });
+  assert.match(inherited, /notes\.read: unknown argument toString/);
+  assert.equal(
+    agent.argumentProblem('read_all_tools', { toString: 'x' }),
+    'read_all_tools: unknown argument toString -- read_all_tools takes no arguments',
+  );
+
+  // The number written as a string is the number it spells, one level down too.
+  const coerced = await agent.runOnNode({
+    node: 'notes',
+    tool_name: 'read',
+    tool_args: { id: 1, limit: '2' },
+  });
+  assert.equal(coerced, 'ok');
+  assert.deepEqual(calls, [{ id: 1, limit: 2 }]);
+});

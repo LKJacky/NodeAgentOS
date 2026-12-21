@@ -144,6 +144,26 @@ function typeProblem(value: unknown, type: unknown): string | null {
   return null;
 }
 
+/** Turn the numbers a model wrote as strings into numbers for one schema's properties, in
+ *  place: `"1"` and `" 42 "` turn where the schema says integer or number, `"one"` and
+ *  `"1 apple"` stay as they are for the refusal to name. */
+function coerceNumbers(
+  properties: Record<string, { type?: string }> | undefined,
+  args: Record<string, unknown>,
+): void {
+  for (const [key, value] of Object.entries(args)) {
+    if (typeof value !== 'string') continue;
+    const type = properties?.[key]?.type;
+    if (type !== 'integer' && type !== 'number') continue;
+    const text = value.trim();
+    if (text === '') continue;
+    const number = Number(text);
+    if (!Number.isFinite(number)) continue;
+    if (type === 'integer' && !Number.isSafeInteger(number)) continue;
+    args[key] = number;
+  }
+}
+
 /** How a value is quoted back in a refusal: short, and in JSON so a string reads as a string. */
 function shown(value: unknown): string {
   const text = JSON.stringify(value);
@@ -350,17 +370,47 @@ export class AgentBusEnv {
     const schema = (tool.function.parameters ?? {}) as {
       properties?: Record<string, { type?: string }>;
     };
-    for (const [key, value] of Object.entries(args)) {
-      if (typeof value !== 'string') continue;
-      const type = schema.properties?.[key]?.type;
-      if (type !== 'integer' && type !== 'number') continue;
-      const text = value.trim();
-      if (text === '') continue;
-      const number = Number(text);
-      if (!Number.isFinite(number)) continue;
-      if (type === 'integer' && !Number.isSafeInteger(number)) continue;
-      args[key] = number;
+    coerceNumbers(schema.properties, args);
+  }
+
+  /** The arguments of one bus capability against the schema its node declared: the same contract
+   *  `argumentProblem` holds a built-in tool to, one level down on `run_on_node`'s `tool_args`.
+   *  Nothing checked that before, so `notes.read {id, pages: 4}` crossed the bus, the node ignored
+   *  `pages` and read the whole document while the model believed it had read one page. A
+   *  capability whose schema names no properties at all has no contract to break and is let
+   *  through. A required argument left out is not judged here: the capability's own handler
+   *  refuses it, in its own words. */
+  capabilityProblem(
+    address: string,
+    entry: UsableEntry,
+    args: Record<string, unknown>,
+  ): string | null {
+    const raw = (entry.parameters as { properties?: unknown } | undefined)?.properties;
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const properties: Record<string, { type?: string }> = {
+      ...(raw as Record<string, { type?: string }>),
+    };
+    // Older provider nodes also accepted mutations on the listing capability: `runOnNode` answers
+    // that argument itself, so it is known here too.
+    if (address === 'provider.providers' || address === 'local-provider.providers') {
+      properties.action = { type: 'string' };
     }
+    coerceNumbers(properties, args);
+    const takes = Object.keys(properties);
+    const list = takes.length === 0 ? 'takes no arguments' : `takes ${takes.join(', ')}`;
+    const unknown = Object.keys(args).filter((key) => !Object.hasOwn(properties, key));
+    if (unknown.length > 0) {
+      return (
+        `${address}: unknown argument${unknown.length === 1 ? '' : 's'} ` +
+        `${unknown.join(', ')} -- ${address} ${list}`
+      );
+    }
+    for (const [key, value] of Object.entries(args)) {
+      if (value === undefined || value === null) continue;
+      const wanted = typeProblem(value, properties[key]?.type);
+      if (wanted !== null) return `${address}: ${key} must be ${wanted}, not ${shown(value)}`;
+    }
+    return null;
   }
 
   /** Whether a call's arguments are the ones its schema names, of the type that schema gives.
@@ -381,7 +431,7 @@ export class AgentBusEnv {
     const takes = Object.keys(properties);
     const list = takes.length === 0 ? 'takes no arguments' : `takes ${takes.join(', ')}`;
 
-    const unknown = Object.keys(args).filter((key) => !(key in properties));
+    const unknown = Object.keys(args).filter((key) => !Object.hasOwn(properties, key));
     if (unknown.length > 0) {
       return (
         `${name}: unknown argument${unknown.length === 1 ? '' : 's'} ` +
@@ -519,6 +569,8 @@ export class AgentBusEnv {
       typeof toolArgs === 'object' && toolArgs !== null && !Array.isArray(toolArgs)
         ? (toolArgs as Record<string, unknown>)
         : {};
+    const refused = this.capabilityProblem(address, entry, passed);
+    if (refused !== null) return refused;
     // Older provider nodes also accepted mutations on the listing capability.
     if ((node === 'provider' || node === 'local-provider') && tool === 'providers') {
       if (passed.action !== undefined && passed.action !== 'list') return 'providers is read-only';
