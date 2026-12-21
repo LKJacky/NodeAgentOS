@@ -1461,11 +1461,22 @@ export class AgentRuntime {
       // unsaid, the model reads this as the whole allowance and plans its reads on the wrong number.
       const shared = budget < maxLength ? ` ${budget} chars is this result's share of the turn's ${maxLength}.` : '';
       // Short: every character of this warning is a character the model reads instead of its text.
-      const warning =
-        `<warning>Trimmed: over ${budget} chars. Whole text (${length} characters) is in cache entry ` +
+      // It says what was cut and what is left: the head and the tail stay, the middle goes -- a
+      // model that reads the warning as "the end is missing" edits text it cannot see.
+      const warningFor = (kept: boolean): string =>
+        `<warning>Trimmed: over ${budget} chars. ` +
+        (kept
+          ? 'The middle was cut out: the head and the tail are kept here. '
+          : 'No room to keep any of the text here. ') +
+        `Whole text (${length} characters) is in cache entry ` +
         `${entry}: ${pages} page${pages === 1 ? '' : 's'} of ${this.cache.pageSize} chars, ` +
         `read_cache reads ${perRead} page${perRead === 1 ? '' : 's'} a call.${shared}</warning>`;
-      const keep = Math.max(0, Math.floor((budget - charCount(warning) - 4) / 2));
+      let warning = warningFor(true);
+      let keep = Math.max(0, Math.floor((budget - charCount(warning) - 4) / 2));
+      if (keep === 0) {
+        warning = warningFor(false);
+        keep = Math.max(0, Math.floor((budget - charCount(warning) - 4) / 2));
+      }
       return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
     };
 

@@ -100,7 +100,7 @@ function sinkFor(schema: string): string | null {
   const names = argNames(schema);
   if (names === null) return null;
   // The model has exactly one value to offer, so a tool it can call must want nothing else —
-  // `notes.update` also wants an `id`, and that is not something this model has.
+  // `notes.rewrite` also wants an `id`, and that is not something this model has.
   if (names.required.some((name) => !SINKS.includes(name))) return null;
   const offered = new Set([...names.required, ...names.properties]);
   return SINKS.find((sink) => offered.has(sink)) ?? null;

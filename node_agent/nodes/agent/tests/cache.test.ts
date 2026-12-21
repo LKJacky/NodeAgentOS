@@ -86,6 +86,8 @@ test('a trimmed line keeps its whole text in the cache and says where', async ()
     // read before it asks for the first page.
     assert.match(kept, /Whole text \(200 characters\) is in cache entry \d+/);
     assert.match(kept, /1 page of 1000 chars, read_cache reads 1 page a call/);
+    // A budget too small for the warning leaves no text at all, and says that too.
+    assert.match(kept, /No room to keep any of the text here\./);
     const at = /cache entry (\d+)/.exec(kept);
     assert.ok(at !== null, 'the warning names the entry');
     assert.equal((await runtime.cache.read(Number(at[1])))?.text, long, 'nothing was thrown away');
@@ -156,6 +158,8 @@ test('the trimmed line fits the cap it was handed, warning and separators includ
     assert.ok(kept.startsWith('w'));
     assert.ok(kept.endsWith('w'));
     assert.match(kept, /Whole text \(4000 characters\)/);
+    // What was cut and what is left: head and tail stay, the middle goes.
+    assert.match(kept, /The middle was cut out: the head and the tail are kept here\./);
   } finally {
     await agent.stop();
   }
