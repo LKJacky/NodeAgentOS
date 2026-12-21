@@ -1474,8 +1474,9 @@ export class AgentRuntime {
       let warning = warningFor(true);
       let keep = Math.max(0, Math.floor((budget - charCount(warning) - 4) / 2));
       if (keep === 0) {
+        // No room for the head/tail wording and any text: say what is true -- nothing is kept.
         warning = warningFor(false);
-        keep = Math.max(0, Math.floor((budget - charCount(warning) - 4) / 2));
+        keep = 0;
       }
       return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
     };
