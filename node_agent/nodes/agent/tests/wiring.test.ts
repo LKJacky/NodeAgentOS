@@ -138,12 +138,18 @@ test('the compression notice quotes its two lines within the input cap, never mo
 
   const capped = await quoteFor(4_500);
   assert.ok(Array.from(capped).length <= 4_500, 'the whole notice fits the cap');
-  assert.ok(capped.includes('u'.repeat(1_000)), 'and it still quotes a good stretch of the first line');
+  assert.ok(
+    capped.includes('u'.repeat(1_000)),
+    'and it still quotes a good stretch of the first line',
+  );
   assert.ok(capped.includes('a'.repeat(1_000)), 'and of the last');
 
   const wider = await quoteFor(8_192);
   assert.ok(Array.from(wider).length <= 8_192);
-  assert.ok(wider.includes('u'.repeat(1_024)), 'a cap wide enough quotes no more than SNIPPET_CHARS');
+  assert.ok(
+    wider.includes('u'.repeat(1_024)),
+    'a cap wide enough quotes no more than SNIPPET_CHARS',
+  );
   assert.ok(!wider.includes('u'.repeat(1_025)));
 
   const uncapped = await quoteFor(null);

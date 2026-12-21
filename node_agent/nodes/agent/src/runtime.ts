@@ -367,7 +367,7 @@ export class AgentRuntime {
     const fromEnv = Number(process.env.NODE_AGENT_CACHE_SIZE ?? '');
     this.cache = new Cache(
       this.options.cacheSize ??
-      (Number.isSafeInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_SETTINGS.cacheSize),
+        (Number.isSafeInteger(fromEnv) && fromEnv > 0 ? fromEnv : DEFAULT_SETTINGS.cacheSize),
       null,
     );
     this.providerNodes = new ProviderNodes(() => this.bus());
@@ -905,7 +905,7 @@ export class AgentRuntime {
     if (Object.keys(values).length === 0) {
       throw new Error(
         'cannot save settings: no setting was given (send one of ' +
-        `${SETTINGS_NAMES.join(', ')}, or reset: true)`,
+          `${SETTINGS_NAMES.join(', ')}, or reset: true)`,
       );
     }
     await this.#saveSettings(values);
@@ -1462,7 +1462,10 @@ export class AgentRuntime {
       const perRead = this.cache.pagesPerRead(budget);
       // A budget smaller than the cap means the line is sharing it with the round's other results:
       // unsaid, the model reads this as the whole allowance and plans its reads on the wrong number.
-      const shared = budget < maxLength ? ` ${budget} chars is this result's share of the turn's ${maxLength}.` : '';
+      const shared =
+        budget < maxLength
+          ? ` ${budget} chars is this result's share of the turn's ${maxLength}.`
+          : '';
       // Short: every character of this warning is a character the model reads instead of its text.
       // It says what was cut and what is left: the head and the tail stay, the middle goes -- a
       // model that reads the warning as "the end is missing" edits text it cannot see.
@@ -1484,8 +1487,13 @@ export class AgentRuntime {
       return [headOf(text, keep), '', warning, '', tailOf(text, keep)].join('\n');
     };
 
-    const texts = contents.map((content) => (typeof content === 'string' ? content : String(content ?? '')));
-    const shares = shareBudget(texts.map((text) => charCount(text)), maxLength);
+    const texts = contents.map((content) =>
+      typeof content === 'string' ? content : String(content ?? ''),
+    );
+    const shares = shareBudget(
+      texts.map((text) => charCount(text)),
+      maxLength,
+    );
     const out: string[] = [];
     for (let at = 0; at < texts.length; at += 1) {
       out.push(await trim(texts[at] ?? '', shares[at] ?? 0));
