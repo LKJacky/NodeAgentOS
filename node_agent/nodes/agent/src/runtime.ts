@@ -1456,10 +1456,9 @@ export class AgentRuntime {
       const length = charCount(text);
       if (length <= budget) return text;
       const entry = await this.cache.add(text);
-      // How many pages the entry is: the unit read_cache reads it back in, so the model knows how
-      // much of it there is before it asks for the first one.
-      const pages = this.cache.pagesOf(length);
-      const perRead = this.cache.pagesPerRead(budget);
+      // How much of it one read_cache call can carry, so the model knows how much of the rest
+      // there is before it asks for the first piece.
+      const perRead = this.cache.charsPerRead(budget);
       // A budget smaller than the cap means the line is sharing it with the round's other results:
       // unsaid, the model reads this as the whole allowance and plans its reads on the wrong number.
       const shared =
@@ -1475,8 +1474,7 @@ export class AgentRuntime {
           ? 'The middle was cut out: the head and the tail are kept here. '
           : 'No room to keep any of the text here. ') +
         `Whole text (${length} characters) is in cache entry ` +
-        `${entry}: ${pages} page${pages === 1 ? '' : 's'} of ${this.cache.pageSize} chars, ` +
-        `read_cache reads ${perRead} page${perRead === 1 ? '' : 's'} a call.${shared}</warning>`;
+        `${entry}: read_cache reads ${perRead} characters a call, from an offset.${shared}</warning>`;
       let warning = warningFor(true);
       let keep = Math.max(0, Math.floor((budget - charCount(warning) - 4) / 2));
       if (keep === 0) {

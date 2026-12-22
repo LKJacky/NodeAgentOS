@@ -14,7 +14,7 @@ test('a catastrophic pattern is answered at once, not left to run', async () => 
   const id = await cache.add('a'.repeat(200_000));
   const started = Date.now();
   // A backtracking engine never finishes this; RE2 is linear in the text.
-  assert.deepEqual(await cache.search(id, '(a+)+b', 10, 5_000), []);
+  assert.deepEqual(await cache.search(id, '(a+)+b', 5_000), []);
   const elapsed = Date.now() - started;
   assert.ok(elapsed < 2_000, `finished in ${elapsed}ms`);
 });
@@ -24,7 +24,7 @@ test('a search that runs past its budget is stopped by killing the thread', asyn
   const id = await cache.add('a'.repeat(200_000));
   const started = Date.now();
   await assert.rejects(
-    cache.search(id, 'a', 10, 1),
+    cache.search(id, 'a', 1),
     /took longer than .*use a simpler pattern/,
     'the budget is what answers, not the regex',
   );
@@ -32,12 +32,12 @@ test('a search that runs past its budget is stopped by killing the thread', asyn
   assert.ok(elapsed < 5_000, 'the thread is killed, not waited on');
 });
 
-test('a search that finishes still answers every match with its window', async () => {
+test('a search that finishes answers every match with its offset and text', async () => {
   const cache = new Cache(2, memoryHistory());
   const id = await cache.add('needle in a haystack, needle again');
-  const matches = await cache.search(id, 'needle', 6, 5_000);
-  assert.equal(matches.length, 2);
-  assert.equal(matches[0]?.entry, id);
-  assert.equal(matches[0]?.position, 0);
-  assert.match(String(matches[0]?.text), /^needle in a/);
+  const matches = await cache.search(id, 'needle', 5_000);
+  assert.deepEqual(matches, [
+    { offset: 0, match: 'needle' },
+    { offset: 22, match: 'needle' },
+  ]);
 });

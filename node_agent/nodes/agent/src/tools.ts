@@ -10,25 +10,24 @@ export const CACHE_TOOLS: ToolSpec[] = [
     function: {
       name: 'read_cache',
       description:
-        'Read the cache of long inputs that were trimmed before they reached you. Without an entry it ' +
-        "lists what is held, newest first, with each text's length and its head. With an entry it " +
-        'returns pages `start_page ... start_page+num_pages-1` of that text, saying how long the ' +
-        'whole entry is, how many pages it holds and whether there are more.',
+        'Read the cache of long inputs that were trimmed before they reached you. Without an id it ' +
+        'lists what is held, newest first, as {id, chars, head}. With an id it returns the text from ' +
+        '`offset` (characters, default 0) for `limit` characters (default one read), the same ' +
+        'window notes.read takes, and says where the piece stops and how long the whole text is.',
       parameters: {
         type: 'object',
         properties: {
-          entry: {
+          id: {
             type: 'integer',
-            description:
-              'the entry number the warning named (optional: without it the entries held are listed)',
+            description: 'the entry id the warning named (optional: without it the entries held are listed)',
           },
-          start_page: {
+          offset: {
             type: 'integer',
-            description: 'the first page to read, counting from 0 (optional, default 0)',
+            description: 'the character to start at, counting from 0 (optional, default 0)',
           },
-          num_pages: {
+          limit: {
             type: 'integer',
-            description: 'how many pages to read from `start_page` (optional, default 1)',
+            description: 'how many characters to read (optional, default one read)',
           },
         },
         required: [],
@@ -40,21 +39,25 @@ export const CACHE_TOOLS: ToolSpec[] = [
     function: {
       name: 'search_cache',
       description:
-        'Search one cache entry for a regular expression (RE2 syntax: linear time, so no ' +
-        "backreferences or lookaround). Returns each match's character position, the page it is " +
-        'on and the matching text with up to `context` characters on each side. The query is a ' +
-        'pattern, not literal text.',
+        'Search the cache for text. `query` is literal text unless `regex:true` (an RE2 pattern: ' +
+        'linear time, no backreferences or lookaround; case-insensitive, ^ $ per line). `id` ' +
+        'narrows the search to one entry. Answers as notes.search does: {docs, hits:[{id, chars, ' +
+        'matchCount, matches:[{offset, match}]}]}.',
       parameters: {
         type: 'object',
         properties: {
-          entry: { type: 'integer', description: 'the entry number the warning named' },
-          query: { type: 'string', description: 'the regular expression to search for' },
-          context: {
-            type: 'integer',
-            description: 'characters to include on each side (default 100)',
+          id: { type: 'integer', description: 'only search this entry (optional)' },
+          query: {
+            type: 'string',
+            description:
+              'the text to look for, used exactly as sent; with regex:true an RE2 regular expression',
+          },
+          regex: {
+            type: 'boolean',
+            description: 'read query as an RE2 regular expression instead of literal text (default false)',
           },
         },
-        required: ['entry', 'query'],
+        required: ['query'],
       },
     },
   },

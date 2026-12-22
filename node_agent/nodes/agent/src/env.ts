@@ -2,7 +2,7 @@
 // answer, and - on a root agent - the two that start and stop a sub-agent. A tool answer is text: a
 // node may answer with any JSON, and the model reads text.
 import type { BindingScope, CapabilityEntry } from '@node-agent/sdk';
-import type { Cache } from './cache.js';
+import type { Cache, CacheMatch } from './cache.js';
 import { asText } from './helpers.js';
 import { agentNameOf } from './names.js';
 import { ASK_USER_TOOL, NODE_TOOLS, SPAWN_TOOLS, TOOLS } from './tools.js';
@@ -172,6 +172,10 @@ function shown(value: unknown): string {
 }
 
 const NODE_TOOL_NAMES = new Set(NODE_TOOLS.map((tool) => tool.function.name));
+
+/** How many places one search answer keeps per entry, of which the total is `matchCount`: the
+ *  same cut `notes.search` makes (MATCHES_PER_DOC there). */
+const MATCHES_PER_ENTRY = 3;
 
 export class AgentBusEnv {
   readonly host: EnvHost;
@@ -606,90 +610,128 @@ export class AgentBusEnv {
   }
 
   async readCache(args: Record<string, unknown>): Promise<string> {
-    const entry = args.entry;
-    // `start_page` is the first page to read, `num_pages` how many from it: one unless asked.
-    const start = args.start_page ?? 0;
-    const length = args.num_pages ?? 1;
-    if (entry === undefined || entry === null) return await this.listCache();
-    if (typeof entry !== 'number' || !Number.isSafeInteger(entry)) {
-      return 'entry must be an integer, the number the cache warning named';
+    const id = args.id;
+    // `offset` is the character to start at and `limit` how many characters to read: the same two
+    // arguments `notes.read` takes, so one reading of a read serves both tools.
+    const offset = args.offset ?? 0;
+    const limit = args.limit ?? this.host.cache.pageSize;
+    if (id === undefined || id === null) return await this.listCache();
+    if (typeof id !== 'number' || !Number.isSafeInteger(id)) {
+      return 'id must be an integer, the number the cache warning named';
     }
-    if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) {
-      return 'start_page must be a whole page number of at least 0 (the first page is 0)';
+    if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+      return 'offset must be a whole number of characters, zero or more';
     }
-    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 1) {
-      return 'num_pages must be a whole number of pages of at least 1';
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) {
+      return 'limit must be a whole number of characters, one or more';
     }
-    const slice = await this.host.cache.read(entry, start, length);
-    if (slice === null) return await this.noCacheEntry(entry);
-    // Where these pages sit in the whole entry, then the text: a model reading a long text a
-    // page at a time cannot tell from the pages alone whether there is more, or where it is.
-    const pages = `${slice.pages} page${slice.pages === 1 ? '' : 's'}`;
-    const readPages = this.host.cache.pagesOf(slice.length);
-    const lastPage = slice.page + readPages - 1;
-    const rest =
-      lastPage + 1 < slice.pages
-        ? `; read on with start_page: ${lastPage + 1}`
-        : '; that is the last page';
-    return (
-      `cache entry ${entry}: ${pages}; this read covers pages ${slice.page}..${lastPage}` +
-      `${rest}
-
-${slice.text}`
-    );
+    const slice = await this.host.cache.read(id, offset, limit);
+    if (slice === null) return await this.noCacheEntry(id);
+    // The same tail `notes.read` writes when the text goes on: where this piece stops, and how
+    // long the whole text is.
+    const end = slice.start + slice.length;
+    if (end < slice.total)
+      return `${slice.text}\n… (${slice.total} characters in all; this stops at character ${end})`;
+    return slice.text;
   }
 
-  /** The cache with no entry named: what it holds, newest first -- the entry number, how long the
-   *  text is and its head. The tool description has always promised this listing; a model that
-   *  wants the entries it lost track of gets them here instead of guessing numbers. */
+  /** The cache with no id named: what it holds, newest first -- id, chars and the head of the
+   *  text, the shape `notes.list` gives its summaries in. A model that wants the entries it lost
+   *  track of gets them here instead of guessing numbers. */
   private async listCache(): Promise<string> {
     const ids = (await this.host.cache.ids()).reverse();
-    const lines: string[] = [];
+    const entries: { id: number; chars: number; head: string }[] = [];
     for (const id of ids) {
-      const slice = await this.host.cache.read(id, 0, 1);
+      const slice = await this.host.cache.read(id, 0, 200);
       if (slice === null) continue;
       const head = slice.text.replace(/\s+/g, ' ').trim().slice(0, 80);
-      const pages = `${slice.pages} page${slice.pages === 1 ? '' : 's'}`;
-      lines.push(`entry ${id}: ${slice.total} chars, ${pages} -- ${head}`);
+      entries.push({ id, chars: slice.total, head });
     }
-    if (lines.length === 0) return 'the cache holds nothing right now';
-
-    return `${lines.length} entr${lines.length === 1 ? 'y' : 'ies'} in the cache (newest first):\n${lines.join('\n')}`;
+    return asText(entries);
   }
 
   /** What a model is told when the entry it named is not in the cache: the ids that are, so a
    *  call into an entry it lost track of does not turn into a run of guesses (0, 1, 2, ...). */
-  private async noCacheEntry(entry: number): Promise<string> {
+  private async noCacheEntry(id: number): Promise<string> {
     const ids = await this.host.cache.ids();
     const held =
       ids.length === 0
         ? 'the cache holds nothing right now'
         : `the entries it holds are ${ids.join(', ')}`;
-    return `no cache entry ${entry}: it was never added or has already left the cache; ${held}`;
+    return `no cache entry ${id}: it was never added or has already left the cache; ${held}`;
+  }
+
+  /** The places `query` is found in one entry, read as literal text or as a pattern -- the same
+   *  two readings `notes.search` has, and the same answer shape: `{id, chars, matchCount,
+   *  matches}`, with at most MATCHES_PER_ENTRY places kept. `null` when it is not there. */
+  private async searchEntry(
+    id: number,
+    query: string,
+    regex: boolean,
+  ): Promise<{ id: number; chars: number; matchCount: number; matches: CacheMatch[] } | null> {
+    const found = regex
+      ? await this.host.cache.search(id, query)
+      : await this.host.cache.literal(id, query);
+    if (found.length === 0) return null;
+    const chars = await this.host.cache.chars(id);
+    return {
+      id,
+      chars: chars ?? 0,
+      matchCount: found.length,
+      matches: found.slice(0, MATCHES_PER_ENTRY),
+    };
+  }
+
+  /** How many of `ids` the other reading of `query` would match -- the hint `notes.search` gives
+   *  when the reading the call asked for found nothing. No search is run for the caller. */
+  private async otherReading(ids: number[], query: string, regex: boolean): Promise<number> {
+    let count = 0;
+    for (const id of ids) {
+      try {
+        const found = regex
+          ? await this.host.cache.literal(id, query)
+          : await this.host.cache.search(id, query);
+        if (found.length > 0) count += 1;
+      } catch {
+        // A query that is no pattern has no other reading.
+      }
+    }
+    return count;
   }
 
   async searchCache(args: Record<string, unknown>): Promise<string> {
-    const entry = args.entry;
+    const id = args.id;
     const query = args.query;
-    const context = args.context ?? 100;
-    if (entry === undefined || entry === null) {
-      return 'entry is required: the cache warning names the number to search';
-    }
-    if (typeof entry !== 'number' || !Number.isSafeInteger(entry)) {
-      return 'entry must be an integer, the number the cache warning named';
-    }
+    const regex = args.regex ?? false;
     if (typeof query !== 'string' || query === '') {
-      return 'query is required: the regular expression to search for';
+      return 'query is required: the text to look for (query cannot be empty)';
     }
-    if (typeof context !== 'number' || !Number.isSafeInteger(context)) {
-      return 'context must be an integer number of characters';
+    if (typeof regex !== 'boolean') return 'regex wants true or false';
+    if (id !== undefined && id !== null && (typeof id !== 'number' || !Number.isSafeInteger(id))) {
+      return 'id must be an integer, the number the cache warning named';
     }
+    const held = await this.host.cache.ids();
+    if (id !== undefined && id !== null && !held.includes(id)) return await this.noCacheEntry(id);
+    const ids = id === undefined || id === null ? held : [id];
     try {
-      // A search of an entry that is not there would answer `[]` and read as "no match": say the
-      // entry is gone instead, with the ids the cache does hold, the way `read_cache` does.
-      if (!(await this.host.cache.ids()).includes(entry)) return await this.noCacheEntry(entry);
-      const matches = await this.host.cache.search(entry, query, context);
-      return asText(matches);
+      const hits = [];
+      for (const one of ids) {
+        const hit = await this.searchEntry(one, query, regex);
+        if (hit !== null) hits.push(hit);
+      }
+      if (hits.length > 0) return asText({ docs: hits.length, hits });
+
+      // Nothing was found the way the call asked for: name the other reading, as `notes.search`
+      // does, and run no search for the caller.
+      const other = await this.otherReading(ids, query, regex);
+      if (other === 0) return asText({ docs: 0, hits: [] });
+      return asText({
+        docs: 0,
+        hits: [],
+        warning: regex
+          ? `no regular-expression match; as literal text it appears in ${other} entry(ies) -- drop regex:true`
+          : `no literal match; as a regular expression it would match ${other} entry(ies) -- pass regex:true to search as a pattern`,
+      });
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }

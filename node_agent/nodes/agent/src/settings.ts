@@ -39,7 +39,7 @@ export type AgentSettings = {
   compressionTokens: number;
   /** How many long texts the cache keeps: one more than this deletes the oldest entry. */
   cacheSize: number;
-  /** How many characters one `read_cache` page holds: the unit a read is cut in. */
+  /** How many characters one `read_cache` call returns when no `limit` is named: the default read. */
   cachePageSize: number;
   /** How many model/tool rounds one turn may take, or 0 for no limit. */
   max_steps: number;

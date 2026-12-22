@@ -22,17 +22,13 @@ export const DEFAULT_CACHE_PAGE_SIZE = 1_000;
 /** How long one regex search may run before it is stopped, in milliseconds. */
 export const SEARCH_TIMEOUT_MS = Number(process.env.NODE_AGENT_CACHE_SEARCH_TIMEOUT ?? '1') * 1000;
 
-/** One match: where it is in the entry, which page that is, and the text around it. */
+/** One match: where it is in the entry and the text that matched -- the shape `notes.search`
+ *  hands back, so one reading of a search answer serves both tools. */
 export type CacheMatch = {
-  entry: number;
   /** Where the match starts, in characters from the start of the entry. */
-  position: number;
-  /** Which page the match starts on, counting from 0. */
-  page: number;
-  /** Which page the match ends on: the same as `page` unless it crosses a page break. */
-  endPage: number;
-  /** The match with `context` characters on each side. */
-  text: string;
+  offset: number;
+  /** The matched text. */
+  match: string;
 };
 
 /** The history node's surface, as this package uses it. A bus without history makes a cache that
@@ -44,7 +40,6 @@ import { RE2JS } from 're2js';
 
 import type { BindingScope } from '@node-agent/sdk';
 import { cacheCounter, cacheEntry } from './storage.js';
-import { isHigh, isLow } from './helpers.js';
 
 /** Where this process' `re2js` is, so the worker -- source, not a file -- loads the same copy. */
 const RE2JS_PATH = createRequire(import.meta.url).resolve('re2js');
@@ -60,20 +55,6 @@ export interface CacheSlice {
   start: number;
   /** Characters in the slice. */
   length: number;
-  /** Which page this read starts on, counting from 0. */
-  page: number;
-  /** How many pages the whole entry holds (at least 1). */
-  pages: number;
-}
-
-/** `text` from `start` to `end`, never cut between the two halves of a surrogate pair: an edge that
- *  would leave a lone half moves in by one unit instead. */
-function windowOf(text: string, start: number, end: number): string {
-  let from = Math.max(0, start);
-  let to = Math.min(text.length, end);
-  if (from > 0 && from < text.length && isLow(text.charCodeAt(from))) from += 1;
-  if (to > 0 && to < text.length && isHigh(text.charCodeAt(to - 1))) to -= 1;
-  return text.slice(from, to);
 }
 
 /** One search, in a thread that can be killed when the budget runs out.
@@ -90,20 +71,12 @@ const SEARCH_WORKER = `
 const { parentPort, workerData } = require('node:worker_threads');
 const { RE2JS } = require(workerData.re2js);
 
-// A window that never leaves half a surrogate pair at an edge (the same rule as \`windowOf\`).
-const high = (u) => u >= 0xd800 && u <= 0xdbff;
-const low = (u) => u >= 0xdc00 && u <= 0xdfff;
-const windowOf = (text, start, end) => {
-  let from = Math.max(0, start);
-  let to = Math.min(text.length, end);
-  if (from > 0 && from < text.length && low(text.charCodeAt(from))) from += 1;
-  if (to > 0 && to < text.length && high(text.charCodeAt(to - 1))) to -= 1;
-  return text.slice(from, to);
-};
+// The flags notes.search compiles its pattern with: case-insensitive, ^ $ at line boundaries.
+const FLAGS = RE2JS.CASE_INSENSITIVE | RE2JS.MULTILINE;
 
-parentPort.on('message', ({ text, pattern, context }) => {
+parentPort.on('message', ({ text, pattern }) => {
   try {
-    const matcher = RE2JS.compile(pattern).matcher(text);
+    const matcher = RE2JS.compile(pattern, FLAGS).matcher(text);
     const matches = [];
     // Every match, in order, advanced the way String.prototype.matchAll advances: a match that
     // consumed something continues after it, and an empty one moves on by a single UTF-16 unit --
@@ -112,7 +85,7 @@ parentPort.on('message', ({ text, pattern, context }) => {
     while (from <= text.length && matcher.find(from)) {
       const at = matcher.start();
       const end = matcher.end();
-      matches.push({ position: at, length: end - at, text: windowOf(text, at - context, end + context) });
+      matches.push({ offset: at, match: text.slice(at, end) });
       from = end > at ? end : at + 1;
     }
     parentPort.postMessage({ matches });
@@ -126,23 +99,22 @@ parentPort.on('message', ({ text, pattern, context }) => {
 async function searchInThread(
   text: string,
   pattern: string,
-  context: number,
   timeoutMs: number,
   id: number,
-): Promise<{ entry: number; position: number; length: number; text: string }[]> {
+): Promise<CacheMatch[]> {
   const worker = new Worker(SEARCH_WORKER, { eval: true, workerData: { re2js: RE2JS_PATH } });
   let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     const answer = await Promise.race([
       new Promise<{
-        matches?: { position: number; length: number; text: string }[];
+        matches?: CacheMatch[];
         error?: string;
       }>((resolve, reject) => {
         worker.once('message', resolve);
         worker.once('error', (error: unknown) =>
           reject(error instanceof Error ? error : new Error(String(error))),
         );
-        worker.postMessage({ text, pattern, context });
+        worker.postMessage({ text, pattern });
       }),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(
@@ -157,7 +129,7 @@ async function searchInThread(
       }),
     ]);
     if (answer.error !== undefined) throw new Error(answer.error);
-    return (answer.matches ?? []).map((match) => ({ entry: id, ...match }));
+    return answer.matches ?? [];
   } finally {
     if (timer !== null) clearTimeout(timer);
     // Whether it answered, failed, or was killed for running long: the thread is done either way.
@@ -206,21 +178,11 @@ export class Cache {
     return this.#pageSize;
   }
 
-  /** How many pages a text of `length` characters is cut into: at least one, the empty text
-   *  included, so a caller can say "1 page" without a special case. */
-  pagesOf(length: number): number {
-    return Math.max(1, Math.ceil(length / this.#pageSize));
-  }
-
-  /** Which page a character offset falls on, counting from 0. */
-  pageOf(offset: number): number {
-    return Math.floor(offset / this.#pageSize);
-  }
-
-  /** How many pages one answer of `budget` characters can carry, never less than one: a page
-   *  too big for the budget is the one case a caller has to cut itself. */
-  pagesPerRead(budget: number): number {
-    return Math.max(1, Math.floor(budget / this.#pageSize));
+  /** How many characters one answer of `budget` characters can carry, in whole reads: never less
+   *  than one read's worth, because a read bigger than the budget is the one case a caller has to
+   *  cut itself. */
+  charsPerRead(budget: number): number {
+    return Math.max(this.#pageSize, Math.floor(budget / this.#pageSize) * this.#pageSize);
   }
 
   /** Put a new page size in force: the cache cuts every entry into pages of this size from the
@@ -288,68 +250,72 @@ export class Cache {
     return id;
   }
 
-  /** Page `page` of entry `id`, counting from 0, with the entry's whole length and how many pages
-   *  it holds. A read never names a character offset: the caller asks for the next page, and the
-   *  page size is one setting for the whole agent, so two readers of the same entry cut it the
-   *  same way. A page past the end is empty rather than an error. `null` means history does not
-   *  hold that entry. */
-  async read(id: number, start = 0, length = 1): Promise<CacheSlice | null> {
+  /** How many characters entry `id` holds, or `null` when history does not hold it. */
+  async chars(id: number): Promise<number | null> {
+    const text = await this.#loadEntry(id);
+
+    return text === null ? null : text.length;
+  }
+
+  /** `limit` characters of entry `id` from `offset` -- the same window `notes.read` takes. A
+   *  read past the end is empty rather than an error. `null` means history does not hold that
+   *  entry. */
+  async read(id: number, offset = 0, limit = this.#pageSize): Promise<CacheSlice | null> {
     const text = await this.#loadEntry(id);
     if (text === null) return null;
-    if (!Number.isSafeInteger(start) || start < 0) {
-      throw new Error('start must be a whole page number of at least 0');
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new Error('offset must be a whole number of characters, zero or more');
     }
-    if (!Number.isSafeInteger(length) || length < 1) {
-      throw new Error('length must be a whole number of pages of at least 1');
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      throw new Error('limit must be a whole number of characters, one or more');
     }
-    const pages = this.pagesOf(text.length);
-    const from = start * this.#pageSize;
-    const slice = text.slice(from, from + length * this.#pageSize);
+    const slice = text.slice(offset, offset + limit);
     return {
       text: slice,
       total: text.length,
-      start: from,
+      start: offset,
       length: slice.length,
-      page: start,
-      pages,
     };
   }
 
-  /** Find `pattern` (an RE2-syntax regular expression, via `re2js`) in entry `id`, with `context`
-   *  characters on each side.
+  /** Find `needle` in entry `id` as literal text, the way `notes.search` reads a query without
+   *  `regex:true`: every place it appears, in order, as an offset and the text that matched. */
+  async literal(id: number, needle: string): Promise<CacheMatch[]> {
+    const text = await this.#loadEntry(id);
+    if (text === null || needle === '') return [];
+    const matches: CacheMatch[] = [];
+    let from = 0;
+    while (from <= text.length) {
+      const at = text.indexOf(needle, from);
+      if (at < 0) break;
+      matches.push({ offset: at, match: needle });
+      from = at + needle.length;
+    }
+
+    return matches;
+  }
+
+  /** Find `pattern` (an RE2-syntax regular expression, via `re2js`) in entry `id` -- the same
+   *  pattern `notes.search` compiles with `regex:true`.
    *
    *  The match runs in a thread of its own and the budget is enforced by killing that thread. The
    *  engine is already linear (no backtracking, so `(a+)+b` over a megabyte is not a hang) and the
    *  thread is the second line of defence behind it: a match is not interruptible from the outside,
    *  so a search that somehow runs long is stopped by terminating the thread rather than by asking
    *  it to stop. */
-  async search(
-    id: number,
-    pattern: string,
-    context = 100,
-    timeoutMs: number = SEARCH_TIMEOUT_MS,
-  ): Promise<CacheMatch[]> {
-    if (context < 0) throw new Error('context must not be negative');
+  async search(id: number, pattern: string, timeoutMs: number = SEARCH_TIMEOUT_MS): Promise<CacheMatch[]> {
     if (timeoutMs <= 0) throw new Error('timeout must be positive');
     try {
-      RE2JS.compile(pattern);
+      RE2JS.compile(pattern, RE2JS.CASE_INSENSITIVE | RE2JS.MULTILINE);
     } catch (error) {
       throw new Error(
-        `pattern is not a valid regular expression: ${error instanceof Error ? error.message : String(error)}`,
+        `query is not a valid regular expression: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     const text = await this.#loadEntry(id);
     if (text === null) return [];
-    const found = await searchInThread(text, pattern, context, timeoutMs, id);
-    // The page numbers are the cache's own arithmetic, so a model that found a match here can
-    // ask for that page with read_cache rather than guessing an offset.
-    return found.map((match) => ({
-      entry: match.entry,
-      position: match.position,
-      page: this.pageOf(match.position),
-      endPage: this.pageOf(match.position + Math.max(1, match.length) - 1),
-      text: match.text,
-    }));
+
+    return await searchInThread(text, pattern, timeoutMs, id);
   }
 
   async delete(id: number): Promise<void> {
