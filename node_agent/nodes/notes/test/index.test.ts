@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { nodeManifestOfPackage } from '@node-agent/sdk';
-import { NotesNode, NAMES, type Memo, type Result, type Summary } from '../src/index.ts';
+import {
+  NotesNode,
+  NAMES,
+  type GetResult,
+  type Memo,
+  type Result,
+  type Summary,
+} from '../src/index.ts';
 import {
   Caller,
   Fixture,
@@ -62,8 +69,10 @@ test('notes content survives a restart through history', async () => {
       assert.equal(listed.ok, true);
       const durable = (listed.value as Summary[]).find((memo) => memo.title === 'durable');
       assert.ok(durable);
-      // `list` hands out summaries; the body is a `get` away, and this is that get.
-      assert.equal((await caller.call('notes.get', { id: durable.id })).value.text, 'updated body');
+      // `list` hands out summaries; the body is a `read` away, and this is that read.
+      assert.equal((await caller.call('notes.read', { id: durable.id })).value, 'updated body');
+      // `get` is the entry: the body cut to its first ten characters, and its length.
+      assert.equal((await caller.call('notes.get', { id: durable.id })).value.chars, 12);
 
       assert.equal((await caller.call('notes.delete', { id: 1 })).ok, true);
       assert.equal(history.store.load('default', 'notes', 'memos.1'), null);
@@ -538,11 +547,11 @@ test('notes searches for places, and a place can be read back', async () => {
     assert.equal(hit.matches[1].offset, 'first line\nThe Needle Is Here and '.length);
     assert.deepEqual(Object.keys(hit.matches[0]).sort(), ['match', 'offset']);
 
-    // The offset cuts the document at the hit: `get` hands over the text, and the slice there is
+    // The offset cuts the document at the hit: `read` hands over the text, and the slice there is
     // the match.
-    const full = (await caller.call('notes.get', { id })).value as { text: string };
+    const full = (await caller.call('notes.read', { id })).value as string;
     for (const match of hit.matches) {
-      assert.equal(full.text.slice(match.offset, match.offset + match.match.length), match.match);
+      assert.equal(full.slice(match.offset, match.offset + match.match.length), match.match);
     }
 
     // Title and tag are not searched; a miss is an empty answer, not an error.
@@ -931,5 +940,37 @@ test('two writes that name the same revision: one lands, the other is told it is
     const stored = (await caller.call('notes.read', { id })).value as string;
     assert.ok(stored === 'from A' || stored === 'from B');
     assert.equal((await caller.call('notes.get', { id })).value.revision, 2);
+  });
+});
+
+test('notes.get hands out the entry, the first ten characters of the body and its length', async () => {
+  await withCaller(async (caller) => {
+    // A body longer than ten characters: the entry shows the first ten and an ellipsis, and
+    // `chars` says how long the body really is — the rest is one `read` away.
+    const body = 'one two three four five';
+    await caller.call('notes.add', { title: 'preview', text: body });
+    const id = await idOf(caller, 'preview');
+
+    const entry = (await caller.call('notes.get', { id })).value as GetResult;
+    assert.equal(entry.text, 'one two th…');
+    assert.equal(entry.chars, body.length);
+    assert.equal(entry.revision, 1);
+    // The whole body is `read`'s to hand out, and it still does.
+    assert.equal((await caller.call('notes.read', { id })).value, body);
+
+    // Ten characters or fewer is the whole preview: no ellipsis, nothing cut.
+    await caller.call('notes.add', { title: 'short', text: 'a b c' });
+    const short = (await caller.call('notes.get', { id: await idOf(caller, 'short') }))
+      .value as GetResult;
+    assert.equal(short.text, 'a b c');
+    assert.equal(short.chars, 5);
+
+    // A Chinese body is cut by the same count of characters, not by words.
+    const han = '今天天气很好，我们去公园散步。';
+    await caller.call('notes.add', { title: 'han', text: han });
+    const chinese = (await caller.call('notes.get', { id: await idOf(caller, 'han') }))
+      .value as GetResult;
+    assert.equal(chinese.text, '今天天气很好，我们去…');
+    assert.equal(chinese.chars, han.length);
   });
 });

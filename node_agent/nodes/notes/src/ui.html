@@ -1763,14 +1763,21 @@
       }
 
       /** One document as the node has it. `null` when it is not there any more — which the caller
-       *  says out loud, because a document that vanished is not a document that failed to load. */
+       *  says out loud, because a document that vanished is not a document that failed to load.
+       *  `get` hands over the entry with only the first 10 characters of the body (the model's copy
+       *  is a preview, not the document); the editor edits all of it, so `read` brings the rest. */
       async function fetchMemo(id) {
         const reply = await call(`${NODE}.get`, { id });
         if (!reply.ok) {
           toast(reply.error);
           return null;
         }
-        return reply.value;
+        const whole = await call(`${NODE}.read`, { id });
+        if (!whole.ok) {
+          toast(whole.error);
+          return null;
+        }
+        return { ...reply.value, text: whole.value };
       }
 
       /** Put one document into the editor. A draft this tab wrote and never got saved wins over the

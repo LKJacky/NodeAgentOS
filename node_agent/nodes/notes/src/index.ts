@@ -9,7 +9,8 @@
 //   read {id, offset?, limit?}      the document's text from a character offset (0-based), at most
 //                                   `limit` characters, with a marker saying where it stopped
 //   list {tag?}                     one summary per document (no body), newest first
-//   get {id}                        one document's entry, body included — the way to the text
+//   get {id}                        one document's entry: metadata, the first 10 characters of the
+//                                   body and the body's length in characters (`chars`)
 //   search {query, tag?}            where a regular expression appears: character offset and the text
 //   tags                            every tag in use, with how many documents carry it
 //   add {title, text?, tag?}        a new document
@@ -21,11 +22,12 @@
 //                                   add a line at the end of the text
 //   delete {id}                     throw the document away
 //
-// list and search hand back **summaries and places, never bodies**: a body is what `get` is for,
-// and what `read` chunks. That is deliberate — a summary costs a few dozen characters, so a model can
-// look at the whole store and then ask for the one document it wants, while a search answer says
-// *where* each hit is (its character offset, and the text it matched) instead of shipping the text
-// again.
+// list and search hand back **summaries and places, never bodies**; `get` hands back the entry
+// with the first 10 characters of the body and its length in characters; the whole body is what `read`
+// chunks. That is deliberate — a summary costs a few dozen characters, so a model can look at the
+// whole store, then at the one document it wants, and only then spend its context on the text: a
+// search answer says *where* each hit is (its character offset, and the text it matched) instead
+// of shipping the text again, and `get` says how long the text is without being the text.
 //
 // Nothing outside knows how it is stored, and the node does not know who is asking — the model may
 // be writing your shopping list through run_on_node, the notes page may be doing it through /call.
@@ -86,6 +88,11 @@ export type Summary = {
  *  sends that revision back as `expectedRevision` is saying "only if nothing moved since I read
  *  it" — which is the difference between a conflict being reported and a change being overwritten. */
 export type Entry = Memo & { revision: number };
+
+/** One document as `get` hands it out: the entry, its body cut to the first 10 characters — the whole
+ *  body is what `read` chunks — and `chars`, the body's length in characters, so a caller sees how
+ *  much text there is before it asks for any of it. */
+export type GetResult = Entry & { chars: number };
 
 /** One place a query appears: 0-based character `offset` from the start of the document — the same
  *  unit `slice(offset, offset + match.length)` takes, so a caller can cut the text at the hit — and
@@ -388,6 +395,17 @@ function linesOf(body: string): number {
   return body === '' ? 0 : body.split('\n').length;
 }
 
+/** How many characters of a body `get` shows. Enough to tell two documents apart, too little to
+ *  spend a turn's context on — the whole body is what `read` is for. */
+const PREVIEW_CHARS = 10;
+
+/** The first PREVIEW_CHARS characters of a body, cut where the last of them ends: an ellipsis
+ *  saying there is more, and `chars` in the answer saying how much more. A body of that many
+ *  characters or fewer comes back whole, with no ellipsis. */
+function previewOf(body: string): string {
+  return body.length <= PREVIEW_CHARS ? body : `${body.slice(0, PREVIEW_CHARS)}…`;
+}
+
 /** `limit` characters of a document from the 0-based character `offset` — the same offset and the
  *  same unit `search` reports, so a hit can be read back with `read {id, offset: match.offset}`.
  *  A text cut short says where it stopped; the last chunk says nothing extra. */
@@ -507,7 +525,7 @@ export class NotesNode extends Node {
   private async handle(
     cap: string,
     args: ToolArgs,
-  ): Promise<Summary[] | Result | Entry | TagCount[] | string> {
+  ): Promise<Summary[] | Result | GetResult | TagCount[] | string> {
     if (cap === 'list') return await this.list(Args.list(args));
     if (cap === 'get') return await this.get(Args.get(args));
     if (cap === 'read') return await this.read(Args.read(args));
@@ -531,10 +549,13 @@ export class NotesNode extends Node {
     return scoped.map((memo) => this.summary(memo));
   }
 
-  /** The entry, body included, with the revision it is at: what a writer keeps to send back as
-   *  `expectedRevision`, and what tells a page whether the copy it holds is still the current one. */
-  async get(args: Args.Get): Promise<Entry> {
-    return await this.find(args.id);
+  /** The entry, with the first 10 characters of its body and the body's length in characters: what a
+   *  writer keeps to send back as `expectedRevision`, what tells a page whether the copy it holds
+   *  is still the current one, and what says how much text `read` still has to hand out. The
+   *  whole body is one `read {id}` away — `get` is the entry, not the document. */
+  async get(args: Args.Get): Promise<GetResult> {
+    const memo = await this.find(args.id);
+    return { ...memo, text: previewOf(memo.text), chars: charsOf(memo.text) };
   }
 
   /** The text of one document from a character offset, at most `limit` characters — the file half of

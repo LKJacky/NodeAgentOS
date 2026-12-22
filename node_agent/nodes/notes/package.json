@@ -70,7 +70,7 @@
         "required": [
           "id"
         ],
-        "description": "One document's entry, body included — this is how the text is fetched"
+        "description": "One document's entry: metadata, the first 10 characters of the body and the body's length in characters (chars); the whole body is what read returns"
       },
       "read": {
         "type": "object",

@@ -176,7 +176,12 @@ async function openPage(
   answers['notes.get'] ??= (args) => {
     const entry = find(args.id);
     if (entry === undefined) return { error: `no memo with id=${String(args.id)}` };
-    return { ...entry, at: '2026-01-01T00:00:00.000Z' };
+    return { ...entry, at: '2026-01-01T00:00:00.000Z', chars: entry.text.length };
+  };
+  answers['notes.read'] ??= (args) => {
+    const entry = find(args.id);
+    if (entry === undefined) return { error: `no memo with id=${String(args.id)}` };
+    return entry.text;
   };
   answers['notes.list'] ??= () => held().map(summary);
   answers['notes.search'] ??= () => ({ docs: 0, hits: [] });
