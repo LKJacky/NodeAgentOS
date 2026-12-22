@@ -59,8 +59,9 @@ export type AgentSettings = {
   /** Whether the model may search the cache of trimmed lines. Off, `search_cache` is not offered
    *  and a call is refused. */
   allowSearchCache: boolean;
-  /** Whether tools are disclosed in two stages: only `read_all_tools` at first, and only
-   *  `empty_tool` after a forget. Off, the real definitions go on the wire from the first round. */
+  /** Whether tool definitions are disclosed in two stages: only `read_all_tools` is offered --
+   *  before and after a forget alike. Off, the real definitions go on the wire from the first
+   *  round. */
   radicalForget: boolean;
   /** Whether a line handed in by another node is prefixed with `FROM: ... TIME: ...`. */
   addMetaInfo: boolean;

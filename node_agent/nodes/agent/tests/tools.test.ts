@@ -62,7 +62,7 @@ test('allowSearchCache off hides search_cache and refuses it if called', async (
   const answer = await envWithNoSearch.execute({
     id: 'call_search',
     type: 'function',
-    function: { name: 'search_cache', arguments: '{"entry":1,"pattern":"x"}' },
+    function: { name: 'search_cache', arguments: '{"entry":1,"query":"x"}' },
   });
   assert.match(answer, /switched off/);
 });

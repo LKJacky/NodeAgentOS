@@ -17,7 +17,11 @@ export const CACHE_TOOLS: ToolSpec[] = [
       parameters: {
         type: 'object',
         properties: {
-          entry: { type: 'integer', description: 'the entry number the warning named' },
+          entry: {
+            type: 'integer',
+            description:
+              'the entry number the warning named (optional: without it the entries held are listed)',
+          },
           start_page: {
             type: 'integer',
             description: 'the first page to read, counting from 0 (optional, default 0)',
@@ -27,7 +31,7 @@ export const CACHE_TOOLS: ToolSpec[] = [
             description: 'how many pages to read from `start_page` (optional, default 1)',
           },
         },
-        required: ['entry'],
+        required: [],
       },
     },
   },
@@ -38,18 +42,19 @@ export const CACHE_TOOLS: ToolSpec[] = [
       description:
         'Search one cache entry for a regular expression (RE2 syntax: linear time, so no ' +
         "backreferences or lookaround). Returns each match's character position, the page it is " +
-        'on and the matching text with up to `context` characters on each side.',
+        'on and the matching text with up to `context` characters on each side. The query is a ' +
+        'pattern, not literal text.',
       parameters: {
         type: 'object',
         properties: {
           entry: { type: 'integer', description: 'the entry number the warning named' },
-          pattern: { type: 'string', description: 'the regular expression to search for' },
+          query: { type: 'string', description: 'the regular expression to search for' },
           context: {
             type: 'integer',
             description: 'characters to include on each side (default 100)',
           },
         },
-        required: ['entry', 'pattern'],
+        required: ['entry', 'query'],
       },
     },
   },

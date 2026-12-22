@@ -475,10 +475,7 @@ test('the two switches decide what the model is offered, from the turn they are 
       /may not create sub-agents/,
     );
     assert.match(await env.execute(call('ask_user', { title: 'well?' })), /switched off/);
-    assert.match(
-      await env.execute(call('search_cache', { entry: 1, pattern: 'x' })),
-      /switched off/,
-    );
+    assert.match(await env.execute(call('search_cache', { entry: 1, query: 'x' })), /switched off/);
     assert.match(await agent.runtime.ask(undefined, { title: 'well?' }), /switched off/);
 
     // Off for spawning, a saved child is not restored either: starting one is starting one.

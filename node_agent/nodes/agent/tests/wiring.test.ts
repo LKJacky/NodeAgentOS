@@ -10,7 +10,6 @@ import {
   COMPRESSION_THRESHOLD,
   COMPRESSION_TOKENS,
   CONTINUE_TEXT,
-  EMPTY_TOOL,
   FORGET_MESSAGE,
   wireTools,
 } from '../src/model.ts';
@@ -229,7 +228,7 @@ test('the settings defaults are the numbers the model and the cache were already
   );
 });
 
-test('radical forget offers read_all_tools first and empty_tool after a cut', () => {
+test('radical forget offers only read_all_tools, before and after a cut', () => {
   const readAll: ToolSpec = {
     type: 'function',
     function: {
@@ -261,8 +260,8 @@ test('radical forget offers read_all_tools first and empty_tool after a cut', ()
   );
   assert.deepEqual(
     wireTools(real, 1, true),
-    [EMPTY_TOOL],
-    'after a cut only empty_tool is offered',
+    [readAll],
+    'after a cut read_all_tools is still the only tool offered',
   );
   assert.equal(wireTools(real, 0, false), real, 'with the flag off nothing is swapped');
   assert.deepEqual(

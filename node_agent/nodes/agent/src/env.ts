@@ -610,9 +610,7 @@ export class AgentBusEnv {
     // `start_page` is the first page to read, `num_pages` how many from it: one unless asked.
     const start = args.start_page ?? 0;
     const length = args.num_pages ?? 1;
-    if (entry === undefined || entry === null) {
-      return 'entry is required: the cache warning names the number to read';
-    }
+    if (entry === undefined || entry === null) return await this.listCache();
     if (typeof entry !== 'number' || !Number.isSafeInteger(entry)) {
       return 'entry must be an integer, the number the cache warning named';
     }
@@ -623,9 +621,7 @@ export class AgentBusEnv {
       return 'num_pages must be a whole number of pages of at least 1';
     }
     const slice = await this.host.cache.read(entry, start, length);
-    if (slice === null) {
-      return `no cache entry ${entry}: it was never added or has already left the cache`;
-    }
+    if (slice === null) return await this.noCacheEntry(entry);
     // Where these pages sit in the whole entry, then the text: a model reading a long text a
     // page at a time cannot tell from the pages alone whether there is more, or where it is.
     const pages = `${slice.pages} page${slice.pages === 1 ? '' : 's'}`;
@@ -643,9 +639,38 @@ ${slice.text}`
     );
   }
 
+  /** The cache with no entry named: what it holds, newest first -- the entry number, how long the
+   *  text is and its head. The tool description has always promised this listing; a model that
+   *  wants the entries it lost track of gets them here instead of guessing numbers. */
+  private async listCache(): Promise<string> {
+    const ids = (await this.host.cache.ids()).reverse();
+    const lines: string[] = [];
+    for (const id of ids) {
+      const slice = await this.host.cache.read(id, 0, 1);
+      if (slice === null) continue;
+      const head = slice.text.replace(/\s+/g, ' ').trim().slice(0, 80);
+      const pages = `${slice.pages} page${slice.pages === 1 ? '' : 's'}`;
+      lines.push(`entry ${id}: ${slice.total} chars, ${pages} -- ${head}`);
+    }
+    if (lines.length === 0) return 'the cache holds nothing right now';
+
+    return `${lines.length} entr${lines.length === 1 ? 'y' : 'ies'} in the cache (newest first):\n${lines.join('\n')}`;
+  }
+
+  /** What a model is told when the entry it named is not in the cache: the ids that are, so a
+   *  call into an entry it lost track of does not turn into a run of guesses (0, 1, 2, ...). */
+  private async noCacheEntry(entry: number): Promise<string> {
+    const ids = await this.host.cache.ids();
+    const held =
+      ids.length === 0
+        ? 'the cache holds nothing right now'
+        : `the entries it holds are ${ids.join(', ')}`;
+    return `no cache entry ${entry}: it was never added or has already left the cache; ${held}`;
+  }
+
   async searchCache(args: Record<string, unknown>): Promise<string> {
     const entry = args.entry;
-    const pattern = args.pattern;
+    const query = args.query;
     const context = args.context ?? 100;
     if (entry === undefined || entry === null) {
       return 'entry is required: the cache warning names the number to search';
@@ -653,14 +678,17 @@ ${slice.text}`
     if (typeof entry !== 'number' || !Number.isSafeInteger(entry)) {
       return 'entry must be an integer, the number the cache warning named';
     }
-    if (typeof pattern !== 'string' || pattern === '') {
-      return 'pattern is required: the regular expression to search for';
+    if (typeof query !== 'string' || query === '') {
+      return 'query is required: the regular expression to search for';
     }
     if (typeof context !== 'number' || !Number.isSafeInteger(context)) {
       return 'context must be an integer number of characters';
     }
     try {
-      const matches = await this.host.cache.search(entry, pattern, context);
+      // A search of an entry that is not there would answer `[]` and read as "no match": say the
+      // entry is gone instead, with the ids the cache does hold, the way `read_cache` does.
+      if (!(await this.host.cache.ids()).includes(entry)) return await this.noCacheEntry(entry);
+      const matches = await this.host.cache.search(entry, query, context);
       return asText(matches);
     } catch (error) {
       return error instanceof Error ? error.message : String(error);

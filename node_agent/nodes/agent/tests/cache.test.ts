@@ -78,10 +78,7 @@ test('a trimmed line keeps its whole text in the cache and says where', async ()
     await runtime.ready();
     const long = 'x'.repeat(200);
     const [kept] = await runtime.shrink([long], 40);
-    assert.match(
-      kept,
-      /<warning>Trimmed: over 40 chars/,
-    );
+    assert.match(kept, /<warning>Trimmed: over 40 chars/);
     // The warning says how many pages the entry is, so the model knows how much there is to
     // read before it asks for the first page.
     assert.match(kept, /Whole text \(200 characters\) is in cache entry \d+/);
@@ -197,13 +194,14 @@ test('the read_cache and search_cache tools answer the model', async () => {
     });
     assert.equal(
       second,
-      'cache entry 1: 4 pages; this read covers pages 1..1; ' + 'read on with start_page: 2\n\n in a ',
+      'cache entry 1: 4 pages; this read covers pages 1..1; ' +
+        'read on with start_page: 2\n\n in a ',
     );
     runtime.cache.setPageSize(8_192);
     const searched = await runtime.env?.execute({
       id: 'call_2',
       type: 'function',
-      function: { name: 'search_cache', arguments: JSON.stringify({ entry: id, pattern: 'hay' }) },
+      function: { name: 'search_cache', arguments: JSON.stringify({ entry: id, query: 'hay' }) },
     });
     assert.deepEqual(JSON.parse(String(searched)), [
       { entry: id, position: 12, page: 0, endPage: 0, text: 'needle in a haystack' },
@@ -213,7 +211,7 @@ test('the read_cache and search_cache tools answer the model', async () => {
     const paged = await runtime.env?.execute({
       id: 'call_2b',
       type: 'function',
-      function: { name: 'search_cache', arguments: JSON.stringify({ entry: id, pattern: 'hay' }) },
+      function: { name: 'search_cache', arguments: JSON.stringify({ entry: id, query: 'hay' }) },
     });
     assert.deepEqual(JSON.parse(String(paged)), [
       { entry: id, position: 12, page: 2, endPage: 2, text: 'needle in a haystack' },
@@ -225,13 +223,28 @@ test('the read_cache and search_cache tools answer the model', async () => {
       function: { name: 'read_cache', arguments: JSON.stringify({ entry: 99 }) },
     });
     assert.match(String(none), /no cache entry 99/);
+    // The numbers the cache does hold come with the refusal, so a model that lost track of the
+    // one it wanted does not turn the miss into a run of guesses.
+    assert.match(String(none), /the entries it holds are 1/);
+    // search_cache says the same about an entry that is not there, rather than answering []
+    // (which would read as 'no match').
+    const nothingFound = await runtime.env?.execute({
+      id: 'call_3b',
+      type: 'function',
+      function: { name: 'search_cache', arguments: JSON.stringify({ entry: 99, query: 'hay' }) },
+    });
+    assert.match(String(nothingFound), /no cache entry 99/);
+    assert.match(String(nothingFound), /the entries it holds are 1/);
 
     // The schema is the contract: an argument it does not name, or one of the wrong type, is
     // refused with the field named rather than dropped in silence.
     const stray = await runtime.env?.execute({
       id: 'call_4',
       type: 'function',
-      function: { name: 'read_cache', arguments: JSON.stringify({ entry: id, start_page: 0, end: 1 }) },
+      function: {
+        name: 'read_cache',
+        arguments: JSON.stringify({ entry: id, start_page: 0, end: 1 }),
+      },
     });
     assert.match(String(stray), /read_cache: unknown argument end/);
     assert.match(String(stray), /read_cache takes entry, start_page, num_pages/);
@@ -240,7 +253,10 @@ test('the read_cache and search_cache tools answer the model', async () => {
     const asText = await runtime.env?.execute({
       id: 'call_5',
       type: 'function',
-      function: { name: 'read_cache', arguments: JSON.stringify({ entry: String(id), start_page: '0' }) },
+      function: {
+        name: 'read_cache',
+        arguments: JSON.stringify({ entry: String(id), start_page: '0' }),
+      },
     });
     assert.match(String(asText), /cache entry 1: 1 page; this read covers pages 0\.\.0/);
 
@@ -252,12 +268,15 @@ test('the read_cache and search_cache tools answer the model', async () => {
     });
     assert.match(String(wrongType), /read_cache: entry must be an integer, not "the first one"/);
 
-    const missing = await runtime.env?.execute({
+    // No entry named: the listing the description promises -- what is held, newest first, with
+    // each text's length and its head -- so a model can find the entry it wants.
+    const listing = await runtime.env?.execute({
       id: 'call_6',
       type: 'function',
-      function: { name: 'read_cache', arguments: JSON.stringify({ start_page: 0 }) },
+      function: { name: 'read_cache', arguments: JSON.stringify({}) },
     });
-    assert.match(String(missing), /read_cache: entry is required/);
+    assert.match(String(listing), /1 entry in the cache \(newest first\)/);
+    assert.match(String(listing), /entry 1: \d+ chars, 1 page -- needle in a haystack/);
 
     const noArgs = await runtime.env?.execute({
       id: 'call_7',

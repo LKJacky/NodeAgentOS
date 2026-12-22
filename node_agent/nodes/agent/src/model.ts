@@ -69,15 +69,16 @@ export const EMPTY_TOOL: ToolSpec = {
   },
 };
 
-/** The tools one request offers: all of them normally. With radical forget on, the first rounds
- *  get only `read_all_tools`; after a cut even that is gone and `empty_tool` is all that remains. */
+/** The tools one request offers: all of them normally. With radical forget on, every round --
+ *  before or after a cut -- offers only `read_all_tools`: the real definitions are recovered from
+ *  the transcript, and a placeholder the model could call is never itself offered. `forgotten` is
+ *  kept for the caller's shape and no longer changes what is offered. */
 export function wireTools(
   tools: readonly ToolSpec[],
   forgotten: number,
   enabled: boolean,
 ): readonly ToolSpec[] {
   if (!enabled) return tools;
-  if (forgotten > 0) return [EMPTY_TOOL];
   const readAll = tools.find((tool) => tool.function.name === 'read_all_tools');
   return readAll === undefined ? [] : [readAll];
 }
@@ -215,8 +216,8 @@ export type ModelOptions = {
   /** What is written when a round ran into the output cap: the agent's `continueNotice` setting.
    *  The default is `CONTINUE_MESSAGE`, which asks for the tool call or the answer that was cut off. */
   readonly continueNotice?: string;
-  /** Whether tool definitions are disclosed in two stages: only `read_all_tools` at first, and only
-   *  `empty_tool` after a forget. */
+  /** Whether tool definitions are disclosed in two stages: only `read_all_tools` is offered --
+   *  before and after a forget alike. */
   readonly radicalForget?: boolean;
   /** Called with every line as it is committed: the page hears a turn happen without polling. */
   readonly onCommit?: (messages: readonly Message[]) => Promise<void> | void;
