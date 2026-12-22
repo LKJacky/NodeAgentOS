@@ -183,7 +183,7 @@ test('a document says which revision it is at, and a write can insist on one', a
       text: 'second',
       expectedRevision: 1,
     });
-    assert.equal(written.value, `rewrote id=${id} rev=2: versioned`);
+    assert.equal(written.value, `rewrote id=${id} rev=2: versioned (chars=6)`);
 
     // The same revision again is a conflict: nothing is written, and the answer says which revision
     // it found — the number a caller sends to overwrite on purpose.
@@ -204,7 +204,7 @@ test('a document says which revision it is at, and a write can insist on one', a
       text: 'third',
       expectedRevision: 2,
     });
-    assert.equal(overwritten.value, `rewrote id=${id} rev=3: versioned`);
+    assert.equal(overwritten.value, `rewrote id=${id} rev=3: versioned (chars=5)`);
 
     // A write that names no revision stays unconditional: a model that was told to change a
     // document is not made to read it twice first.
@@ -240,7 +240,7 @@ test('a malformed call is refused with the whole shape of the call it should hav
     const badQuery = await caller.call('notes.search', { query: 5 });
     assert.equal(
       badQuery.error,
-      'query wants a string -- call it as: notes.search {"query": string, "tag"?: string}',
+      'query wants a string -- call it as: notes.search {"query": string, "regex"?: boolean, "tag"?: string, "id"?: integer}',
     );
 
     // `query` is required, and leaving it out is refused like any other missing argument instead of
@@ -249,7 +249,7 @@ test('a malformed call is refused with the whole shape of the call it should hav
     assert.equal(noQuery.ok, false);
     assert.equal(
       noQuery.error,
-      'query wants a string -- call it as: notes.search {"query": string, "tag"?: string}',
+      'query wants a string -- call it as: notes.search {"query": string, "regex"?: boolean, "tag"?: string, "id"?: integer}',
     );
 
     // `rewrite` with nothing to rewrite is a refusal, not a write that bumps the revision.
@@ -278,7 +278,7 @@ test('a malformed call is refused with the whole shape of the call it should hav
     assert.equal(
       noOld.error,
       'old wants a string -- call it as: notes.edit ' +
-        '{"id": number, "old": string, "new"?: string, "replaceAll"?: boolean, "expectedRevision"?: integer}',
+        '{"id": number, "old": string, "new"?: string, "regex"?: boolean, "replaceAll"?: boolean, "expectedRevision"?: integer}',
     );
   });
 });
@@ -324,23 +324,28 @@ test('notes reads a document from a character offset, at most limit characters',
   });
 });
 
-test('notes edits a snippet, and refuses the two edits shell refuses', async () => {
+test('notes edit replaces literal text by default, and answers with what it did or did not find', async () => {
   await withCaller(async (caller) => {
     await caller.call('notes.add', { title: 'edit me', text: 'alpha\nbeta\nalpha' });
     const id = await idOf(caller, 'edit me');
 
     const edited = await caller.call('notes.edit', { id, old: 'beta', new: 'BETA' });
-    assert.equal(edited.value, `edited id=${id} rev=2 (1 replacement): edit me`);
+    assert.equal(edited.value, `edited id=${id} rev=2 (1 replacement): edit me (chars=16)`);
 
+    // `old` is the text as it stands: what is not there is not found, and the complaint says how
+    // it was read -- naming the other reading only as a hint, never as work done for the caller.
     const nothing = await caller.call('notes.edit', { id, old: 'gamma', new: 'x' });
     assert.equal(nothing.ok, false);
-    assert.equal(nothing.error, `there is no such text in the document id=${id}`);
+    assert.equal(
+      nothing.error,
+      `there is no such text in the document id=${id} (old was read literally; pass regex:true for a pattern)`,
+    );
 
     const twice = await caller.call('notes.edit', { id, old: 'alpha', new: 'ALPHA' });
     assert.equal(twice.ok, false);
     assert.equal(
       twice.error,
-      `old appears 2 times in the document id=${id}: give more context, or pass replaceAll:true`,
+      `old appears 2 times in the document id=${id} at offsets 0, 11: give more context, or pass replaceAll:true`,
     );
 
     const both = await caller.call('notes.edit', {
@@ -349,21 +354,141 @@ test('notes edits a snippet, and refuses the two edits shell refuses', async () 
       new: 'ALPHA',
       replaceAll: true,
     });
-    assert.equal(both.value, `edited id=${id} rev=3 (2 replacements): edit me`);
+    assert.equal(both.value, `edited id=${id} rev=3 (2 replacements): edit me (chars=16)`);
     assert.equal((await caller.call('notes.read', { id })).value, 'ALPHA\nBETA\nALPHA');
 
-    // No `new` at all deletes the snippet, which is what a document needs and a file rarely does.
+    // No `new` at all deletes the match, which is what a document needs and a file rarely does.
     const removed = await caller.call('notes.edit', { id, old: 'BETA\n' });
-    assert.equal(removed.value, `edited id=${id} rev=4 (1 replacement): edit me`);
+    assert.equal(removed.value, `edited id=${id} rev=4 (1 replacement): edit me (chars=11)`);
     assert.equal((await caller.call('notes.read', { id })).value, 'ALPHA\nALPHA');
 
     const empty = await caller.call('notes.edit', { id, old: '', new: 'x' });
     assert.equal(
       empty.error,
       'edit needs the old text to replace (old cannot be empty) -- call it as: notes.edit ' +
-        '{"id": number, "old": string, "new"?: string, "replaceAll"?: boolean, ' +
+        '{"id": number, "old": string, "new"?: string, "regex"?: boolean, "replaceAll"?: boolean, ' +
         '"expectedRevision"?: integer}',
     );
+  });
+});
+
+test('notes edit reads old as an RE2 regular expression: . is any character and ( ) group', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'call', text: 'call f(x) and g(x)' });
+    const id = await idOf(caller, 'call');
+
+    // The characters a regex reads as syntax have to be escaped to mean themselves: `f(x)` is
+    // written `f\(x\)`, and `.` is any one character — `g.x` finds `g(x)`.
+    const literal = await caller.call('notes.edit', {
+      id,
+      old: 'f\\(x\\)',
+      new: 'f(y)',
+      regex: true,
+    });
+    assert.equal(literal.value, `edited id=${id} rev=2 (1 replacement): call (chars=18)`);
+    assert.equal((await caller.call('notes.read', { id })).value, 'call f(y) and g(x)');
+
+    // `$&` is the whole match, so an edit can put back what the pattern found.
+    const anyChar = await caller.call('notes.edit', { id, old: 'g.x', new: 'G($&)', regex: true });
+    assert.equal(anyChar.value, `edited id=${id} rev=3 (1 replacement): call (chars=21)`);
+    assert.equal((await caller.call('notes.read', { id })).value, 'call f(y) and G(g(x))');
+  });
+});
+
+test('notes edit puts a captured group back as $1, and keeps a $ that names no group', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'name', text: 'ada lovelace' });
+    const id = await idOf(caller, 'name');
+
+    // `new` is expanded the way String.prototype.replace expands it — the mode re2js's matcher
+    // works in: `$1` and `$2` are the groups a pattern captured, `$&` the whole match.
+    const swapped = await caller.call('notes.edit', {
+      id,
+      old: '(\\w+) (\\w+)',
+      new: '$2 $1',
+      regex: true,
+    });
+    assert.equal(swapped.value, `edited id=${id} rev=2 (1 replacement): name (chars=12)`);
+    assert.equal((await caller.call('notes.read', { id })).value, 'lovelace ada');
+
+    const dollars = await caller.call('notes.edit', {
+      id,
+      old: 'ada',
+      new: '$$ada [$5]',
+      regex: true,
+    });
+    assert.equal(dollars.value, `edited id=${id} rev=3 (1 replacement): name (chars=18)`);
+    // `$$` is the `$` it stands for; `$5` names no group, so it is kept as typed.
+    assert.equal((await caller.call('notes.read', { id })).value, 'lovelace $ada [$5]');
+  });
+});
+
+test('notes edit folds case, reads ^ per line, and stops . at the newline', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'lines', text: 'todo: one\nTODO: two\ndone' });
+    const id = await idOf(caller, 'lines');
+
+    // Case folds the way `search` folds it, so both lines are the same word to the edit.
+    const twice = await caller.call('notes.edit', { id, old: 'todo', new: 'done', regex: true });
+    assert.equal(twice.ok, false);
+    assert.match(twice.error ?? '', /old appears 2 times/);
+
+    // MULTILINE: `^` is the start of a line, so the two lines that begin with `todo` match — in
+    // either case — and `$&` hands the match back the way the document spelled it.
+    const starts = await caller.call('notes.edit', {
+      id,
+      old: '^todo',
+      new: '[$&]',
+      regex: true,
+      replaceAll: true,
+    });
+    assert.equal(starts.value, `edited id=${id} rev=2 (2 replacements): lines (chars=28)`);
+    assert.equal((await caller.call('notes.read', { id })).value, '[todo]: one\n[TODO]: two\ndone');
+
+    // No DOTALL: `.` does not cross the newline, so a pattern that would need it finds nothing.
+    const across = await caller.call('notes.edit', { id, old: 'one.done', new: 'x', regex: true });
+    assert.equal(across.ok, false);
+    assert.equal(
+      across.error,
+      `there is no such text in the document id=${id} (old was read as a regular expression)`,
+    );
+  });
+});
+
+test('notes edit refuses a pattern it cannot compile, and writes nothing', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'broken', text: 'anything' });
+    const id = await idOf(caller, 'broken');
+
+    // RE2 has no lookaround and no backreferences: what it cannot run is named out loud, with
+    // RE2's own reason, instead of a backtracking engine being handed the pattern.
+    const lookahead = await caller.call('notes.edit', {
+      id,
+      old: 'any(?=thing)',
+      new: 'x',
+      regex: true,
+    });
+    assert.equal(lookahead.ok, false);
+    assert.match(lookahead.error ?? '', /^old is not a valid regular expression: /);
+
+    const unbalanced = await caller.call('notes.edit', {
+      id,
+      old: '(unclosed',
+      new: 'x',
+      regex: true,
+    });
+    assert.equal(unbalanced.ok, false);
+    assert.match(
+      unbalanced.error ?? '',
+      /^old is not a valid regular expression: .*missing closing/,
+    );
+
+    // Neither refusal wrote anything: the next edit still lands on revision 2, and the text is
+    // what `add` left there.
+    assert.equal((await caller.call('notes.read', { id })).value, 'anything');
+    const after = await caller.call('notes.edit', { id, old: 'any', new: 'every' });
+    assert.equal(after.value, `edited id=${id} rev=2 (1 replacement): broken (chars=10)`);
+    assert.equal((await caller.call('notes.read', { id })).value, 'everything');
   });
 });
 
@@ -374,17 +499,21 @@ test('notes uses the query exactly as it was sent, and edit/append honour expect
 
     // The pattern is compiled as it arrived: trimming it would turn `"beta "` (beta and a space)
     // into `beta` and find a match that is not there.
-    const trailing = (await caller.call('notes.search', { query: 'beta ' })).value as Result;
+    const trailing = (await caller.call('notes.search', { query: 'beta ', regex: true }))
+      .value as Result;
     assert.equal(trailing.docs, 0);
-    const bare = (await caller.call('notes.search', { query: 'beta' })).value as Result;
+    const bare = (await caller.call('notes.search', { query: 'beta', regex: true }))
+      .value as Result;
     assert.equal(bare.docs, 1);
     // Same at the front: `^ alpha` is a line that starts with a space, which this one does not.
-    const leading = (await caller.call('notes.search', { query: '^ alpha' })).value as Result;
+    const leading = (await caller.call('notes.search', { query: '^ alpha', regex: true }))
+      .value as Result;
     assert.equal(leading.docs, 0);
-    const anchored = (await caller.call('notes.search', { query: '^alpha' })).value as Result;
+    const anchored = (await caller.call('notes.search', { query: '^alpha', regex: true }))
+      .value as Result;
     assert.equal(anchored.docs, 1);
     // A query of spaces is a pattern that matches spaces, not an empty query (which is "everything").
-    const blank = (await caller.call('notes.search', { query: ' ' })).value as Result;
+    const blank = (await caller.call('notes.search', { query: ' ', regex: true })).value as Result;
     assert.equal(blank.docs, 1);
     assert.equal(blank.hits[0].matchCount, 1);
 
@@ -435,7 +564,7 @@ test('notes appends one line at the end of a document', async () => {
     const id = await idOf(caller, 'log');
 
     const appended = await caller.call('notes.append', { id, text: 'second' });
-    assert.equal(appended.value, `appended to id=${id} rev=2 (+6 characters): log`);
+    assert.equal(appended.value, `appended to id=${id} rev=2 (+6 characters): log (chars=12)`);
     // The newline is added for the caller: an append never glues two entries into one line.
     assert.equal((await caller.call('notes.read', { id })).value, 'first\nsecond');
     await caller.call('notes.append', { id, text: 'third' });
@@ -457,6 +586,24 @@ test('notes appends one line at the end of a document', async () => {
         '{"id": number, "text": string, "expectedRevision"?: integer}',
     );
     assert.equal((await caller.call('notes.append', { id, text: '   ' })).ok, true);
+  });
+});
+
+test('notes add and rewrite keep the text exactly as it arrived, newlines included', async () => {
+  await withCaller(async (caller) => {
+    // A body is text, not a label: nothing on the text path trims it. A trailing newline the
+    // caller sent is still there when it is read back -- and still there for a later edit to name.
+    await caller.call('notes.add', { title: 'tail', text: 'a\n' });
+    const id = await idOf(caller, 'tail');
+    assert.equal((await caller.call('notes.read', { id })).value, 'a\n');
+
+    await caller.call('notes.rewrite', { id, text: '  padded\n' });
+    assert.equal((await caller.call('notes.read', { id })).value, '  padded\n');
+
+    // and an edit naming that newline matches
+    const edited = await caller.call('notes.edit', { id, old: 'padded\n', new: 'padded' });
+    assert.equal(edited.ok, true);
+    assert.equal((await caller.call('notes.read', { id })).value, '  padded');
   });
 });
 
@@ -501,8 +648,8 @@ test('notes lists summaries — no body — in characters, the one unit it measu
       false,
     );
 
-    // An empty body has no lines. (`add` trims the body on the way in — that has been the title
-    // and body contract — so a trailing newline is the trim's business, not `lines`'s.)
+    // An empty body has no lines. (`add` keeps the body as it arrived, so a body is empty only
+    // when it was sent empty -- the trim is nobody's business but the caller's.)
     await caller.call('notes.add', { title: 'empty' });
     await caller.call('notes.add', { title: 'two lines', text: 'one\ntwo' });
     const all = (await caller.call('notes.list', {})).value as Summary[];
@@ -526,7 +673,8 @@ test('notes searches for places, and a place can be read back', async () => {
     });
     const id = await idOf(caller, 'places');
 
-    const found = (await caller.call('notes.search', { query: 'needle' })).value as Result;
+    const found = (await caller.call('notes.search', { query: 'needle', regex: true }))
+      .value as Result;
     assert.equal(found.docs, 1);
     assert.equal(found.hits.length, 1);
     assert.deepEqual(Object.keys(found).sort(), ['docs', 'hits']);
@@ -586,14 +734,15 @@ test('notes says how much it cut off: three places a document, every document', 
       Array.from({ length: 25 }, (_, index) => `doc ${24 - index}`),
     );
 
-    // An empty query is not a search: every document in scope is a summary, with no matches.
-    const everything = (await caller.call('notes.search', { query: '' })).value as Result;
-    assert.equal(everything.docs, 26);
-    for (const entry of everything.hits) {
-      assert.deepEqual(entry.matches, []);
-      assert.equal(entry.matchCount, 0);
-      assert.equal('text' in entry, false);
-    }
+    // An empty query is not "everything" and not a search: listing documents is `list`'s job,
+    // so an empty query is refused like a missing one.
+    const empty = await caller.call('notes.search', { query: '' });
+    assert.equal(empty.ok, false);
+    assert.equal(
+      empty.error,
+      'search wants a query to look for (query cannot be empty) -- call it as: notes.search ' +
+        '{"query": string, "regex"?: boolean, "tag"?: string, "id"?: integer}',
+    );
 
     // A hit is a place, not a quotation: the offset counts from the start of the document, across
     // lines, and the match is the whole of what the pattern matched.
@@ -646,7 +795,7 @@ test('notes tags are labels: exact match, one per document, counted from the doc
     // Refiling is a partial update, and `..` is an ordinary character in a label.
     assert.equal(
       (await caller.call('notes.rewrite', { id: doubled, tag: '..' })).value,
-      `rewrote id=${doubled} rev=2: doubled`,
+      `rewrote id=${doubled} rev=2: doubled (chars=1)`,
     );
     assert.equal(((await caller.call('notes.list', { tag: '..' })).value as Summary[]).length, 1);
     assert.equal(
@@ -800,14 +949,16 @@ test('search matches its query as an RE2 regular expression', async () => {
     await caller.call('notes.add', { title: 'dots', text: 'axb' });
 
     // `.` is any character: `a.b` finds the document that spells it out and the one holding `axb`.
-    const dot = (await caller.call('notes.search', { query: 'a.b' })).value as Result;
+    const dot = (await caller.call('notes.search', { query: 'a.b', regex: true })).value as Result;
     assert.deepEqual(dot.hits.map((hit) => hit.title).sort(), ['dots', 'regexish']);
 
     // A character class and an alternation are patterns, and `match` is the document's own text,
     // not the pattern that found it.
-    const cls = (await caller.call('notes.search', { query: 'a[x.]b' })).value as Result;
+    const cls = (await caller.call('notes.search', { query: 'a[x.]b', regex: true }))
+      .value as Result;
     assert.deepEqual(cls.hits.map((hit) => hit.title).sort(), ['dots', 'regexish']);
-    const alt = (await caller.call('notes.search', { query: 'literal|axb' })).value as Result;
+    const alt = (await caller.call('notes.search', { query: 'literal|axb', regex: true }))
+      .value as Result;
     assert.deepEqual(alt.hits.map((hit) => hit.title).sort(), ['dots', 'regexish']);
     const hit = alt.hits.find((entry) => entry.title === 'regexish')!;
     assert.equal(hit.matches[0].match, 'literal');
@@ -817,24 +968,27 @@ test('search matches its query as an RE2 regular expression', async () => {
       title: 'lines',
       text: 'first line\nThe Needle Is Here\nthird line',
     });
-    const anchored = (await caller.call('notes.search', { query: '^the needle' })).value as Result;
+    const anchored = (await caller.call('notes.search', { query: '^the needle', regex: true }))
+      .value as Result;
     assert.deepEqual(
       anchored.hits.map((entry) => entry.title),
       ['lines'],
     );
     assert.equal(anchored.hits[0].matches[0].offset, 'first line\n'.length);
-    const tail = (await caller.call('notes.search', { query: 'line$' })).value as Result;
+    const tail = (await caller.call('notes.search', { query: 'line$', regex: true }))
+      .value as Result;
     assert.equal(tail.hits[0].matchCount, 2);
 
     // A pattern that can match nothing is not a hit at every position: only a match that consumed
     // text is a place.
-    const empty = (await caller.call('notes.search', { query: 'a*' })).value as Result;
+    const empty = (await caller.call('notes.search', { query: 'a*', regex: true })).value as Result;
     for (const entry of empty.hits) assert.ok(entry.matches.every((m) => m.match.length > 0));
-    const star = (await caller.call('notes.search', { query: 'q*' })).value as Result;
+    const star = (await caller.call('notes.search', { query: 'q*', regex: true })).value as Result;
     assert.equal(star.docs, 0);
 
     // Case-insensitivity is a flag the pattern can turn off inline, the way RE2 allows.
-    const sensitive = (await caller.call('notes.search', { query: '(?-i)Needle' })).value as Result;
+    const sensitive = (await caller.call('notes.search', { query: '(?-i)Needle', regex: true }))
+      .value as Result;
     assert.deepEqual(
       sensitive.hits.map((entry) => entry.title),
       ['lines'],
@@ -842,25 +996,26 @@ test('search matches its query as an RE2 regular expression', async () => {
 
     // A pattern RE2 cannot compile is refused with what RE2 said, not run as text: a lone bracket
     // is an unbalanced group, and a lookaround is a construct RE2 does not support.
-    const unbalanced = await caller.call('notes.search', { query: '(' });
+    const unbalanced = await caller.call('notes.search', { query: '(', regex: true });
     assert.equal(unbalanced.ok, false);
     assert.match(
       unbalanced.error ?? '',
       /query is not a valid regular expression: .*missing closing/,
     );
-    const lookahead = await caller.call('notes.search', { query: '(?=x)' });
+    const lookahead = await caller.call('notes.search', { query: '(?=x)', regex: true });
     assert.equal(lookahead.ok, false);
     assert.match(lookahead.error ?? '', /query is not a valid regular expression: /);
 
     // Punctuation that has no regex meaning is still itself: `C++` is a repetition error, `C\+\+`
     // is the text, and `RE2JS.quote` is how a caller writes a literal.
     await caller.call('notes.add', { title: 'pluses', text: 'C++ and (a+)+$' });
-    const quoted = (await caller.call('notes.search', { query: 'C\\+\\+' })).value as Result;
+    const quoted = (await caller.call('notes.search', { query: 'C\\+\\+', regex: true }))
+      .value as Result;
     assert.deepEqual(
       quoted.hits.map((entry) => entry.title),
       ['pluses'],
     );
-    const bad = await caller.call('notes.search', { query: 'C++' });
+    const bad = await caller.call('notes.search', { query: 'C++', regex: true });
     assert.equal(bad.ok, false);
     assert.match(bad.error ?? '', /query is not a valid regular expression: .*nested repetition/);
 
@@ -868,11 +1023,13 @@ test('search matches its query as an RE2 regular expression', async () => {
     // backtracking, so a pattern that would spin a JS RegExp answers (or finds nothing) at once.
     await caller.call('notes.add', { title: 'long run', text: 'a'.repeat(200_000) });
     const started = process.hrtime.bigint();
-    const none = (await caller.call('notes.search', { query: '((a+)+)+b' })).value as Result;
+    const none = (await caller.call('notes.search', { query: '((a+)+)+b', regex: true }))
+      .value as Result;
     const ms = Number(process.hrtime.bigint() - started) / 1e6;
     assert.equal(none.docs, 0);
     assert.ok(ms < 2000, `search took ${ms}ms over 200 000 characters`);
-    const whole = (await caller.call('notes.search', { query: '((a+)+)+$' })).value as Result;
+    const whole = (await caller.call('notes.search', { query: '((a+)+)+$', regex: true }))
+      .value as Result;
     assert.equal(whole.docs, 1);
     assert.equal(whole.hits[0].title, 'long run');
   });
@@ -972,5 +1129,144 @@ test('notes.get hands out the entry, the first ten characters of the body and it
       .value as GetResult;
     assert.equal(chinese.text, '今天天气很好，我们去…');
     assert.equal(chinese.chars, han.length);
+  });
+});
+
+test('search reads the query as literal text unless regex:true, and names the other reading', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'dots', text: 'and a.b there\nNeedle and needle' });
+    await caller.call('notes.add', { title: 'sums', text: 'x a+b y' });
+
+    // `a.b` is the three characters, not a shape: only the document that spells it out is a hit.
+    const literal = (await caller.call('notes.search', { query: 'a.b' })).value as Result;
+    assert.deepEqual(
+      literal.hits.map((h) => h.title),
+      ['dots'],
+    );
+    assert.equal(literal.hits[0].matches[0].match, 'a.b');
+
+    // Case is exact without regex:true: only the lowercase `needle` is a place.
+    const lower = (await caller.call('notes.search', { query: 'needle' })).value as Result;
+    assert.equal(lower.hits[0].matchCount, 1);
+    assert.equal(lower.hits[0].matches[0].match, 'needle');
+
+    // Nothing matched the way the call asked for: the other reading is a warning, not a search
+    // -- `docs` stays 0 and `hits` stays empty.
+    const asPattern = (await caller.call('notes.search', { query: 'Needle|needle' }))
+      .value as Result;
+    assert.equal(asPattern.docs, 0);
+    assert.deepEqual(asPattern.hits, []);
+    assert.match(
+      asPattern.warning ?? '',
+      /^no literal match; as a regular expression it would match 1 document\(s\)/,
+    );
+
+    // And the other way round: as a pattern `a+b` is a repetition and finds nothing, while the
+    // text holds `a+b` as it stands.
+    const asLiteral = (await caller.call('notes.search', { query: 'a+b', regex: true }))
+      .value as Result;
+    assert.equal(asLiteral.docs, 0);
+    assert.match(
+      asLiteral.warning ?? '',
+      /^no regular-expression match; as literal text it appears in 1 document/,
+    );
+
+    // With regex:true the shape is back: `a.b` finds both spellings, and case folds.
+    const pattern = (await caller.call('notes.search', { query: 'a.b', regex: true }))
+      .value as Result;
+    assert.deepEqual(pattern.hits.map((h) => h.title).sort(), ['dots', 'sums']);
+    const fold = (await caller.call('notes.search', { query: 'needle', regex: true }))
+      .value as Result;
+    assert.equal(fold.hits[0].matchCount, 2);
+
+    // `regex` is a boolean when it is sent.
+    const bad = await caller.call('notes.search', { query: 'x', regex: 'yes' });
+    assert.equal(bad.ok, false);
+    assert.equal(
+      bad.error,
+      'regex wants true or false -- call it as: notes.search {"query": string, "regex"?: boolean, "tag"?: string, "id"?: integer}',
+    );
+  });
+});
+
+test('edit names the other reading of old in its complaint, and writes nothing for it', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'notes', text: 'call f(x) and g(x)' });
+    const id = await idOf(caller, 'notes');
+
+    // Literal `old` that is not in the text but would be a pattern: the refusal says so.
+    const asPattern = await caller.call('notes.edit', { id, old: 'f\\(x\\)', new: 'f(y)' });
+    assert.equal(asPattern.ok, false);
+    assert.equal(
+      asPattern.error,
+      `there is no such text in the document id=${id} (old was read literally; as a regular expression it would match -- pass regex:true)`,
+    );
+
+    // regex:true with a pattern that matches nothing but is in the text literally: same.
+    const asLiteral = await caller.call('notes.edit', {
+      id,
+      old: 'f(x)',
+      new: 'f(y)',
+      regex: true,
+    });
+    assert.equal(asLiteral.ok, false);
+    assert.match(
+      asLiteral.error ?? '',
+      /\(old was read as a regular expression; as literal text it appears at offset 5 -- drop regex:true\)/,
+    );
+
+    // Neither hint was work done: the document is what `add` left there.
+    assert.equal((await caller.call('notes.read', { id })).value, 'call f(x) and g(x)');
+
+    // `new` is literal text: a `$` is written as it stands, not read as a group.
+    const literal = await caller.call('notes.edit', { id, old: 'f(x)', new: 'f($1 $& $$)' });
+    assert.equal(literal.ok, true);
+    assert.equal((await caller.call('notes.read', { id })).value, 'call f($1 $& $$) and g(x)');
+
+    // `delete` takes expectedRevision the way the other writes do.
+    const stale = await caller.call('notes.delete', { id, expectedRevision: 0 });
+    assert.equal(stale.ok, false);
+    assert.match(stale.error ?? '', /^conflict: memo id=/);
+    const gone = await caller.call('notes.delete', { id, expectedRevision: 2 });
+    assert.equal(gone.ok, true);
+  });
+});
+
+test('search can be narrowed to one document with id, and an id no memo has is refused', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'first', text: 'alpha needle here', tag: 'work' });
+    await caller.call('notes.add', { title: 'second', text: 'another needle there', tag: 'home' });
+    const first = await idOf(caller, 'first');
+    const second = await idOf(caller, 'second');
+
+    // Without id the query looks in every document, as before.
+    const both = (await caller.call('notes.search', { query: 'needle' })).value as Result;
+    assert.deepEqual(both.hits.map((hit) => hit.title).sort(), ['first', 'second']);
+
+    // With id only that document is searched -- the one the caller meant, by number.
+    const one = (await caller.call('notes.search', { query: 'needle', id: second })).value as Result;
+    assert.equal(one.docs, 1);
+    assert.deepEqual(one.hits.map((hit) => hit.title), ['second']);
+
+    // id and tag both apply: the document is that one and has to carry that tag.
+    const mismatch = (await caller.call('notes.search', { query: 'needle', id: second, tag: 'work' }))
+      .value as Result;
+    assert.equal(mismatch.docs, 0);
+
+    // regex:true reads the query as a pattern inside that one document too.
+    const pattern = (await caller.call('notes.search', { query: 'n.edle', regex: true, id: first }))
+      .value as Result;
+    assert.equal(pattern.docs, 1);
+    assert.equal(pattern.hits[0].title, 'first');
+
+    // An id no memo carries is refused the way read refuses it, not answered with an empty result.
+    const missing = await caller.call('notes.search', { query: 'needle', id: 99 });
+    assert.equal(missing.ok, false);
+    assert.match(missing.error ?? '', /no memo with id=99/);
+
+    // id must be a whole number when it is sent.
+    const wrong = await caller.call('notes.search', { query: 'needle', id: '2' });
+    assert.equal(wrong.ok, false);
+    assert.match(wrong.error ?? '', /id wants an integer -- call it as: notes\.search/);
   });
 });

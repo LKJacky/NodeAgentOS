@@ -135,7 +135,9 @@
       },
       "search": {
         "query": "Query",
-        "tag": "Tag"
+        "regex": "Regex",
+        "tag": "Tag",
+        "id": "Document id"
       },
       "add": {
         "title": "Title",
@@ -153,6 +155,7 @@
         "id": "Note id",
         "old": "Old text",
         "new": "New text",
+        "regex": "Regex",
         "replaceAll": "Replace all",
         "expectedRevision": "Expected revision"
       },
@@ -162,7 +165,8 @@
         "expectedRevision": "Expected revision"
       },
       "delete": {
-        "id": "Note id"
+        "id": "Note id",
+        "expectedRevision": "Expected revision"
       }
     }
   }

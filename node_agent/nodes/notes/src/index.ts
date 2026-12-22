@@ -17,7 +17,8 @@
 //   rewrite {id, title?, text?, tag?, expectedRevision?}
 //                                   rewrite the fields that were sent
 //   edit {id, old, new?, replaceAll?, expectedRevision?}
-//                                   literal snippet replacement inside the text
+//                                   regex replacement inside the text: `old` is an RE2 pattern,
+//                                   `new` is what it matches replaced with (`$1` is a group)
 //   append {id, text, expectedRevision?}
 //                                   add a line at the end of the text
 //   delete {id}                     throw the document away
@@ -104,8 +105,10 @@ export type Hit = Summary & { matchCount: number; matches: Match[] };
 
 /** The answer to `search`: `docs` (the number of documents that matched) and one entry per one of
  *  them, newest first. There is no cap on documents — the store is small enough that a cap would
- *  only hide which documents hold the answer — so `docs` is always `hits.length`. */
-export type Result = { docs: number; hits: Hit[] };
+ *  only hide which documents hold the answer — so `docs` is always `hits.length`. `warning` is
+ *  there only when the other reading of the query would have found something: a hint to read,
+ *  never a search that was run -- nothing was matched for the caller. */
+export type Result = { docs: number; hits: Hit[]; warning?: string };
 
 /** One tag in use, and how many documents carry it. */
 export type TagCount = { tag: string; count: number };
@@ -246,16 +249,35 @@ export class Args {
     return value;
   }
 
+  /** `id` on `search`: a whole number naming the one document to search inside, or absent for all
+   *  of them. Anything else is refused rather than searched for nothing. */
+  private static optionalId(cap: string, value: unknown): number | undefined {
+    if (value === undefined) return undefined;
+
+    return Args.integer(cap, value, 'id');
+  }
+
   /** An optional whole number: `offset`/`limit` in characters, where anything else means "not given"
    *  rather than a bad argument — a read with a nonsense limit should still read the document. */
   private static count(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
   }
 
-  /** A string used exactly as it arrived. `edit` and `append` work on text, and a snippet that begins
-   *  or ends with a space or a newline is still that snippet: replacing three lines with four has to
-   *  keep the newline it was handed, which is also why shell.edit does not trim its `old`. Titles and
-   *  whole bodies keep going through `string`, which does trim — that has been their contract. */
+  /** `regex` on `edit` and `search`: true reads the string as an RE2 pattern, false (or absent)
+   *  takes it as literal text. Anything that is not a boolean is refused rather than guessed. */
+  private static flag(cap: string, value: unknown, what: string): boolean {
+    if (value === undefined) return false;
+    if (typeof value !== 'boolean') Args.wrong(cap, `${what} wants true or false`);
+
+    return value;
+  }
+
+  /** A string used exactly as it arrived. Every body and every pattern is text: a body or a
+   *  snippet that begins or ends with a space or a newline is still that text — replacing three
+   *  lines with four has to keep the newline it was handed, and a body stored with a trailing
+   *  newline has to come back with it, so a later `edit` naming that newline still matches. That
+   *  is why nothing on the text path trims: not `old`, not `new`, not `text`. Only labels
+   *  (titles, tags) go through `string`, which trims. */
   private static raw(cap: string, value: unknown, what: string): string {
     if (typeof value !== 'string') Args.wrong(cap, `${what} wants a string`);
 
@@ -295,11 +317,18 @@ export class Args {
   }
 
   static search(args: ToolArgs): Args.Search {
-    // The query is a pattern and is compiled as it was sent: trimming it would change what
-    // `"beta "` or `"^ foo"` matches. A missing query is refused like any other required argument.
+    // The query is used exactly as it was sent -- trimmed it would be another search (`"beta "`
+    // is `beta` and a space). A missing query is refused like any other required argument.
     const query = Args.raw('search', args.query, 'query');
+    if (query === '')
+      Args.wrong('search', 'search wants a query to look for (query cannot be empty)');
 
-    return { query, tag: Args.givenTag('search', args.tag) };
+    return {
+      query,
+      tag: Args.givenTag('search', args.tag),
+      regex: Args.flag('search', args.regex, 'regex'),
+      id: Args.optionalId('search', args.id),
+    };
   }
 
   static add(args: ToolArgs): Args.Add {
@@ -308,7 +337,7 @@ export class Args {
 
     return {
       title,
-      text: args.text === undefined ? undefined : Args.string('add', args.text, 'text'),
+      text: args.text === undefined ? undefined : Args.raw('add', args.text, 'text'),
       tag: Args.givenTag('add', args.tag),
     };
   }
@@ -320,7 +349,7 @@ export class Args {
       if (title === '') Args.wrong('rewrite', 'rewrite title cannot be empty');
       parsed.title = title;
     }
-    if (args.text !== undefined) parsed.text = Args.string('rewrite', args.text, 'text');
+    if (args.text !== undefined) parsed.text = Args.raw('rewrite', args.text, 'text');
     if (args.tag !== undefined) parsed.tag = Args.tag('rewrite', args.tag);
     if (parsed.title === undefined && parsed.text === undefined && parsed.tag === undefined)
       Args.wrong('rewrite', 'rewrite wants a title, text or tag to change');
@@ -338,6 +367,7 @@ export class Args {
       id,
       old,
       new: args.new === undefined ? undefined : Args.raw('edit', args.new, 'new'),
+      regex: Args.flag('edit', args.regex, 'regex'),
       replaceAll: args.replaceAll === true,
       expectedRevision: Args.expected('edit', args.expectedRevision),
     };
@@ -352,7 +382,10 @@ export class Args {
   }
 
   static delete(args: ToolArgs): Args.Delete {
-    return { id: Args.integer('delete', args.id, 'id') };
+    return {
+      id: Args.integer('delete', args.id, 'id'),
+      expectedRevision: Args.expected('delete', args.expectedRevision),
+    };
   }
 }
 
@@ -362,7 +395,7 @@ export namespace Args {
   export type List = { tag?: string };
   export type Get = { id: number };
   export type Read = { id: number; offset?: number; limit?: number };
-  export type Search = { query: string; tag?: string };
+  export type Search = { query: string; tag?: string; regex: boolean; id?: number };
   export type Add = { title: string; text?: string; tag?: string };
   export type Rewrite = {
     id: number;
@@ -375,11 +408,12 @@ export namespace Args {
     id: number;
     old: string;
     new?: string;
+    regex: boolean;
     replaceAll: boolean;
     expectedRevision?: number;
   };
   export type Append = { id: number; text: string; expectedRevision?: number };
-  export type Delete = { id: number };
+  export type Delete = { id: number; expectedRevision?: number };
 }
 
 /** How many characters a body has — the one unit this node measures in: `chars` in a summary, the
@@ -458,6 +492,78 @@ function isMissing(error: unknown): boolean {
 /** The words history answers with when there is no history node on this bus at all. */
 function isNoHistory(error: unknown): boolean {
   return /no such node|no node provides|unknown node|not registered/i.test(message(error));
+}
+
+/** Every place `needle` appears in `text` as itself: left to right, non-overlapping, case exact.
+ *  An empty needle has no places -- `search` refuses an empty query and `edit` an empty `old`. */
+function literalPlaces(needle: string, text: string): number[] {
+  const places: number[] = [];
+  if (needle === '') return places;
+  let from = 0;
+  while (from <= text.length) {
+    const at = text.indexOf(needle, from);
+    if (at < 0) break;
+    places.push(at);
+    from = at + needle.length;
+  }
+
+  return places;
+}
+
+/** Every place an RE2 pattern matches in `text`: the walk `replaceAll` itself takes, so the count
+ *  is exactly how many replacements follow from it. */
+function regexPlaces(pattern: RE2JS, text: string): number[] {
+  const places: number[] = [];
+  const matcher = pattern.matcher(text);
+  while (matcher.find()) places.push(matcher.start());
+
+  return places;
+}
+
+/** The pattern a query would be, or `undefined` when RE2 cannot compile it -- for the hint a
+ *  failed search or edit gives, where a string that is not a pattern has no other reading. */
+function compileQuiet(query: string): RE2JS | undefined {
+  try {
+    return RE2JS.compile(query, RE2JS.CASE_INSENSITIVE | RE2JS.MULTILINE);
+  } catch {
+    return undefined;
+  }
+}
+
+/** What `edit` says when `old` was not found: how it was read, and -- when the other reading would
+ *  have found it -- the other reading named. The hint is words only: the edit wrote nothing. */
+function noMatchText(args: Args.Edit, id: number, text: string): string {
+  if (args.regex) {
+    const literal = literalPlaces(args.old, text);
+    if (literal.length > 0)
+      return (
+        `there is no such text in the document id=${id} (old was read as a regular expression; ` +
+        `as literal text it appears at offset ${literal[0]} -- drop regex:true)`
+      );
+
+    return `there is no such text in the document id=${id} (old was read as a regular expression)`;
+  }
+
+  const pattern = compileQuiet(args.old);
+  if (pattern !== undefined && regexPlaces(pattern, text).length > 0)
+    return (
+      `there is no such text in the document id=${id} (old was read literally; ` +
+      `as a regular expression it would match -- pass regex:true)`
+    );
+
+  return (
+    `there is no such text in the document id=${id} (old was read literally; ` +
+    `pass regex:true for a pattern)`
+  );
+}
+
+/** The complaint when `old` is in the document more than once and `replaceAll` was not asked for:
+ *  where the places are, so a next call can name one of them. */
+function tooManyText(id: number, places: number[]): string {
+  return (
+    `old appears ${places.length} times in the document id=${id} at offsets ${places.join(', ')}: ` +
+    `give more context, or pass replaceAll:true`
+  );
 }
 
 /** The words for a write that named a revision the document is not at. */
@@ -565,30 +671,54 @@ export class NotesNode extends Node {
   }
 
   /** Where a query appears: one entry per document that has it, with the places. `tag` narrows it
-   *  the way `list` does (exactly that label), and the text is what is searched — not the title,
-   *  not the tag.
+   *  the way `list` does (exactly that label), `id` narrows it to that one document (given both,
+   *  both apply), and the text is what is searched — not the title, not the tag.
    *
-   *  An empty query is "everything" — which is what the search box sends while it is empty — and
-   *  every document in scope comes back as its own summary with no matches: there is nothing to
-   *  truncate. The query is an [RE2](https://github.com/google/re2)-syntax regular expression
-   *  (`re2js`), matched case-insensitively with `^`/`$` at line boundaries — a pattern, not a
-   *  literal string (`a.b` is any character between `a` and `b`), and a pattern RE2 cannot compile
-   *  (an unbalanced group, a backreference, lookaround) is refused, with RE2's own reason, rather
-   *  than searched as text. The pattern is compiled exactly as it was sent: not trimmed, so
-   *  `"beta "` is a match on `beta` and a space. What comes back is the document's own text. */
+   *  The query is literal text unless `regex: true`, which reads it as an
+   *  [RE2](https://github.com/google/re2)-syntax regular expression (`re2js`), matched
+   *  case-insensitively with `^`/`$` at line boundaries — a pattern, not a literal string (`a.b`
+   *  is any character between `a` and `b`), and a pattern RE2 cannot compile (an unbalanced
+   *  group, a backreference, lookaround) is refused, with RE2's own reason, rather than searched
+   *  as text. The query is used exactly as it was sent: not trimmed, so `"beta "` is `beta` and
+   *  a space — and an empty one is refused (listing documents is `list`'s job). What comes back is
+   *  the document's own text.
+   *
+   *  When nothing matched the reading the call asked for, `warning` names the other reading if it
+   *  would have found something -- a hint to read, not a search that was run for the caller. */
   async search(args: Args.Search): Promise<Result> {
     const scope = args.tag;
-    const scoped = (await this.documents()).filter(
-      (memo) => scope === undefined || memo.tag === scope,
+    const all = await this.documents();
+    if (args.id !== undefined && !all.some((memo) => memo.id === args.id)) {
+      throw new Error(`no memo with id=${args.id}`);
+    }
+    const scoped = all.filter(
+      (memo) =>
+        (args.id === undefined || memo.id === args.id) && (scope === undefined || memo.tag === scope),
     );
 
-    if (args.query === '') {
-      const hits: Hit[] = scoped.map((memo) => ({
-        ...this.summary(memo),
-        matchCount: 0,
-        matches: [],
-      }));
-      return { docs: hits.length, hits };
+    if (!args.regex) {
+      const hits = scoped
+        .map((memo) => this.literalHit(memo, args.query))
+        .filter((hit) => hit.matchCount > 0);
+      if (hits.length > 0) return { docs: hits.length, hits };
+
+      // Nothing was found the way the call asked for. The other reading is named as a warning and
+      // nothing else: no search is run for the caller.
+      const pattern = compileQuiet(args.query);
+      const would =
+        pattern === undefined
+          ? 0
+          : scoped.filter((memo) => regexPlaces(pattern, memo.text).length > 0).length;
+
+      return would === 0
+        ? { docs: 0, hits: [] }
+        : {
+            docs: 0,
+            hits: [],
+            warning:
+              `no literal match; as a regular expression it would match ${would} document(s) ` +
+              `-- pass regex:true to search as a pattern`,
+          };
     }
 
     let pattern: RE2JS;
@@ -603,8 +733,31 @@ export class NotesNode extends Node {
     }
 
     const hits = scoped.map((memo) => this.hits(memo, pattern)).filter((hit) => hit.matchCount > 0);
+    if (hits.length > 0) return { docs: hits.length, hits };
 
-    return { docs: hits.length, hits };
+    const literal = scoped.filter((memo) => literalPlaces(args.query, memo.text).length > 0).length;
+    return literal === 0
+      ? { docs: 0, hits: [] }
+      : {
+          docs: 0,
+          hits: [],
+          warning:
+            `no regular-expression match; as literal text it appears in ${literal} document(s) ` +
+            `-- drop regex:true`,
+        };
+  }
+
+  /** The places a literal query appears in one document: the shape `hits` has, with the document's
+   *  own characters as the match. */
+  private literalHit(memo: Entry, query: string): Hit {
+    const places = literalPlaces(query, memo.text);
+    return {
+      ...this.summary(memo),
+      matchCount: places.length,
+      matches: places
+        .slice(0, MATCHES_PER_DOC)
+        .map((at) => ({ offset: at, match: memo.text.slice(at, at + query.length) })),
+    };
   }
 
   /** Every place one pattern appears in one document, of which MATCHES_PER_DOC are kept — the total
@@ -682,7 +835,7 @@ export class NotesNode extends Node {
       throw new Error(`notes could not reserve an id after ${MAX_ATTEMPTS} attempts`);
 
     await this.announce();
-    return `added id=${memo.id} rev=${memo.revision}: ${memo.title}`;
+    return `added id=${memo.id} rev=${memo.revision}: ${memo.title} (chars=${charsOf(memo.text)})`;
   }
 
   /** Only the fields that were sent are touched, so a partial rewrite is a normal rewrite. With
@@ -696,30 +849,65 @@ export class NotesNode extends Node {
       if (args.tag !== undefined) stored.tag = args.tag;
     });
     await this.announce();
-    return `rewrote id=${memo.id} rev=${memo.revision}: ${memo.title}`;
+    return `rewrote id=${memo.id} rev=${memo.revision}: ${memo.title} (chars=${charsOf(memo.text)})`;
   }
 
-  /** edit: literal snippet replacement inside the text — shell.edit's rules, so the two complaints a
-   *  model learned there (no such text / not unique) are the complaints it gets here. */
+  /** edit: replace `old` inside the text. Without `regex`, both `old` and `new` are text: `old` is
+   *  looked for as the characters it is (case exact, left to right, non-overlapping) and `new` is
+   *  written as it stands -- no `$` is expanded. With `regex: true` `old` is an RE2 pattern (the
+   *  same engine and the same two flags `search` compiles: case-insensitive, `^`/`$` at line ends)
+   *  and `new` is a replacement template, the way `String.prototype.replace` reads one: `$1` a
+   *  captured group, `$&` the whole match, `$$` a literal `$`; a `$` naming no group is kept as
+   *  typed.
+   *
+   *  Either way the two complaints are the same (no such text / not unique) and each says how `old`
+   *  was read: when the other reading would have found it, the message names that too -- as a hint
+   *  to read, never as work done for the caller. A pattern that cannot be compiled says so in
+   *  RE2's own words, before anything is read or written. The answer carries the document's length
+   *  in characters (`chars`), the unit the size bound is in, so a model sees how close the note is
+   *  to the limit without another `get`.
+   *
+   *  A pattern that can match nothing (`x*`, `^`) matches at every position it can, and each of
+   *  those is counted and replaced like any other match -- `search` ignores empty matches because
+   *  it reports *places*, while an edit has to answer for what it replaced. */
   async edit(args: Args.Edit): Promise<string> {
     let replacements = 0;
     const memo = await this.update(args.id, args.expectedRevision, (stored) => {
-      const hits = stored.text.split(args.old).length - 1;
-      if (hits === 0) throw new Error(`there is no such text in the document id=${stored.id}`);
-      if (hits > 1 && !args.replaceAll)
-        throw new Error(
-          `old appears ${hits} times in the document id=${stored.id}: give more context, or pass replaceAll:true`,
-        );
+      let pattern: RE2JS | undefined;
+      if (args.regex) {
+        try {
+          pattern = RE2JS.compile(args.old, RE2JS.CASE_INSENSITIVE | RE2JS.MULTILINE);
+        } catch (e) {
+          // re2js names the piece it stopped on — an unbalanced group, or a construct RE2 cannot
+          // run — and that name is what whoever wrote the pattern needs to fix it.
+          throw new Error(`old is not a valid regular expression: ${message(e)}`);
+        }
+      }
+
+      const places =
+        pattern === undefined
+          ? literalPlaces(args.old, stored.text)
+          : regexPlaces(pattern, stored.text);
+      if (places.length === 0) throw new Error(noMatchText(args, stored.id, stored.text));
+      if (places.length > 1 && !args.replaceAll) throw new Error(tooManyText(stored.id, places));
 
       const replacement = args.new ?? '';
-      const at = stored.text.indexOf(args.old);
-      stored.text = args.replaceAll
-        ? stored.text.split(args.old).join(replacement)
-        : stored.text.slice(0, at) + replacement + stored.text.slice(at + args.old.length);
-      replacements = hits;
+      if (pattern === undefined) {
+        // Right to left, so the places still to the left keep the offsets they were found at.
+        let text = stored.text;
+        for (const at of [...places].reverse())
+          text = text.slice(0, at) + replacement + text.slice(at + args.old.length);
+        stored.text = text;
+      } else {
+        const matcher = pattern.matcher(stored.text);
+        stored.text = args.replaceAll
+          ? matcher.replaceAll(replacement)
+          : matcher.replaceFirst(replacement);
+      }
+      replacements = places.length;
     });
     await this.announce();
-    return `edited id=${memo.id} rev=${memo.revision} (${replacements} replacement${replacements === 1 ? '' : 's'}): ${memo.title}`;
+    return `edited id=${memo.id} rev=${memo.revision} (${replacements} replacement${replacements === 1 ? '' : 's'}): ${memo.title} (chars=${charsOf(memo.text)})`;
   }
 
   /** append: one more line at the end — `>>` for a document. A body that does not end in a newline
@@ -730,13 +918,15 @@ export class NotesNode extends Node {
       stored.text = `${stored.text}${separator}${args.text}`;
     });
     await this.announce();
-    return `appended to id=${memo.id} rev=${memo.revision} (+${charsOf(args.text)} characters): ${memo.title}`;
+    return `appended to id=${memo.id} rev=${memo.revision} (+${charsOf(args.text)} characters): ${memo.title} (chars=${charsOf(memo.text)})`;
   }
 
   /** Throw the document away: its unit first, so a document the index still lists is one whose
    *  unit is already gone, then its id out of the index. */
   async remove(args: Args.Delete): Promise<string> {
     const memo = await this.find(args.id);
+    if (args.expectedRevision !== undefined && args.expectedRevision !== memo.revision)
+      throw new Error(conflictText(args.id, args.expectedRevision, memo.revision));
     await this.drop(memo.id);
     await this.updateIndex((index) => ({
       ids: index.ids.filter((each) => each !== memo.id),

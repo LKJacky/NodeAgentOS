@@ -135,7 +135,9 @@
       },
       "search": {
         "query": "查询",
-        "tag": "标签"
+        "regex": "正则",
+        "tag": "标签",
+        "id": "笔记 id"
       },
       "add": {
         "title": "标题",
@@ -153,6 +155,7 @@
         "id": "笔记 id",
         "old": "原文本",
         "new": "新文本",
+        "regex": "正则",
         "replaceAll": "全部替换",
         "expectedRevision": "期望版本"
       },
@@ -162,7 +165,8 @@
         "expectedRevision": "期望版本"
       },
       "delete": {
-        "id": "笔记 id"
+        "id": "笔记 id",
+        "expectedRevision": "期望版本"
       }
     }
   }

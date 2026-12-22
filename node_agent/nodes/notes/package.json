@@ -6,11 +6,12 @@
   "regexEngine": {
     "name": "re2js",
     "syntax": "RE2",
-    "notes": "linear-time matching, no catastrophic backtracking; no backreferences, lookaround or atomic groups; inline flags (?i)(?m)(?s) are supported",
+    "notes": "only when a call asks for it with regex:true (search.query, edit.old) does re2js read the string as a pattern; without it the string is literal text, matched exactly and case for case. With regex:true both compile with CASE_INSENSITIVE | MULTILINE (^ and $ are the ends of a line, DOTALL is off: . stops at the newline) and a pattern turns case-sensitivity off inline with (?-i); a pattern RE2 cannot compile (backreference, lookaround, atomic group, unbalanced group) is refused, as \"query is not a valid regular expression\" in search and \"old is not a valid regular expression\" in edit; with regex:true edit also expands new the way String.prototype.replace does ($1 a captured group, $& the whole match, $$ a literal $); tags and list match nothing at all",
     "usedBy": [
-      "search"
+      "search",
+      "edit"
     ],
-    "limits": "a pattern RE2 cannot compile is refused with \"query is not a valid regular expression\"; the rest of the package matches literally (edit, tags, list)"
+    "limits": "search and edit both compile with CASE_INSENSITIVE | MULTILINE (so ^ and $ are the ends of a line, and DOTALL is off: . stops at the newline), and a pattern can turn case-sensitivity back off inline with (?-i); a pattern RE2 cannot compile (backreference, lookaround, atomic group, unbalanced group) is refused, as \"query is not a valid regular expression\" in search and \"old is not a valid regular expression\" in edit; edit expands new the way String.prototype.replace does ($1 a captured group, $& the whole match, $$ a literal $); tags and list match nothing at all"
   },
   "exports": {
     ".": {
@@ -98,17 +99,25 @@
         "properties": {
           "query": {
             "type": "string",
-            "description": "a regular expression to look for, used exactly as sent (RE2 syntax: no backreferences or lookaround; case-insensitive, ^ $ per line; (?s) lets . cross lines; '' lists every document)"
+            "description": "the text to look for, used exactly as sent (cannot be empty -- list every document with list); with regex:true an RE2 regular expression (no backreferences or lookaround; case-insensitive, ^ $ per line; (?s) lets . cross lines)"
+          },
+          "regex": {
+            "type": "boolean",
+            "description": "read query as an RE2 regular expression instead of literal text (default false)"
           },
           "tag": {
             "type": "string",
             "description": "only documents with this tag (exact, optional)"
+          },
+          "id": {
+            "type": "integer",
+            "description": "only search inside this document (optional; its id from list/get)"
           }
         },
         "required": [
           "query"
         ],
-        "description": "Where the pattern appears: each hit as a character offset and its text; no body"
+        "description": "Where the query appears: each hit as a character offset and its text; no body. The query is literal text unless regex:true; id narrows the search to one document"
       },
       "tags": {
         "type": "object",
@@ -165,7 +174,8 @@
         "required": [
           "id"
         ],
-        "description": "Rewrite the title, body or tag that was sent; at least one of them"
+        "description": "Rewrite the title, body or tag that was sent; at least one of them",
+        "expose": false
       },
       "edit": {
         "type": "object",
@@ -176,15 +186,19 @@
           },
           "old": {
             "type": "string",
-            "description": "the exact text to replace; must be unique unless replaceAll"
+            "description": "the text to replace, used exactly as sent; it must appear once unless replaceAll; with regex:true an RE2 regular expression (case-insensitive, multiline)"
           },
           "new": {
             "type": "string",
-            "description": "what to put in its place ('' deletes it, optional)"
+            "description": "the replacement text, written as it stands ('' deletes the match, optional); with regex:true: $1 is a captured group, $& the whole match, $$ a literal $"
+          },
+          "regex": {
+            "type": "boolean",
+            "description": "read old as an RE2 regular expression (case-insensitive, multiline) and new as a replacement template (default false: both literal)"
           },
           "replaceAll": {
             "type": "boolean",
-            "description": "allow replacing every match (default false)"
+            "description": "replace every match instead of refusing when there is more than one (default false)"
           },
           "expectedRevision": {
             "type": "integer",
@@ -196,7 +210,7 @@
           "id",
           "old"
         ],
-        "description": "Replace a snippet in the document's text; returns confirmation text (with id and revision)"
+        "description": "Replace the text old in the document's text; returns confirmation text (with id, revision and chars). old and new are literal text unless regex:true"
       },
       "append": {
         "type": "object",
@@ -227,6 +241,11 @@
           "id": {
             "type": "number",
             "description": "which memo to delete"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "delete only if the memo is still at this revision; anything else is a conflict"
           }
         },
         "required": [
