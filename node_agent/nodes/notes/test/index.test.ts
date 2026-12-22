@@ -426,7 +426,7 @@ test('notes appends one line at the end of a document', async () => {
     const id = await idOf(caller, 'log');
 
     const appended = await caller.call('notes.append', { id, text: 'second' });
-    assert.equal(appended.value, `appended to id=${id} rev=2 (+6 bytes): log`);
+    assert.equal(appended.value, `appended to id=${id} rev=2 (+6 characters): log`);
     // The newline is added for the caller: an append never glues two entries into one line.
     assert.equal((await caller.call('notes.read', { id })).value, 'first\nsecond');
     await caller.call('notes.append', { id, text: 'third' });
@@ -451,9 +451,9 @@ test('notes appends one line at the end of a document', async () => {
   });
 });
 
-test("notes lists summaries — no body — in the size bound's own unit", async () => {
+test('notes lists summaries — no body — in characters, the one unit it measures in', async () => {
   await withCaller(async (caller) => {
-    // Five characters, thirteen bytes, two lines: a summary that counted characters would say 5.
+    // Five characters and two lines: `chars` counts characters, not the thirteen bytes UTF-8 needs.
     await caller.call('notes.add', { title: '中文', text: '你好\n世界' });
     const id = await idOf(caller, '中文');
 
@@ -463,7 +463,7 @@ test("notes lists summaries — no body — in the size bound's own unit", async
     assert.ok(summary);
     assert.deepEqual(Object.keys(summary).sort(), [
       'at',
-      'bytes',
+      'chars',
       'id',
       'lines',
       'revision',
@@ -473,21 +473,22 @@ test("notes lists summaries — no body — in the size bound's own unit", async
     assert.equal('text' in summary, false);
     // A summary says which revision the document is at: one write so far, the add.
     assert.equal(summary.revision, 1);
-    assert.equal(summary.bytes, 13);
+    assert.equal(summary.chars, 5);
     assert.equal(summary.lines, 2);
     assert.equal(summary.tag, '');
     assert.equal(typeof summary.at, 'string');
 
-    // The number a summary reports is the number the bound is in: 256K of bytes fits, one byte more
+    // The number a summary reports is the number the bound is in: 10M characters fit, one more
     // does not.
     assert.equal(
-      (await caller.call('notes.add', { title: 'fat', text: 'z'.repeat(256 * 1024) })).ok,
+      (await caller.call('notes.add', { title: 'fat', text: 'z'.repeat(10 * 1024 * 1024) })).ok,
       true,
     );
     const fat = (await caller.call('notes.list', {})).value as Summary[];
-    assert.equal(fat.find((memo) => memo.title === 'fat')?.bytes, 256 * 1024);
+    assert.equal(fat.find((memo) => memo.title === 'fat')?.chars, 10 * 1024 * 1024);
     assert.equal(
-      (await caller.call('notes.add', { title: 'fatter', text: 'z'.repeat(256 * 1024 + 1) })).ok,
+      (await caller.call('notes.add', { title: 'fatter', text: 'z'.repeat(10 * 1024 * 1024 + 1) }))
+        .ok,
       false,
     );
 
@@ -525,7 +526,7 @@ test('notes searches for places, and a place can be read back', async () => {
     assert.equal(hit.matchCount, 2);
     assert.equal(hit.matches.length, 2);
     assert.equal('text' in hit, false);
-    assert.equal(hit.bytes, 57);
+    assert.equal(hit.chars, 57);
     assert.equal(hit.lines, 3);
 
     // Case-insensitive search, the document's own text back — `match` keeps the capital N. The
@@ -677,18 +678,18 @@ test('notes refuses a document over its size bound and leaves the old text alone
   await withCaller(async (caller) => {
     const tooBig = await caller.call('notes.add', {
       title: 'big',
-      text: 'x'.repeat(256 * 1024 + 1),
+      text: 'x'.repeat(10 * 1024 * 1024 + 1),
     });
     assert.equal(tooBig.ok, false);
-    assert.equal(tooBig.error, 'the document is 262145 bytes, over the 262144 limit');
+    assert.equal(tooBig.error, 'the document is 10485761 characters, over the 10485760 limit');
 
-    const near = 'x'.repeat(256 * 1024 - 5);
+    const near = 'x'.repeat(10 * 1024 * 1024 - 5);
     assert.equal((await caller.call('notes.add', { title: 'grow', text: near })).ok, true);
     const id = await idOf(caller, 'grow');
 
     const grown = await caller.call('notes.append', { id, text: 'y'.repeat(10) });
     assert.equal(grown.ok, false);
-    assert.match(String(grown.error), /over the 262144 limit/);
+    assert.match(String(grown.error), /over the 10485760 limit/);
     // The refused write left the document as it was: the bound is checked before anything is saved.
     assert.equal((await caller.call('notes.read', { id })).value.length, near.length);
   });

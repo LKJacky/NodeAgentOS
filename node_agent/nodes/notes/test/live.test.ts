@@ -140,7 +140,7 @@ const summary = (entry: Kept) => ({
   id: entry.id,
   title: entry.title,
   tag: entry.tag,
-  bytes: entry.text.length,
+  chars: entry.text.length,
   lines: entry.text === '' ? 0 : entry.text.split('\n').length,
   at: '2026-01-01T00:00:00.000Z',
   revision: entry.revision,

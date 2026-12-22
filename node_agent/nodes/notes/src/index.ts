@@ -22,7 +22,7 @@
 //   delete {id}                     throw the document away
 //
 // list and search hand back **summaries and places, never bodies**: a body is what `get` is for,
-// and what `read` chunks. That is deliberate — a summary costs a few dozen bytes, so a model can
+// and what `read` chunks. That is deliberate — a summary costs a few dozen characters, so a model can
 // look at the whole store and then ask for the one document it wants, while a search answer says
 // *where* each hit is (its character offset, and the text it matched) instead of shipping the text
 // again.
@@ -66,8 +66,9 @@ import {
  *  contents, the one field `read`, `edit` and `append` work on; `at` is when it was last written. */
 export type Memo = { id: number; title: string; text: string; tag: string; at: string };
 
-/** A document without its body: what `list` and `search` hand back. `bytes` is the body's UTF-8
- *  length — the same unit as the size bound below — and `lines` how many lines the document has.
+/** A document without its body: what `list` and `search` hand back. `chars` is the body's length
+ *  in characters — the same unit `read` counts offsets and `limit` in, and the one the size bound
+ *  is in — and `lines` how many lines the document has.
  *  `revision` is how many times the document has been written: a page keeps it beside the copy it
  *  is showing, and the event announcing every write carries it too, so "has this document moved
  *  on since I read it" is a number the reader can compare instead of a guess. */
@@ -75,7 +76,7 @@ export type Summary = {
   id: number;
   title: string;
   tag: string;
-  bytes: number;
+  chars: number;
   lines: number;
   at: string;
   revision: number;
@@ -102,10 +103,12 @@ export type Result = { docs: number; hits: Hit[] };
 /** One tag in use, and how many documents carry it. */
 export type TagCount = { tag: string; count: number };
 
-/** Bytes of one document this node will hold. Documents are written by a model, so the bound is
- *  checked on the way in: that is what makes `read` safe on the way out, without it a made-up
- *  "limit" would be the only thing between the model and a megabyte of its own text. */
-const MAX_DOC_BYTES = 256 * 1024;
+/** Characters of one document this node will hold. Documents are written by a model, so the bound
+ *  is checked on the way in: that is what makes `read` safe on the way out, without it a made-up
+ *  "limit" would be the only thing between the model and an arbitrarily large body of its own
+ *  text. Ten million characters is room for a long log or a whole book; `read` is chunked, so a
+ *  document this size still arrives a bounded piece at a time. */
+const MAX_DOC_CHARS = 10 * 1024 * 1024;
 
 /** How much of a search answer there is: at most this many places per document, of which the
  *  total is `matchCount`. Every document that matched comes back — the store is small enough that a
@@ -372,10 +375,11 @@ export namespace Args {
   export type Delete = { id: number };
 }
 
-/** UTF-8 bytes of a body — the unit the size bound is in, so `bytes` in a summary and the 256K
- *  limit a write is checked against are the same number. */
-function sizeOf(body: string): number {
-  return Buffer.byteLength(body, 'utf8');
+/** How many characters a body has — the one unit this node measures in: `chars` in a summary, the
+ *  `offset`/`limit` `read` counts in, the marker a cut-off read ends with, and the 10M limit a
+ *  write is checked against are all this same number. */
+function charsOf(body: string): number {
+  return body.length;
 }
 
 /** How many lines a document has. An empty document has none (not one empty line), and a body ending
@@ -403,9 +407,9 @@ function chunk(body: string, offset?: number, limit?: number): string {
  *  read. Without it the bounded `read` above would be the only thing between a model and a
  *  document it cannot afford to look at. */
 function checked(body: string): string {
-  const bytes = sizeOf(body);
-  if (bytes > MAX_DOC_BYTES)
-    throw new Error(`the document is ${bytes} bytes, over the ${MAX_DOC_BYTES} limit`);
+  const chars = charsOf(body);
+  if (chars > MAX_DOC_CHARS)
+    throw new Error(`the document is ${chars} characters, over the ${MAX_DOC_CHARS} limit`);
 
   return body;
 }
@@ -705,7 +709,7 @@ export class NotesNode extends Node {
       stored.text = `${stored.text}${separator}${args.text}`;
     });
     await this.announce();
-    return `appended to id=${memo.id} rev=${memo.revision} (+${Buffer.byteLength(args.text)} bytes): ${memo.title}`;
+    return `appended to id=${memo.id} rev=${memo.revision} (+${charsOf(args.text)} characters): ${memo.title}`;
   }
 
   /** Throw the document away: its unit first, so a document the index still lists is one whose
@@ -808,14 +812,14 @@ export class NotesNode extends Node {
     return { ...memo, revision: unit.revision };
   }
 
-  /** One document as the list and the search show it: no body, but its size in bytes, its lines and
-   *  the revision it is at. */
+  /** One document as the list and the search show it: no body, but its length in characters, its
+   *  lines and the revision it is at. */
   private summary(memo: Entry): Summary {
     return {
       id: memo.id,
       title: memo.title,
       tag: memo.tag,
-      bytes: sizeOf(memo.text),
+      chars: charsOf(memo.text),
       lines: linesOf(memo.text),
       at: memo.at,
       revision: memo.revision,

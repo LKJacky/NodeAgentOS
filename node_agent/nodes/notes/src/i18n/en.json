@@ -76,6 +76,7 @@
   },
   "list": {
     "open": "Open {title}",
+    "chars": "{count} characters",
     "line": "{count} line",
     "lines": "{count} lines",
     "morePlaces": "showing {shown} of {total} places"

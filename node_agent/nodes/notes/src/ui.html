@@ -1591,23 +1591,18 @@
         if (previewing) renderPreview();
       }
 
-      /** 812 B, 1.2 KB — the node's own byte count, shown the way a person reads it. */
-      function size(bytes) {
-        if (bytes < 1024) return `${bytes} B`;
-        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-      }
-
-      /** The card's one line: `work · #7 · 1.2 KB · 12 lines`. A summary carries no body to
-       *  preview — what is worth showing is where it is filed, how big it is and how long — and the
-       *  text itself is one tap away, which is what `get` is for. */
+      /** The card's one line: `work · #7 · 812 characters · 12 lines`. A summary carries no body to
+       *  preview — what is worth showing is where it is filed, how long it is and how many lines —
+       *  and the text itself is one tap away, which is what `get` is for. The length is the node's
+       *  own unit, characters, the same one `read` counts offsets in. */
       function meta(entry) {
         const where = entry.tag === '' ? t('tag.none', undefined, 'No tag') : entry.tag;
+        const chars = t('list.chars', { count: entry.chars }, `${entry.chars} characters`);
         const lines =
           entry.lines === 1
             ? t('list.line', { count: entry.lines }, '1 line')
             : t('list.lines', { count: entry.lines }, `${entry.lines} lines`);
-        return `${where} · #${entry.id} · ${size(entry.bytes)} · ${lines}`;
+        return `${where} · #${entry.id} · ${chars} · ${lines}`;
       }
 
       /** One place a query appears: the character offset it starts at, and the text the pattern

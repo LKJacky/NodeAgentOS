@@ -57,7 +57,7 @@
           }
         },
         "required": [],
-        "description": "One summary per document (id, title, tag, bytes, lines), newest first; no body"
+        "description": "One summary per document (id, title, tag, chars, lines), newest first; no body — chars is the length in characters, lines the line count"
       },
       "get": {
         "type": "object",

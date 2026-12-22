@@ -76,6 +76,7 @@
   },
   "list": {
     "open": "打开 {title}",
+    "chars": "{count} 字符",
     "line": "{count} 行",
     "lines": "{count} 行",
     "morePlaces": "显示 {total} 处中的 {shown} 处"
