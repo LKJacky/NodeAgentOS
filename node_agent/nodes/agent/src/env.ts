@@ -674,11 +674,13 @@ export class AgentBusEnv {
       : await this.host.cache.literal(id, query);
     if (found.length === 0) return null;
     const chars = await this.host.cache.chars(id);
+    const shown = found.slice(0, MATCHES_PER_ENTRY);
     return {
       id,
       chars: chars ?? 0,
       matchCount: found.length,
-      matches: found.slice(0, MATCHES_PER_ENTRY),
+      matches: shown,
+      ...(found.length > shown.length ? { more: found.length - shown.length } : {}),
     };
   }
 

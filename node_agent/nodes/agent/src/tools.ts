@@ -42,7 +42,8 @@ export const CACHE_TOOLS: ToolSpec[] = [
         'Search the cache for text. `query` is literal text unless `regex:true` (an RE2 pattern: ' +
         'linear time, no backreferences or lookaround; case-insensitive, ^ $ per line). `id` ' +
         'narrows the search to one entry. Answers as notes.search does: {docs, hits:[{id, chars, ' +
-        'matchCount, matches:[{offset, match}]}]}.',
+        'matchCount, matches:[{offset, match}], more?}]} -- matches lists at most the first 3, and ' +
+        '`more` is how many places were left out.',
       parameters: {
         type: 'object',
         properties: {

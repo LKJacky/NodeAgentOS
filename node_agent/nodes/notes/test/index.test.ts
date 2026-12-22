@@ -1270,3 +1270,31 @@ test('search can be narrowed to one document with id, and an id no memo has is r
     assert.match(wrong.error ?? '', /id wants an integer -- call it as: notes\.search/);
   });
 });
+
+test('a search with more places than it lists says how many were left out', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', {
+      title: 'many',
+      text: 'needle a needle b needle c needle d',
+    });
+
+    const found = (await caller.call('notes.search', { query: 'needle' })).value as Result;
+    const hit = found.hits[0];
+    assert.equal(hit.matchCount, 4);
+    assert.equal(hit.matches.length, 3);
+    // The places that are not listed are counted, so three matches are never read as all of them.
+    assert.equal(hit.more, 1);
+
+    // Three or fewer places: no `more` at all -- the list is the whole answer.
+    const few = (await caller.call('notes.search', { query: 'needle b' })).value as Result;
+    assert.equal(few.hits[0].matchCount, 1);
+    assert.equal('more' in few.hits[0], false);
+
+    // A pattern is cut the same way.
+    const pattern = (await caller.call('notes.search', { query: 'needle .', regex: true }))
+      .value as Result;
+    assert.equal(pattern.hits[0].matchCount, 4);
+    assert.equal(pattern.hits[0].matches.length, 3);
+    assert.equal(pattern.hits[0].more, 1);
+  });
+});

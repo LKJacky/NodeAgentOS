@@ -101,7 +101,13 @@ export type GetResult = Entry & { chars: number };
 export type Match = { offset: number; match: string };
 
 /** One document a query appears in: its summary, how many matches it holds, and the first few. */
-export type Hit = Summary & { matchCount: number; matches: Match[] };
+export type Hit = Summary & {
+  matchCount: number;
+  matches: Match[];
+  /** How many places `matches` left out -- there when there are more than MATCHES_PER_DOC of them,
+   *  so a model that sees three matches knows whether those are all of them. */
+  more?: number;
+};
 
 /** The answer to `search`: `docs` (the number of documents that matched) and one entry per one of
  *  them, newest first. There is no cap on documents — the store is small enough that a cap would
@@ -751,12 +757,12 @@ export class NotesNode extends Node {
    *  own characters as the match. */
   private literalHit(memo: Entry, query: string): Hit {
     const places = literalPlaces(query, memo.text);
+    const shown = places.slice(0, MATCHES_PER_DOC);
     return {
       ...this.summary(memo),
       matchCount: places.length,
-      matches: places
-        .slice(0, MATCHES_PER_DOC)
-        .map((at) => ({ offset: at, match: memo.text.slice(at, at + query.length) })),
+      matches: shown.map((at) => ({ offset: at, match: memo.text.slice(at, at + query.length) })),
+      ...(places.length > shown.length ? { more: places.length - shown.length } : {}),
     };
   }
 
@@ -782,7 +788,12 @@ export class NotesNode extends Node {
       from = end > at ? end : at + 1;
     }
 
-    return { ...this.summary(memo), matchCount: count, matches };
+    return {
+      ...this.summary(memo),
+      matchCount: count,
+      matches,
+      ...(count > matches.length ? { more: count - matches.length } : {}),
+    };
   }
 
   /** Every tag in use, alphabetical, with how many documents carry it — `''` (no tag) included when
