@@ -1,7 +1,8 @@
 // notes: a document store living on the bus. Every memo is one document, and the capabilities are
 // the operations a shell gives a text file: read it in chunks, replace a snippet inside it, append a
-// line, search it for a place, keep it under a tag. Its documents are stored through the history node when one
-// is available, and remain usable as process-local state when it is not.
+// line, search it for a place, keep it under a tag. Every document lives in the history node, and
+// every call reads the units it needs and writes back what it changed — nothing is kept in this
+// process between calls, so a restart, a second process and two calls at once all see the same store.
 //
 // Eleven capabilities, all about those documents:
 //
@@ -14,8 +15,10 @@
 //   add {title, text?, tag?}        a new document
 //   rewrite {id, title?, text?, tag?, expectedRevision?}
 //                                   rewrite the fields that were sent
-//   edit {id, old, new?, replaceAll?}     literal snippet replacement inside the text
-//   append {id, text}               add a line at the end of the text
+//   edit {id, old, new?, replaceAll?, expectedRevision?}
+//                                   literal snippet replacement inside the text
+//   append {id, text, expectedRevision?}
+//                                   add a line at the end of the text
 //   delete {id}                     throw the document away
 //
 // list and search hand back **summaries and places, never bodies**: a body is what `get` is for,
@@ -35,10 +38,10 @@
 // to follow the rename: the bus keys an event by (publishing node, topic), and there is no way to
 // publish under a name this node no longer has without registering a second node at `memory`.
 //
-// Every document also carries a **revision**: the count of writes to it, which is the history unit's
-// own revision when there is one. `get` and every summary say which revision the document is at, a
-// write answers with the revision it left behind, and `rewrite` can be told which revision it expects
-// — `expectedRevision`. A document that is not at that revision is a **conflict**, answered as an
+// Every document also carries a **revision**: the count of writes to it, which is its history unit's
+// own revision. `get` and every summary say which revision the document is at, a write answers with
+// the revision it left behind, and `rewrite`, `edit` and `append` can be told which revision they
+// expect — `expectedRevision`. A document that is not at that revision is a **conflict**, answered as an
 // error rather than written: two writers (a page left open in two tabs, a model and a page) then
 // find out about each other instead of the second silently eating the first one's words. Writes
 // without `expectedRevision` stay unconditional, which is what a model doing what it was told wants.
@@ -125,7 +128,10 @@ export const NAMES = [
   'delete',
 ];
 
+/** The index unit: which documents exist, and the id the next `add` will take. A document's title,
+ *  body and tag live in its own unit, which is what makes a rewrite one save. */
 type NotesIndex = { ids: number[]; nextId: number };
+/** What a store written before documents had a unit each holds: every body in one snapshot. */
 type LegacyNotesState = { memos: Memo[]; nextId: number };
 type HistoryUnit = { revision: number; meta: unknown };
 type LoadedHistory = { unit: HistoryUnit | null };
@@ -162,14 +168,14 @@ const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
 /** The tab's glyph is `src/icon.svg` now: the manifest points at the file and copy-assets puts it
  *  beside the build, so the icon travels as an asset instead of a string read into the source. */
 
-/** Memos the store starts with. Empty on purpose: what a reader sees here is the stack's setup, not
- *  this module's opinion — notes files what it is given and invents nothing. A seed added here is a
- *  document every new stack starts with. */
-const SEEDS: { title: string; text: string }[] = [];
+/** How many times a write that lost a race reads again before it gives up. The store is a handful
+ *  of units written by one person at a time; a retry that has not landed in five tries is a store
+ *  that is busy or broken, and saying so beats looping. */
+const MAX_ATTEMPTS = 5;
 
 /** The arguments of every capability in one place: the concrete type each one is called with, the
  *  check that turns the wire's JSON into it, and the whole shape printed when a call does not fit.
- *  `NotesService.handle` reads a call through `Args.<cap>(args)` at the dispatch, so every method
+ *  `NotesNode.handle` reads a call through `Args.<cap>(args)` at the dispatch, so every method
  *  below takes a checked value and parses nothing itself. */
 export class Args {
   /** The argument schemas the package manifest declares — the ones the model is handed — read once,
@@ -340,7 +346,7 @@ export class Args {
   }
 }
 
-/** The checked arguments of each capability: what a method of `NotesService` takes, never the wire's
+/** The checked arguments of each capability: what a method of `NotesNode` takes, never the wire's
  *  `ToolArgs`. `handle` reads the JSON into one of these with `Args.<cap>(args)`. */
 export namespace Args {
   export type List = { tag?: string };
@@ -412,422 +418,125 @@ function tagOf(value: unknown): string {
   return typeof stored === 'string' ? stored : '';
 }
 
-/** notes: keeps the documents and answers questions about them. */
-/** The documents this process holds on a bus with no history node. The old node kept them on an
- *  instance that lived as long as the process; the SDK builds one instance per call, so the fallback
- *  has to live here -- keyed per tenant, so two tenants on one process never read each other's memos.
- *  With a history node this map is never touched: history is the store. */
-type LocalNotes = { memos: Memo[]; nextId: number; revisions: Map<number, number> };
-const LOCALS = new Map<string, LocalNotes>();
-
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The stateful store behind the per-invocation Node wrapper. Every invocation reads its own copy
- *  back -- from history, or from the process-local fallback above -- and keeps nothing between calls
- *  except that fallback. */
-class NotesService {
-  memos: Memo[] = [];
-  nextId = 1;
-  private readonly memoRevisions = new Map<number, number>();
-  private historyInitialized = false;
-  private ctx: NodeContext | null = null;
-  /** Resolves when the store has been read back, so a capability that arrives while the read is in
-   *  flight waits for it instead of answering from an empty store. */
-  private restored: Promise<void> | null = null;
-  private tenantId = 'default';
+/** A history unit that was not at the revision a write named: someone else wrote first. The bus
+ *  carries an error as its message, so the two ends agree on the words history itself uses. */
+function isConflict(error: unknown): boolean {
+  return /changed concurrently/.test(message(error));
+}
 
-  constructor() {
-    for (const seed of SEEDS) this.addLocal({ title: seed.title, text: seed.text });
+/** The unit is not there at all — the other way a revision-named write is refused. */
+function isMissing(error: unknown): boolean {
+  return /does not exist/.test(message(error));
+}
+
+/** The words history answers with when there is no history node on this bus at all. */
+function isNoHistory(error: unknown): boolean {
+  return /no such node|no node provides|unknown node|not registered/i.test(message(error));
+}
+
+/** The words for a write that named a revision the document is not at. */
+function conflictText(id: number, expected: number, found: number): string {
+  return (
+    `conflict: memo id=${id} has changed (expected revision ${expected}, found ${found}); ` +
+    `reload it, or send expectedRevision=${found} to overwrite`
+  );
+}
+
+/** notes: keeps the documents and answers questions about them. Nothing is held between calls: a
+ *  capability reads the units it needs from the history node, changes what it was asked to change,
+ *  and writes that back. The host builds one instance per call, so there is nothing here that could
+ *  be stale — a restart, a second process and a call that arrives while another is in flight all
+ *  read the same units.
+ *
+ *  Storage, under this node's own name in the history node:
+ *
+ *    memos        { ids: number[], nextId: number }   the index: which documents exist, and the
+ *                                                      id the next `add` will take
+ *    memos.<id>   Memo                                one document, body and tag together
+ *
+ *  There is no `memos` unit yet in an empty store: the first `add` lays both units down. The unit
+ *  is still called `memos` — renaming the node does not have to rename the data — but the history
+ *  node files units under the caller's node name, and the data written before the rename sits under
+ *  `memory`. This node cannot read another name's units (that is what keeps one node's transcript
+ *  out of another node's reach), so the old store is copied once, by the history node's own store,
+ *  with `scripts/migrate-memos-from-memory.mjs` — see docs/deployment.md. A snapshot written before
+ *  documents had a unit each (one `memos` unit holding every body) is migrated the first time it is
+ *  read: one unit per document, then the index.
+ *
+ *  Concurrency: every write names the revision it read, and history's own `expectedRevision` is
+ *  what makes it atomic. A writer that landed in between is caught rather than overwritten: a
+ *  change sent without `expectedRevision` is re-applied to what is there now and retried (last one
+ *  wins, nothing lost), a change sent with one is the conflict the caller asked to hear about, and
+ *  the index — the one unit two adds, or a delete and an add, can both want — is updated the same
+ *  way. */
+export class NotesNode extends Node {
+  readonly handlers: NodeHandlers;
+
+  constructor(ctx: NodeContext) {
+    super(ctx);
+    this.handlers = Object.fromEntries(
+      [...NAMES, PANEL].map((cap) => [
+        cap,
+        async (args: ToolArgs) => {
+          // The page is content, not a read of the store: it is handed out without touching history.
+          // Its words are painted in the language the shell asked for, and the resource travels in
+          // the page so the browser half can redraw it when the reader changes language.
+          if (cap === PANEL)
+            return paintPage(PAGE, RESOURCE, args).replace('__NODE__', () =>
+              JSON.stringify(NODE_ID).slice(1, -1),
+            );
+          return await this.handle(cap, args);
+        },
+      ]),
+    ) as NodeHandlers;
   }
 
-  /** The host builds a context per call; the store keeps the one its work runs under and reads its
-   *  documents back once for that call. */
-  async activate(ctx: NodeContext): Promise<void> {
-    this.ctx = ctx;
-    this.tenantId = ctx.tenantId;
-    this.restored ??= this.restore();
-    await this.restored;
-  }
-
-  /** Read the store back: through history when that node answers, from the process-local fallback
-   *  when it does not. A history with no `memos` unit yet is an empty store, and the first write lays
-   *  the units down (bootstrap); a history that is there and fails a load is an error, because a
-   *  store that quietly started empty would look like data loss.
-   *
-   *  The unit is still called `memos` — renaming the node does not have to rename the data — but the
-   *  history node files units under the caller's node name, and the data written before the rename
-   *  sits under `memory`. This node cannot read another name's units (that is what keeps one node's
-   *  transcript out of another node's reach), so the old store is copied once, by the history node's
-   *  own store, with `scripts/migrate-memos-from-memory.mjs` — see docs/deployment.md. */
-  private async restore(): Promise<void> {
-    if (!(await this.hasHistory())) {
-      const local = LOCALS.get(this.tenantId);
-      if (local !== undefined) {
-        this.memos = local.memos.map((memo) => ({ ...memo }));
-        this.nextId = local.nextId;
-        this.memoRevisions.clear();
-        for (const [memoId, revision] of local.revisions) this.memoRevisions.set(memoId, revision);
-      }
-      return;
-    }
-
-    const loaded = await this.loadUnit(HISTORY_UNIT);
-    if (loaded === null) await this.bootstrapHistory();
-    else if (this.isLegacyState(loaded.meta)) {
-      this.restoreLegacy(loaded.meta);
-      await this.bootstrapHistory();
-    } else {
-      this.restoreIndex(loaded.meta);
-      await this.loadMemos();
-      this.historyInitialized = true;
-    }
-  }
-
-  /** Keep the no-history fallback in step with what this call changed. */
-  private saveLocal(): void {
-    LOCALS.set(this.tenantId, {
-      memos: this.memos.map((memo) => ({ ...memo })),
-      nextId: this.nextId,
-      revisions: new Map(this.memoRevisions),
-    });
-  }
-
-  /** Reads return document data -- summaries for `list`, places for `search`, an entry for `get`,
+  /** Reads return document data — summaries for `list`, places for `search`, an entry for `get`,
    *  text for `read`; writes return confirmation text. This is where the wire's JSON is parsed: the
    *  dispatch reads the arguments of the capability it is calling through `Args.<cap>(args)` into the
-   *  concrete `Args.X` type, so the method below takes checked values and never a `ToolArgs`. A call
-   *  that does not parse is refused there, with the whole shape of the call in the message. */
-  handle(
+   *  concrete `Args.X` type, so every method below takes checked values and never a `ToolArgs`. A
+   *  call that does not parse is refused there, with the whole shape of the call in the message. */
+  private async handle(
     cap: string,
     args: ToolArgs,
-  ): Summary[] | Result | Entry | TagCount[] | string | Promise<string> {
-    if (cap === 'list') return this.list(Args.list(args));
-    if (cap === 'get') return this.get(Args.get(args));
-    if (cap === 'read') return this.read(Args.read(args));
-    if (cap === 'search') return this.search(Args.search(args));
-    if (cap === 'tags') return this.tags();
-    if (cap === 'add') return this.add(Args.add(args));
-    if (cap === 'rewrite') return this.rewrite(Args.rewrite(args));
-    if (cap === 'edit') return this.edit(Args.edit(args));
-    if (cap === 'append') return this.append(Args.append(args));
-    if (cap === 'delete') return this.remove(Args.delete(args));
+  ): Promise<Summary[] | Result | Entry | TagCount[] | string> {
+    if (cap === 'list') return await this.list(Args.list(args));
+    if (cap === 'get') return await this.get(Args.get(args));
+    if (cap === 'read') return await this.read(Args.read(args));
+    if (cap === 'search') return await this.search(Args.search(args));
+    if (cap === 'tags') return await this.tags();
+    if (cap === 'add') return await this.add(Args.add(args));
+    if (cap === 'rewrite') return await this.rewrite(Args.rewrite(args));
+    if (cap === 'edit') return await this.edit(Args.edit(args));
+    if (cap === 'append') return await this.append(Args.append(args));
+    if (cap === 'delete') return await this.remove(Args.delete(args));
     throw new Error(`notes only provides ${NAMES.join('/')}/ui (got "${cap}")`);
-  }
-
-  /** Newest first — the order the page shows. The documents themselves: what the event carries is
-   *  their summaries, and what `list` hands out is the same without the bodies. */
-  all(): Memo[] {
-    return [...this.memos].sort((a, b) => b.id - a.id);
-  }
-
-  /** One document as the list and the search show it: no body, but its size in bytes, its lines and
-   *  the revision it is at. */
-  summary(memo: Memo): Summary {
-    return {
-      id: memo.id,
-      title: memo.title,
-      tag: memo.tag,
-      bytes: sizeOf(memo.text),
-      lines: linesOf(memo.text),
-      at: memo.at,
-      revision: this.revisionOf(memo.id),
-    };
   }
 
   /** The documents, newest first, as summaries — one per document, body excluded on purpose (that
    *  is what `get` is for). `tag` keeps the ones filed under exactly that label; it is a label, so
    *  `work` does not reach `work/reports` the way a folder argument used to. */
-  list(args: Args.List): Summary[] {
-    if (args.tag === undefined) return this.all().map((memo) => this.summary(memo));
-
-    return this.all()
-      .filter((memo) => memo.tag === args.tag)
-      .map((memo) => this.summary(memo));
+  async list(args: Args.List): Promise<Summary[]> {
+    const entries = await this.documents();
+    const scoped =
+      args.tag === undefined ? entries : entries.filter((memo) => memo.tag === args.tag);
+    return scoped.map((memo) => this.summary(memo));
   }
 
   /** The entry, body included, with the revision it is at: what a writer keeps to send back as
    *  `expectedRevision`, and what tells a page whether the copy it holds is still the current one. */
-  get(args: Args.Get): Entry {
-    const memo = this.find(args.id);
-    return { ...memo, revision: this.revisionOf(memo.id) };
+  async get(args: Args.Get): Promise<Entry> {
+    return await this.find(args.id);
   }
 
   /** The text of one document from a character offset, at most `limit` characters — the file half of
    *  `get`, which is the entry half. */
-  read(args: Args.Read): string {
-    return chunk(this.find(args.id).text, args.offset, args.limit);
-  }
-
-  async add(args: Args.Add): Promise<string> {
-    const memo = this.addLocal(args);
-    await this.changed('add', memo);
-    return `added id=${memo.id} rev=${this.revisionOf(memo.id)}: ${memo.title}`;
-  }
-
-  private addLocal(args: Args.Add): Memo {
-    const memo: Memo = {
-      id: this.nextId,
-      title: args.title,
-      text: checked(args.text ?? ''),
-      tag: args.tag ?? '',
-      at: new Date().toISOString(),
-    };
-    this.nextId += 1;
-    this.memos.push(memo);
-    return memo;
-  }
-
-  /** Only the fields that were sent are touched, so a partial rewrite is a normal rewrite. With
-   *  `expectedRevision` it is also a conditional one: a document that moved on since that revision
-   *  is a conflict, and the answer says which revision it is at now — the caller reloads, or sends
-   *  that number to overwrite on purpose. */
-  async rewrite(args: Args.Rewrite): Promise<string> {
-    const memo = this.find(args.id);
-    this.expect(args.expectedRevision, memo.id);
-
-    if (args.title !== undefined) memo.title = args.title;
-    if (args.text !== undefined) memo.text = checked(args.text);
-    if (args.tag !== undefined) memo.tag = args.tag;
-
-    memo.at = new Date().toISOString();
-    await this.changed('rewrite', memo);
-    return `rewrote id=${memo.id} rev=${this.revisionOf(memo.id)}: ${memo.title}`;
-  }
-
-  /** edit: literal snippet replacement inside the text — shell.edit's rules, so the two complaints a
-   *  model learned there (no such text / not unique) are the complaints it gets here. */
-  async edit(args: Args.Edit): Promise<string> {
-    const memo = this.find(args.id);
-    this.expect(args.expectedRevision, memo.id);
-    const old = args.old;
-    const replacement = args.new ?? '';
-    const hits = memo.text.split(old).length - 1;
-    if (hits === 0) throw new Error(`there is no such text in the document id=${memo.id}`);
-    if (hits > 1 && !args.replaceAll)
-      throw new Error(
-        `old appears ${hits} times in the document id=${memo.id}: give more context, or pass replaceAll:true`,
-      );
-
-    const index = memo.text.indexOf(old);
-    memo.text = checked(
-      args.replaceAll
-        ? memo.text.split(old).join(replacement)
-        : memo.text.slice(0, index) + replacement + memo.text.slice(index + old.length),
-    );
-    memo.at = new Date().toISOString();
-    await this.changed('rewrite', memo);
-    return `edited id=${memo.id} rev=${this.revisionOf(memo.id)} (${hits} replacement${hits === 1 ? '' : 's'}): ${memo.title}`;
-  }
-
-  /** append: one more line at the end — `>>` for a document. A body that does not end in a newline
-   *  gets one first, so appending twice can never glue two entries into the same line. */
-  async append(args: Args.Append): Promise<string> {
-    const memo = this.find(args.id);
-    this.expect(args.expectedRevision, memo.id);
-    const line = args.text;
-
-    const separator = memo.text === '' || memo.text.endsWith('\n') ? '' : '\n';
-    memo.text = checked(`${memo.text}${separator}${line}`);
-    memo.at = new Date().toISOString();
-    await this.changed('rewrite', memo);
-    return `appended to id=${memo.id} rev=${this.revisionOf(memo.id)} (+${Buffer.byteLength(line)} bytes): ${memo.title}`;
-  }
-
-  async remove(args: Args.Delete): Promise<string> {
-    const memo = this.find(args.id);
-    this.memos = this.memos.filter((m) => m !== memo);
-    await this.changed('delete', memo);
-    return `deleted id=${memo.id}: ${memo.title}`;
-  }
-
-  /** The one place a write becomes durable and public, and where the document's revision moves: in
-   *  history mode the unit's own revision (the store counts the writes for us), without history this
-   *  process's count of the same thing. Either way every write raises it by one, so a reader holding
-   *  revision N can tell whether anything has happened to the document since. */
-  private async changed(kind: 'add' | 'rewrite' | 'delete', memo: Memo): Promise<void> {
-    if (!(await this.hasHistory())) {
-      if (kind === 'delete') this.memoRevisions.delete(memo.id);
-      else this.memoRevisions.set(memo.id, this.revisionOf(memo.id) + 1);
-      // No history node: the fallback is the store, so the change has to land in it before the
-      // caller is told the write went through.
-      this.saveLocal();
-    } else if (!this.historyInitialized) await this.bootstrapHistory();
-    else if (kind === 'delete') {
-      const revision = this.memoRevisions.get(memo.id);
-      if (revision !== undefined) {
-        try {
-          await this.ctx!.call('history', 'delete', {
-            unitId: memoUnit(memo.id),
-            expectedRevision: revision,
-          });
-          this.memoRevisions.delete(memo.id);
-        } catch {
-          // A delete history would not take is not fatal, exactly as before: the index written
-          // below still drops the document, so nobody reads a memo whose unit is gone.
-        }
-      }
-      await this.saveIndex();
-    } else {
-      await this.saveMemo(memo);
-      if (kind === 'add') await this.saveIndex();
-    }
-    this.announce();
-  }
-
-  /** The revision a document is at, and the number every reader compares against. Unknown is 0:
-   *  a document this node has not loaded a revision for cannot be the one a caller is expecting. */
-  private revisionOf(memoId: number): number {
-    return this.memoRevisions.get(memoId) ?? 0;
-  }
-
-  /** "Only if the document is still at this revision." Nothing sent means an unconditional write —
-   *  what a model that was simply told to change a document wants — and a number that does not match
-   *  is a conflict: the caller is told which revision it found, and nothing is written. Zero is a
-   *  revision like any other: a document this process holds but has never written is at 0. */
-  private expect(expected: number | undefined, memoId: number): void {
-    if (expected === undefined) return;
-
-    const found = this.revisionOf(memoId);
-    if (found !== expected)
-      throw new Error(
-        `conflict: memo id=${memoId} has changed (expected revision ${expected}, found ${found}); ` +
-          `reload it, or send expectedRevision=${found} to overwrite`,
-      );
-  }
-
-  /** The new context does not expose the directory, so a harmless load is the probe: a missing
-   *  history node makes the call fail and notes serves from the process-local fallback. A history
-   *  that is there and fails a read is data that must not be replaced by an empty store. The bus says
-   *  `no such node for user: history` when nothing is registered under that name, and `no node
-   *  provides the capability` when a node is there without `load`. */
-  private async hasHistory(): Promise<boolean> {
-    try {
-      await this.ctx!.call('history', 'load', { unitId: '__notes_probe__' });
-      return true;
-    } catch (error) {
-      return !/no node provides|no such node|unknown node|not registered/.test(message(error));
-    }
-  }
-
-  /** Write each document once, then keep only ids and the allocator in the root unit. Later edits
-   *  save one document unit; only add/delete also update the small root index. A document's tag
-   *  travels inside the document, never in the index: that is what makes a refiling one save. */
-  private async bootstrapHistory(): Promise<void> {
-    this.memoRevisions.clear();
-    for (const memo of this.memos) await this.saveMemo(memo);
-    await this.saveIndex();
-    this.historyInitialized = true;
-  }
-
-  private async saveMemo(memo: Memo): Promise<void> {
-    this.memoRevisions.set(memo.id, await this.saveUnit(memoUnit(memo.id), memo));
-  }
-
-  private async saveIndex(): Promise<void> {
-    const index: NotesIndex = { ids: this.memos.map((memo) => memo.id), nextId: this.nextId };
-    await this.saveUnit(HISTORY_UNIT, index);
-  }
-
-  /** Write one unit and answer with the revision it is now at. A store that will not take the write
-   *  is an error, not a silence: a document the page believes was saved would otherwise be one a
-   *  restart loses. */
-  private async saveUnit(unitId: string, meta: unknown): Promise<number> {
-    try {
-      const saved = await this.ctx!.call<SavedHistory>('history', 'save', { unitId, meta });
-      return saved.unit.revision;
-    } catch (error) {
-      throw new Error(`notes could not save ${unitId}: ${message(error)}`);
-    }
-  }
-
-  private async loadUnit(unitId: string): Promise<HistoryUnit | null> {
-    try {
-      const loaded = await this.ctx!.call<LoadedHistory>('history', 'load', { unitId });
-      return loaded.unit;
-    } catch (error) {
-      throw new Error(`notes could not load history: ${message(error)}`);
-    }
-  }
-
-  private async loadMemos(): Promise<void> {
-    const memos: Memo[] = [];
-    for (const id of this.memos.map((memo) => memo.id)) {
-      const loaded = await this.loadUnit(memoUnit(id));
-      if (loaded === null) throw new Error(`notes history is missing memo id=${id}`);
-      const memo = this.validMemo(loaded.meta);
-      if (memo.id !== id) throw new Error(`notes history memo id mismatch for id=${id}`);
-      memos.push(memo);
-      this.memoRevisions.set(id, loaded.revision);
-    }
-    this.memos = memos;
-  }
-
-  private restoreIndex(value: unknown): void {
-    if (typeof value !== 'object' || value === null) throw new Error('invalid notes history index');
-    const index = value as Partial<NotesIndex>;
-    if (
-      !Array.isArray(index.ids) ||
-      index.ids.some((id) => !Number.isSafeInteger(id) || id < 1) ||
-      new Set(index.ids).size !== index.ids.length ||
-      !Number.isSafeInteger(index.nextId) ||
-      index.nextId! < 1 ||
-      index.ids.some((id) => id >= index.nextId!)
-    ) {
-      throw new Error('invalid notes history index');
-    }
-    this.memos = index.ids.map((id) => ({ id, title: '', text: '', tag: '', at: '' }));
-    this.nextId = index.nextId!;
-  }
-
-  private isLegacyState(value: unknown): value is LegacyNotesState {
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      Array.isArray((value as LegacyNotesState).memos)
-    );
-  }
-
-  private restoreLegacy(state: LegacyNotesState): void {
-    if (!Number.isSafeInteger(state.nextId) || state.nextId < 1) {
-      throw new Error('invalid legacy notes history');
-    }
-    const memos = state.memos.map((memo) => this.validMemo(memo));
-    if (memos.some((memo) => memo.id >= state.nextId)) {
-      throw new Error('invalid next id in legacy notes history');
-    }
-    this.memos = memos;
-    this.nextId = state.nextId;
-  }
-
-  private validMemo(value: unknown): Memo {
-    if (
-      typeof value !== 'object' ||
-      value === null ||
-      !Number.isSafeInteger((value as Memo).id) ||
-      (value as Memo).id < 1 ||
-      typeof (value as Memo).title !== 'string' ||
-      typeof (value as Memo).text !== 'string' ||
-      typeof (value as Memo).at !== 'string' ||
-      (tagOf(value) !== '' && typeof (value as Memo).tag !== 'string')
-    ) {
-      throw new Error('invalid memo in notes history');
-    }
-    return { ...(value as Memo), tag: tagOf(value) };
-  }
-
-  /** Tell the bus the list changed, under this node's own id as the topic. The event carries the
-   *  summaries — the page treats it as a doorbell and asks again, and a body belongs to `get`,
-   *  not to every open listener. The topic is the node's name, so the old `memory` topic is not
-   *  kept: the bus keys an event by (publishing node, topic), and publishing under a name this node
-   *  no longer has would need a second registration at `memory` — a node that answers where it is
-   *  not served. A subscriber left on `memory` has to follow the rename to `notes`. */
-  announce(): void {
-    this.ctx!.publish(
-      NODE_ID,
-      this.all().map((memo) => this.summary(memo)),
-    );
+  async read(args: Args.Read): Promise<string> {
+    return chunk((await this.find(args.id)).text, args.offset, args.limit);
   }
 
   /** Where a query appears: one entry per document that has it, with the places. `tag` narrows it
@@ -842,9 +551,11 @@ class NotesService {
    *  (an unbalanced group, a backreference, lookaround) is refused, with RE2's own reason, rather
    *  than searched as text. The pattern is compiled exactly as it was sent: not trimmed, so
    *  `"beta "` is a match on `beta` and a space. What comes back is the document's own text. */
-  search(args: Args.Search): Result {
+  async search(args: Args.Search): Promise<Result> {
     const scope = args.tag;
-    const scoped = this.all().filter((memo) => scope === undefined || memo.tag === scope);
+    const scoped = (await this.documents()).filter(
+      (memo) => scope === undefined || memo.tag === scope,
+    );
 
     if (args.query === '') {
       const hits: Hit[] = scoped.map((memo) => ({
@@ -875,7 +586,7 @@ class NotesService {
    *  in `matchCount`, so a cut-off answer still says how many there were. A match that consumed
    *  nothing (`a*` over text with no `a`, `^`) is not a place: it would put a hit at every position
    *  in the document and say nothing about where the pattern is. */
-  private hits(memo: Memo, pattern: RE2JS): Hit {
+  private hits(memo: Entry, pattern: RE2JS): Hit {
     const matcher = pattern.matcher(memo.text);
     const matches: Match[] = [];
     let count = 0;
@@ -900,54 +611,363 @@ class NotesService {
    *  there are untagged documents. Nothing is stored for a tag: it exists because a document has
    *  it. The counts are exact — one document has one tag, and a tag is a label, not a path, so
    *  nothing counts into anything. */
-  tags(): TagCount[] {
+  async tags(): Promise<TagCount[]> {
     const counts = new Map<string, number>();
-    for (const memo of this.all()) counts.set(memo.tag, (counts.get(memo.tag) ?? 0) + 1);
+    for (const memo of await this.documents())
+      counts.set(memo.tag, (counts.get(memo.tag) ?? 0) + 1);
 
     return [...counts]
       .map(([tag, count]) => ({ tag, count }))
       .sort((left, right) => left.tag.localeCompare(right.tag));
   }
 
-  find(want: number): Memo {
-    const memo = this.memos.find((m) => m.id === want);
-    if (memo === undefined) throw new Error(`no memo with id=${want}`);
+  /** A new document: the next id is reserved in the index first — the index's own revision is the
+   *  lock, so two adds at once cannot both believe they are next — and then the document's unit is
+   *  created against revision 0 (it must not exist yet). A reservation that loses the race reads
+   *  the index again and takes the id after it. */
+  async add(args: Args.Add): Promise<string> {
+    const body: Omit<Memo, 'id'> = {
+      title: args.title,
+      text: checked(args.text ?? ''),
+      tag: args.tag ?? '',
+      at: new Date().toISOString(),
+    };
 
-    return memo;
+    let memo: Entry | null = null;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS && memo === null; attempt += 1) {
+      const { index, revision } = await this.readIndex();
+      const id = index.nextId;
+      try {
+        await this.saveUnit(HISTORY_UNIT, { ids: [...index.ids, id], nextId: id + 1 }, revision);
+      } catch (error) {
+        if (!isConflict(error) && !isMissing(error)) throw this.historyError('save', error);
+        continue; // the index moved under the reservation: read it again for the id after
+      }
+
+      try {
+        const saved = await this.saveUnit(memoUnit(id), { ...body, id }, 0);
+        memo = { ...body, id, revision: saved.revision };
+      } catch (error) {
+        if (!isConflict(error) && !isMissing(error)) throw this.historyError('save', error);
+        // The id is reserved and a unit is already at it: nothing this call can do but say so.
+        throw new Error(`notes could not save the new document id=${id}: ${message(error)}`);
+      }
+    }
+    if (memo === null)
+      throw new Error(`notes could not reserve an id after ${MAX_ATTEMPTS} attempts`);
+
+    await this.announce();
+    return `added id=${memo.id} rev=${memo.revision}: ${memo.title}`;
   }
-}
 
-/** Drop one tenant's process-local store. A bus with a history node never uses that store, and a
- *  test that wants a clean one starts a tenant of its own and drops it the same way. */
-export function forgetLocalNotes(tenant: string): void {
-  LOCALS.delete(tenant);
-}
+  /** Only the fields that were sent are touched, so a partial rewrite is a normal rewrite. With
+   *  `expectedRevision` it is also a conditional one: a document that moved on since that revision
+   *  is a conflict, and the answer says which revision it is at now — the caller reloads, or sends
+   *  that number to overwrite on purpose. */
+  async rewrite(args: Args.Rewrite): Promise<string> {
+    const memo = await this.update(args.id, args.expectedRevision, (stored) => {
+      if (args.title !== undefined) stored.title = args.title;
+      if (args.text !== undefined) stored.text = args.text;
+      if (args.tag !== undefined) stored.tag = args.tag;
+    });
+    await this.announce();
+    return `rewrote id=${memo.id} rev=${memo.revision}: ${memo.title}`;
+  }
 
-/** A per-invocation Node: the host makes one instance per call, hands it the context and disposes it
- *  afterwards. Every capability reads the store back through the service first, so an instance that
- *  lives for one call behaves like the node that used to live for the process. */
-export class NotesNode extends Node {
-  readonly handlers: NodeHandlers;
+  /** edit: literal snippet replacement inside the text — shell.edit's rules, so the two complaints a
+   *  model learned there (no such text / not unique) are the complaints it gets here. */
+  async edit(args: Args.Edit): Promise<string> {
+    let replacements = 0;
+    const memo = await this.update(args.id, args.expectedRevision, (stored) => {
+      const hits = stored.text.split(args.old).length - 1;
+      if (hits === 0) throw new Error(`there is no such text in the document id=${stored.id}`);
+      if (hits > 1 && !args.replaceAll)
+        throw new Error(
+          `old appears ${hits} times in the document id=${stored.id}: give more context, or pass replaceAll:true`,
+        );
 
-  constructor(ctx: NodeContext) {
-    super(ctx);
-    const service = new NotesService();
-    this.handlers = Object.fromEntries(
-      [...NAMES, PANEL].map((cap) => [
-        cap,
-        async (args: ToolArgs) => {
-          // The page is content, not a read of the store: it is handed out without touching history.
-          // Its words are painted in the language the shell asked for, and the resource travels in
-          // the page so the browser half can redraw it when the reader changes language.
-          if (cap === PANEL)
-            return paintPage(PAGE, RESOURCE, args).replace('__NODE__', () =>
-              JSON.stringify(NODE_ID).slice(1, -1),
-            );
-          await service.activate(this.ctx);
-          return await service.handle(cap, args);
-        },
-      ]),
-    ) as NodeHandlers;
+      const replacement = args.new ?? '';
+      const at = stored.text.indexOf(args.old);
+      stored.text = args.replaceAll
+        ? stored.text.split(args.old).join(replacement)
+        : stored.text.slice(0, at) + replacement + stored.text.slice(at + args.old.length);
+      replacements = hits;
+    });
+    await this.announce();
+    return `edited id=${memo.id} rev=${memo.revision} (${replacements} replacement${replacements === 1 ? '' : 's'}): ${memo.title}`;
+  }
+
+  /** append: one more line at the end — `>>` for a document. A body that does not end in a newline
+   *  gets one first, so appending twice can never glue two entries into the same line. */
+  async append(args: Args.Append): Promise<string> {
+    const memo = await this.update(args.id, args.expectedRevision, (stored) => {
+      const separator = stored.text === '' || stored.text.endsWith('\n') ? '' : '\n';
+      stored.text = `${stored.text}${separator}${args.text}`;
+    });
+    await this.announce();
+    return `appended to id=${memo.id} rev=${memo.revision} (+${Buffer.byteLength(args.text)} bytes): ${memo.title}`;
+  }
+
+  /** Throw the document away: its unit first, so a document the index still lists is one whose
+   *  unit is already gone, then its id out of the index. */
+  async remove(args: Args.Delete): Promise<string> {
+    const memo = await this.find(args.id);
+    await this.drop(memo.id);
+    await this.updateIndex((index) => ({
+      ids: index.ids.filter((each) => each !== memo.id),
+      nextId: index.nextId,
+    }));
+    await this.announce();
+    return `deleted id=${memo.id}: ${memo.title}`;
+  }
+
+  /** Read one document, apply `change` to it, and write it back against the revision it was read
+   *  at — history's own `expectedRevision` is what makes the write atomic, so a writer that landed
+   *  in between is caught rather than overwritten. A change with no `expectedRevision` from the
+   *  caller is re-applied to what is there now and tried again (last one wins, nothing lost); with
+   *  one, a writer that got there first is the conflict the caller asked to hear about. */
+  private async update(
+    id: number,
+    expectedRevision: number | undefined,
+    change: (memo: Memo) => void,
+  ): Promise<Entry> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      const found = await this.find(id);
+      if (expectedRevision !== undefined && expectedRevision !== found.revision)
+        throw new Error(conflictText(id, expectedRevision, found.revision));
+
+      const next: Memo = {
+        id: found.id,
+        title: found.title,
+        text: found.text,
+        tag: found.tag,
+        at: new Date().toISOString(),
+      };
+      change(next);
+      next.text = checked(next.text);
+
+      try {
+        const saved = await this.saveUnit(memoUnit(id), next, found.revision);
+        return { ...next, revision: saved.revision };
+      } catch (error) {
+        if (!isConflict(error) && !isMissing(error)) throw this.historyError('save', error);
+        if (expectedRevision !== undefined) {
+          const moved = await this.loadUnit(memoUnit(id));
+          throw new Error(conflictText(id, expectedRevision, moved?.revision ?? 0));
+        }
+      }
+    }
+    throw new Error(`notes could not save memo id=${id} after ${MAX_ATTEMPTS} attempts`);
+  }
+
+  /** Take one document's unit away. A unit that moved under the delete is read again and the
+   *  delete retried, because "delete this" does not care which revision it was on — only that the
+   *  delete it sends names the one the unit is at. */
+  private async drop(id: number): Promise<void> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      const unit = await this.loadUnit(memoUnit(id));
+      if (unit === null) return;
+      try {
+        await this.deleteUnit(memoUnit(id), unit.revision);
+        return;
+      } catch (error) {
+        if (isMissing(error)) return;
+        if (!isConflict(error)) throw this.historyError('delete', error);
+      }
+    }
+    throw new Error(`notes could not delete memo id=${id}: it kept changing`);
+  }
+
+  /** Every document, newest first, with the revision its unit is at. The index says which ids
+   *  exist; each one is read back here, because the body, the tag and the size live in the
+   *  document's own unit. An id whose unit is gone is left out: the document is not there. */
+  private async documents(): Promise<Entry[]> {
+    const { index } = await this.readIndex();
+    const found = await Promise.all(
+      index.ids.map(async (id): Promise<Entry | null> => {
+        const unit = await this.loadUnit(memoUnit(id));
+        if (unit === null) return null;
+        const memo = this.validMemo(unit.meta);
+        if (memo.id !== id) throw new Error(`notes history memo id mismatch for id=${id}`);
+        return { ...memo, revision: unit.revision };
+      }),
+    );
+
+    return found
+      .filter((entry): entry is Entry => entry !== null)
+      .sort((left, right) => right.id - left.id);
+  }
+
+  /** One document, with the revision its unit is at. A document that is not there is an error
+   *  naming the id: an answer would be a document the caller could believe in. */
+  private async find(id: number): Promise<Entry> {
+    const unit = await this.loadUnit(memoUnit(id));
+    if (unit === null) throw new Error(`no memo with id=${id}`);
+    const memo = this.validMemo(unit.meta);
+    if (memo.id !== id) throw new Error(`notes history memo id mismatch for id=${id}`);
+    return { ...memo, revision: unit.revision };
+  }
+
+  /** One document as the list and the search show it: no body, but its size in bytes, its lines and
+   *  the revision it is at. */
+  private summary(memo: Entry): Summary {
+    return {
+      id: memo.id,
+      title: memo.title,
+      tag: memo.tag,
+      bytes: sizeOf(memo.text),
+      lines: linesOf(memo.text),
+      at: memo.at,
+      revision: memo.revision,
+    };
+  }
+
+  /** Tell the bus the list changed, under this node's own id as the topic. The event carries the
+   *  summaries — the page treats it as a doorbell and asks again, and a body belongs to `get`, not
+   *  to every open listener. The topic is the node's name, so the old `memory` topic is not kept:
+   *  the bus keys an event by (publishing node, topic), and publishing under a name this node no
+   *  longer has would need a second registration at `memory` — a node that answers where it is not
+   *  served. A subscriber left on `memory` has to follow the rename to `notes`. */
+  private async announce(): Promise<void> {
+    const summaries = (await this.documents()).map((memo) => this.summary(memo));
+    this.ctx.publish(NODE_ID, summaries);
+  }
+
+  /** The index as history holds it, with the revision it is at — 0 when the unit does not exist
+   *  yet, which is how the first write says "only if nothing is there". A snapshot written before
+   *  documents had a unit each is migrated here, the first time any call reads it. */
+  private async readIndex(): Promise<{ index: NotesIndex; revision: number }> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      const loaded = await this.loadUnit(HISTORY_UNIT);
+      if (loaded === null) return { index: { ids: [], nextId: 1 }, revision: 0 };
+      if (!this.isLegacyState(loaded.meta))
+        return { index: this.indexOf(loaded.meta), revision: loaded.revision };
+      try {
+        return await this.migrate(loaded);
+      } catch (error) {
+        if (!isConflict(error) && !isMissing(error)) throw this.historyError('save', error);
+      }
+    }
+    throw new Error(`notes could not read its index after ${MAX_ATTEMPTS} attempts`);
+  }
+
+  /** Change the index and save it against the revision it was read at. A lost race re-reads the
+   *  index, applies the change to what is there now, and tries again — a bounded number of times,
+   *  and only then does it give up and say so. */
+  private async updateIndex(change: (index: NotesIndex) => NotesIndex): Promise<NotesIndex> {
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      const { index, revision } = await this.readIndex();
+      const next = change({ ids: [...index.ids], nextId: index.nextId });
+      try {
+        await this.saveUnit(HISTORY_UNIT, next, revision);
+        return next;
+      } catch (error) {
+        if (!isConflict(error) && !isMissing(error)) throw this.historyError('save', error);
+        lastError = error;
+      }
+    }
+    throw new Error(
+      `notes could not update its index after ${MAX_ATTEMPTS} attempts: ${message(lastError)}`,
+    );
+  }
+
+  /** The index a snapshot from before documents had a unit each stands for, written out as one
+   *  unit per document plus the index itself. The index save names the snapshot's revision, so a
+   *  caller that read the same snapshot at the same moment does not write it twice. */
+  private async migrate(loaded: HistoryUnit): Promise<{ index: NotesIndex; revision: number }> {
+    const state = loaded.meta as LegacyNotesState;
+    if (!Number.isSafeInteger(state.nextId) || state.nextId < 1)
+      throw new Error('invalid legacy notes history');
+    const memos = state.memos.map((memo) => this.validMemo(memo));
+    if (memos.some((memo) => memo.id >= state.nextId))
+      throw new Error('invalid next id in legacy notes history');
+
+    for (const memo of memos) await this.saveUnit(memoUnit(memo.id), memo);
+    const index: NotesIndex = { ids: memos.map((memo) => memo.id), nextId: state.nextId };
+    const saved = await this.saveUnit(HISTORY_UNIT, index, loaded.revision);
+    return { index, revision: saved.revision };
+  }
+
+  private indexOf(value: unknown): NotesIndex {
+    if (typeof value !== 'object' || value === null) throw new Error('invalid notes history index');
+    const index = value as Partial<NotesIndex>;
+    if (
+      !Array.isArray(index.ids) ||
+      index.ids.some((id) => !Number.isSafeInteger(id) || id < 1) ||
+      new Set(index.ids).size !== index.ids.length ||
+      !Number.isSafeInteger(index.nextId) ||
+      index.nextId! < 1 ||
+      index.ids.some((id) => id >= index.nextId!)
+    ) {
+      throw new Error('invalid notes history index');
+    }
+    return { ids: [...index.ids], nextId: index.nextId! };
+  }
+
+  private isLegacyState(value: unknown): value is LegacyNotesState {
+    return (
+      typeof value === 'object' &&
+      value !== null &&
+      Array.isArray((value as LegacyNotesState).memos)
+    );
+  }
+
+  private validMemo(value: unknown): Memo {
+    if (
+      typeof value !== 'object' ||
+      value === null ||
+      !Number.isSafeInteger((value as Memo).id) ||
+      (value as Memo).id < 1 ||
+      typeof (value as Memo).title !== 'string' ||
+      typeof (value as Memo).text !== 'string' ||
+      typeof (value as Memo).at !== 'string' ||
+      (tagOf(value) !== '' && typeof (value as Memo).tag !== 'string')
+    ) {
+      throw new Error('invalid memo in notes history');
+    }
+    return { ...(value as Memo), tag: tagOf(value) };
+  }
+
+  private async loadUnit(unitId: string): Promise<HistoryUnit | null> {
+    try {
+      const loaded = await this.ctx.call<LoadedHistory>('history', 'load', { unitId });
+      return loaded.unit;
+    } catch (error) {
+      throw this.historyError('load', error);
+    }
+  }
+
+  /** Raw on purpose: the caller decides what a conflict means (a retry for the index, a refusal for
+   *  a document). Everything else is wrapped where it is thrown. */
+  private async saveUnit(
+    unitId: string,
+    meta: unknown,
+    expectedRevision?: number,
+  ): Promise<HistoryUnit> {
+    const saved = await this.ctx.call<SavedHistory>('history', 'save', {
+      unitId,
+      meta,
+      ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    });
+    return saved.unit;
+  }
+
+  /** Raw for the same reason as `saveUnit`: the revision it was refused for is the caller's to fix. */
+  private async deleteUnit(unitId: string, expectedRevision: number): Promise<void> {
+    await this.ctx.call('history', 'delete', { unitId, expectedRevision });
+  }
+
+  /** What a caller reads instead of a bus error: which operation failed, and — when the reason is
+   *  that there is no history node at all — the one sentence that says why nothing can be stored. */
+  private historyError(operation: string, error: unknown): Error {
+    const detail = message(error);
+    if (isNoHistory(error))
+      return new Error(
+        `notes keeps every document in the history node, and this bus has none ` +
+          `(${operation} failed: ${detail})`,
+      );
+    return new Error(`notes could not ${operation} a unit in history: ${detail}`);
   }
 }
 

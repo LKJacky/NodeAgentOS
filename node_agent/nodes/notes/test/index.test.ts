@@ -5,14 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { nodeManifestOfPackage } from '@node-agent/sdk';
-import {
-  forgetLocalNotes,
-  NotesNode,
-  NAMES,
-  type Memo,
-  type Result,
-  type Summary,
-} from '../src/index.ts';
+import { NotesNode, NAMES, type Memo, type Result, type Summary } from '../src/index.ts';
 import {
   Caller,
   Fixture,
@@ -37,7 +30,6 @@ async function withNotes<T>(
   } finally {
     await caller.close();
     await notes.stop();
-    forgetLocalNotes(fixture.user);
     await history.close();
     await fixture.close();
   }
@@ -51,15 +43,17 @@ test('notes content survives a restart through history', async () => {
       const added = await caller.call('notes.add', { title: 'durable', text: 'saved body' });
       assert.equal(added.ok, true);
 
+      // One add: the document's own unit, and the index that now names it.
       const indexAfterAdd = history.store.load('default', 'notes', 'memos');
       const memoAfterAdd = history.store.load('default', 'notes', 'memos.1');
       assert.deepEqual(indexAfterAdd?.meta, { ids: [1], nextId: 2 });
-      assert.equal(indexAfterAdd?.revision, 2);
+      assert.equal(indexAfterAdd?.revision, 1);
       assert.equal(memoAfterAdd?.revision, 1);
 
+      // A rewrite touches the document's unit and nothing else: the index is not written at all.
       const updated = await caller.call('notes.rewrite', { id: 1, text: 'updated body' });
       assert.equal(updated.ok, true);
-      assert.equal(history.store.load('default', 'notes', 'memos')?.revision, 2);
+      assert.equal(history.store.load('default', 'notes', 'memos')?.revision, 1);
       assert.equal(history.store.load('default', 'notes', 'memos.1')?.revision, 2);
     });
 
@@ -118,24 +112,27 @@ test('notes migrates a whole-list snapshot to incremental units', async () => {
   }
 });
 
-test('notes remains usable without history', async () => {
+test('a bus with no history node says so, instead of failing somewhere deep', async () => {
   const fixture = await Fixture.open();
   const notes = await joinNotes(fixture);
   const caller = await Caller.join(fixture);
   try {
-    assert.equal((await caller.call('notes.add', { title: 'local' })).ok, true);
     const listed = await caller.call('notes.list', {});
-    assert.equal(listed.ok, true);
-    assert.ok((listed.value as Summary[]).some((memo) => memo.title === 'local'));
+    assert.equal(listed.ok, false);
+    assert.match(String(listed.error), /notes keeps every document in the history node/);
+    assert.match(String(listed.error), /no such node for user: history/);
+
+    const added = await caller.call('notes.add', { title: 'nowhere' });
+    assert.equal(added.ok, false);
+    assert.match(String(added.error), /notes keeps every document in the history node/);
   } finally {
     await caller.close();
     await notes.stop();
-    forgetLocalNotes(fixture.user);
     await fixture.close();
   }
 });
 
-/** The id of the document with this title, found instead of assumed: the seeds take ids 1 and 2. */
+/** The id of the document with this title, found instead of assumed: the store starts empty. */
 async function idOf(caller: Caller, title: string): Promise<number> {
   const listed = await caller.call('notes.list', {});
   assert.equal(listed.ok, true);
@@ -145,9 +142,12 @@ async function idOf(caller: Caller, title: string): Promise<number> {
   return found.id;
 }
 
-/** A node, its store and a caller — the short form the read/edit tests below need. */
+/** A node, its store and a caller — the short form the read/edit tests below need. Every document
+ *  lives in the history node, so there is one on this bus too: a store with no history node has
+ *  nowhere to keep anything. */
 async function withCaller<T>(run: (caller: Caller) => Promise<T>): Promise<T> {
   const fixture = await Fixture.open();
+  const history = await startHistory(fixture);
   const notes = await joinNotes(fixture);
   const caller = await Caller.join(fixture);
   try {
@@ -155,7 +155,7 @@ async function withCaller<T>(run: (caller: Caller) => Promise<T>): Promise<T> {
   } finally {
     await caller.close();
     await notes.stop();
-    forgetLocalNotes(fixture.user);
+    await history.close();
     await fixture.close();
   }
 }
@@ -865,5 +865,70 @@ test('search matches its query as an RE2 regular expression', async () => {
     const whole = (await caller.call('notes.search', { query: '((a+)+)+$' })).value as Result;
     assert.equal(whole.docs, 1);
     assert.equal(whole.hits[0].title, 'long run');
+  });
+});
+
+test('calls that arrive at once do not lose each other', async () => {
+  await withCaller(async (caller) => {
+    // Three adds at the same moment: three documents, three ids — the index's own revision is
+    // what hands out the next id, so no two of them can take the same one.
+    const added = await Promise.all([
+      caller.call('notes.add', { title: 'one', text: 'a' }),
+      caller.call('notes.add', { title: 'two', text: 'b' }),
+      caller.call('notes.add', { title: 'three', text: 'c' }),
+    ]);
+    for (const answer of added) assert.equal(answer.ok, true, String(answer.error));
+
+    const listed = (await caller.call('notes.list', {})).value as Summary[];
+    assert.deepEqual(listed.map((memo) => memo.title).sort(), ['one', 'three', 'two']);
+    assert.equal(new Set(listed.map((memo) => memo.id)).size, 3);
+
+    // Two appends to one document at once both land: the one that wrote second read the text the
+    // first one wrote, and added its line after it.
+    const id = listed.find((memo) => memo.title === 'one')!.id;
+    const appended = await Promise.all([
+      caller.call('notes.append', { id, text: 'first line' }),
+      caller.call('notes.append', { id, text: 'second line' }),
+    ]);
+    for (const answer of appended) assert.equal(answer.ok, true, String(answer.error));
+    const text = (await caller.call('notes.read', { id })).value as string;
+    assert.deepEqual(text.split('\n').sort(), ['a', 'first line', 'second line']);
+
+    // A delete and an add at once: the new document is in the list and the deleted one is not,
+    // and nothing left behind points at a document whose unit is gone.
+    const doomed = listed.find((memo) => memo.title === 'two')!.id;
+    const [deleted, born] = await Promise.all([
+      caller.call('notes.delete', { id: doomed }),
+      caller.call('notes.add', { title: 'four', text: 'd' }),
+    ]);
+    assert.equal(deleted.ok, true, String(deleted.error));
+    assert.equal(born.ok, true, String(born.error));
+    const after = (await caller.call('notes.list', {})).value as Summary[];
+    assert.deepEqual(after.map((memo) => memo.title).sort(), ['four', 'one', 'three']);
+    assert.equal((await caller.call('notes.get', { id: doomed })).ok, false);
+    assert.equal((await caller.call('notes.read', { id })).ok, true);
+  });
+});
+
+test('two writes that name the same revision: one lands, the other is told it is stale', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'raced', text: 'start' });
+    const id = await idOf(caller, 'raced');
+
+    // Both read revision 1 and both write against it. The history node lets exactly one through;
+    // the other is the conflict, not a silent overwrite of the write that landed first.
+    const answers = await Promise.all([
+      caller.call('notes.rewrite', { id, text: 'from A', expectedRevision: 1 }),
+      caller.call('notes.rewrite', { id, text: 'from B', expectedRevision: 1 }),
+    ]);
+    const landed = answers.filter((answer) => answer.ok);
+    const refused = answers.filter((answer) => !answer.ok);
+    assert.equal(landed.length, 1);
+    assert.equal(refused.length, 1);
+    assert.match(String(refused[0]!.error), /^conflict: memo id=/);
+
+    const stored = (await caller.call('notes.read', { id })).value as string;
+    assert.ok(stored === 'from A' || stored === 'from B');
+    assert.equal((await caller.call('notes.get', { id })).value.revision, 2);
   });
 });
