@@ -3,6 +3,15 @@
   "version": "0.1.2",
   "type": "module",
   "description": "The notes node: add, read, rewrite and delete memos (notes), stored in history, with its own page",
+  "regexEngine": {
+    "name": "re2js",
+    "syntax": "RE2",
+    "notes": "linear-time matching, no catastrophic backtracking; no backreferences, lookaround or atomic groups; inline flags (?i)(?m)(?s) are supported",
+    "usedBy": [
+      "search"
+    ],
+    "limits": "a pattern RE2 cannot compile is refused with \"query is not a valid regular expression\"; the rest of the package matches literally (edit, tags, list)"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -29,7 +38,8 @@
   },
   "dependencies": {
     "markdown-it": "^14.1.0",
-    "@node-agent/sdk": "^0.1.1"
+    "@node-agent/sdk": "^0.1.1",
+    "re2js": "^2.10.0"
   },
   "node": {
     "id": "notes",
@@ -71,24 +81,24 @@
           },
           "offset": {
             "type": "integer",
-            "description": "first line to read (1-based, optional)"
+            "description": "character offset to start at (0-based, optional)"
           },
           "limit": {
             "type": "integer",
-            "description": "how many lines at most (optional)"
+            "description": "how many characters at most (optional)"
           }
         },
         "required": [
           "id"
         ],
-        "description": "Read one document's text, in line chunks"
+        "description": "Read one document's text from a character offset, at most limit characters"
       },
       "search": {
         "type": "object",
         "properties": {
           "query": {
             "type": "string",
-            "description": "substring to look for (case-insensitive)"
+            "description": "a regular expression to look for, used exactly as sent (RE2 syntax: no backreferences or lookaround; case-insensitive, ^ $ per line; (?s) lets . cross lines; '' lists every document)"
           },
           "tag": {
             "type": "string",
@@ -98,7 +108,7 @@
         "required": [
           "query"
         ],
-        "description": "Where the text appears: line, column and the text around each hit; no body"
+        "description": "Where the pattern appears: each hit as a character offset and its text; no body"
       },
       "tags": {
         "type": "object",
@@ -155,7 +165,7 @@
         "required": [
           "id"
         ],
-        "description": "Rewrite the title, body or tag that was sent"
+        "description": "Rewrite the title, body or tag that was sent; at least one of them"
       },
       "edit": {
         "type": "object",
@@ -175,13 +185,18 @@
           "replaceAll": {
             "type": "boolean",
             "description": "allow replacing every match (default false)"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "edit only if the memo is still at this revision; anything else is a conflict"
           }
         },
         "required": [
           "id",
           "old"
         ],
-        "description": "Replace a snippet in the document's text; returns confirmation text"
+        "description": "Replace a snippet in the document's text; returns confirmation text (with id and revision)"
       },
       "append": {
         "type": "object",
@@ -193,6 +208,11 @@
           "text": {
             "type": "string",
             "description": "the line to add at the end"
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "append only if the memo is still at this revision; anything else is a conflict"
           }
         },
         "required": [

@@ -78,8 +78,7 @@
     "open": "打开 {title}",
     "line": "{count} 行",
     "lines": "{count} 行",
-    "morePlaces": "显示 {total} 处中的 {shown} 处",
-    "moreDocs": "显示 {total} 篇中的 {shown} 篇"
+    "morePlaces": "显示 {total} 处中的 {shown} 处"
   },
   "empty": {
     "searchTitle": "没有找到结果",
@@ -153,11 +152,13 @@
         "id": "笔记 id",
         "old": "原文本",
         "new": "新文本",
-        "replaceAll": "全部替换"
+        "replaceAll": "全部替换",
+        "expectedRevision": "期望版本"
       },
       "append": {
         "id": "笔记 id",
-        "text": "正文"
+        "text": "正文",
+        "expectedRevision": "期望版本"
       },
       "delete": {
         "id": "笔记 id"

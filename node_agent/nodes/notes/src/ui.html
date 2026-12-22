@@ -314,10 +314,9 @@
         font-weight: 500;
         letter-spacing: 0.01em;
       }
-      /* A search hit: the document's own line, with the match marked, and the line number in front
-         so a hit can be asked for again (`read {offset: line}`). It is a `p` like the preview the
-         cards used to carry, but it is not clamped to two lines — a hit that is cut off says
-         nothing. */
+      /* A search hit: the character offset the match starts at, and the text the pattern matched.
+         It is a `p` like the preview the cards used to carry, but it is not clamped to two lines —
+         a hit that is cut off says nothing. */
       .memo p.hit {
         display: block;
         min-height: 0;
@@ -339,16 +338,11 @@
         background: color-mix(in srgb, var(--brand) 26%, transparent);
         color: var(--text);
       }
-      .memo .hit-more,
-      .list .note {
+      .memo .hit-more {
         display: block;
         margin-top: 6px;
         color: var(--faint);
         font-size: 11px;
-      }
-      .list .note {
-        margin: 0 0 6px;
-        padding: 6px 14px;
       }
       .empty {
         display: grid;
@@ -1616,22 +1610,17 @@
         return `${where} · #${entry.id} · ${size(entry.bytes)} · ${lines}`;
       }
 
-      /** One place a query appears: the line it is on, and the document's own text around it with
-       *  the match marked. Everything goes in as text — no HTML from the store is ever parsed. */
+      /** One place a query appears: the character offset it starts at, and the text the pattern
+       *  matched. Everything goes in as text — no HTML from the store is ever parsed. */
       function context(match) {
         const line = document.createElement('p');
         line.className = 'hit';
         const number = document.createElement('span');
         number.className = 'hit-line';
-        number.textContent = `${match.line}:`;
+        number.textContent = `@${match.offset}`;
         const mark = document.createElement('mark');
         mark.textContent = match.match;
-        line.append(
-          number,
-          document.createTextNode(match.before),
-          mark,
-          document.createTextNode(match.after),
-        );
+        line.append(number, mark);
         return line;
       }
 
@@ -1664,17 +1653,9 @@
           );
           item.append(more);
         }
-        const line = places[0]?.line;
-        item.addEventListener('click', () => void open(entry.id, line));
+        const first = places[0]?.offset;
+        item.addEventListener('click', () => void open(entry.id, first));
         return item;
-      }
-
-      /** What the answer had to leave out, said out loud instead of dropped in silence. */
-      function noteLine(text) {
-        const note = document.createElement('p');
-        note.className = 'note';
-        note.textContent = text;
-        return note;
       }
 
       function emptyState(searching) {
@@ -1705,23 +1686,20 @@
         return empty;
       }
 
-      function render(entries, note) {
+      function render(entries) {
         $('count').textContent = entries.length;
         const searching = $('query').value.trim() !== '';
         const parts = entries.map(card);
-        if (note !== '' && entries.length > 0) parts.push(noteLine(note));
         $('list').replaceChildren(...(parts.length ? parts : [emptyState(searching)]));
       }
 
       let lastList = '';
-      let lastNote = '';
-      function paint(entries, note = '') {
+      function paint(entries) {
         shown = entries;
-        lastNote = note;
-        const key = JSON.stringify([entries, note]);
+        const key = JSON.stringify(entries);
         if (key === lastList) return;
         lastList = key;
-        render(entries, note);
+        render(entries);
       }
 
       async function refresh() {
@@ -1734,20 +1712,7 @@
             ? await call(`${NODE}.list`, { tag })
             : await call(`${NODE}.search`, { query, tag });
         if (!reply.ok) return toast(reply.error);
-        if (query === '') paint(reply.value);
-        else {
-          const found = reply.value;
-          paint(
-            found.hits,
-            found.more
-              ? t(
-                  'list.moreDocs',
-                  { shown: found.docs, total: found.totalDocs },
-                  `showing ${found.docs} of ${found.totalDocs} documents`,
-                )
-              : '',
-          );
-        }
+        paint(query === '' ? reply.value : reply.value.hits);
         void loadTags(); // the tags can change with every write, so they are asked again here
       }
 
@@ -1870,23 +1835,20 @@
         const memo = await fetchMemo(id);
         if (memo === null) return null;
         apply(memo);
-        render(shown, lastNote);
+        render(shown);
         return memo;
       }
 
-      async function open(id, line) {
+      async function open(id, offset) {
         if ((await load(id)) === null) return;
 
         showPanel('editor'); // a tap in the list has to land on the memo that was tapped
-        if (line === undefined) {
+        if (offset === undefined) {
           $('title').focus();
         } else {
-          // A hit says which line it is on; put the caret there so the editor opens on the text
-          // that was searched for, not at the top of the memo.
-          const start = $('text')
-            .value.split('\n')
-            .slice(0, line - 1)
-            .reduce((sum, part) => sum + part.length + 1, 0);
+          // A hit says which character offset it starts at; put the caret there so the editor
+          // opens on the text that was searched for, not at the top of the memo.
+          const start = Math.min(offset, $('text').value.length);
           $('text').setSelectionRange(start, start);
           $('text').focus();
         }
@@ -1916,7 +1878,7 @@
         keep(OPENED, 'new');
         updateCount();
         setState(draft === null ? 'idle' : 'editing');
-        render(shown, lastNote);
+        render(shown);
         showPanel('editor');
         $('title').focus();
         if (draft !== null) schedule(); // a new memo's unsaved text lands the same way
@@ -2290,7 +2252,7 @@
         drawHeading();
         drawSync();
         if (noticed !== null && $('notice').hidden === false) noticed();
-        render(shown, lastNote);
+        render(shown);
       }
 
       // A change of language, announced by the SDK's browser half once it has redrawn the words the

@@ -179,7 +179,7 @@ async function openPage(
     return { ...entry, at: '2026-01-01T00:00:00.000Z' };
   };
   answers['notes.list'] ??= () => held().map(summary);
-  answers['notes.search'] ??= () => ({ docs: 0, totalDocs: 0, more: false, hits: [] });
+  answers['notes.search'] ??= () => ({ docs: 0, hits: [] });
   answers['notes.tags'] ??= () => [];
   answers['notes.add'] ??= (args) => {
     const entry: Kept = {

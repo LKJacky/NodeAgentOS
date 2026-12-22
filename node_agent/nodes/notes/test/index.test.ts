@@ -234,6 +234,24 @@ test('a malformed call is refused with the whole shape of the call it should hav
       'query wants a string -- call it as: notes.search {"query": string, "tag"?: string}',
     );
 
+    // `query` is required, and leaving it out is refused like any other missing argument instead of
+    // quietly answering with every document.
+    const noQuery = await caller.call('notes.search', {});
+    assert.equal(noQuery.ok, false);
+    assert.equal(
+      noQuery.error,
+      'query wants a string -- call it as: notes.search {"query": string, "tag"?: string}',
+    );
+
+    // `rewrite` with nothing to rewrite is a refusal, not a write that bumps the revision.
+    const noFields = await caller.call('notes.rewrite', { id: 1 });
+    assert.equal(noFields.ok, false);
+    assert.equal(
+      noFields.error,
+      'rewrite wants a title, text or tag to change -- call it as: notes.rewrite ' +
+        '{"id": number, "title"?: string, "text"?: string, "tag"?: string, "expectedRevision"?: integer}',
+    );
+
     const noTitle = await caller.call('notes.add', {});
     assert.equal(
       noTitle.error,
@@ -243,34 +261,57 @@ test('a malformed call is refused with the whole shape of the call it should hav
     const noText = await caller.call('notes.append', { id: 1 });
     assert.equal(
       noText.error,
-      'text wants a string -- call it as: notes.append {"id": number, "text": string}',
+      'text wants a string -- call it as: notes.append ' +
+        '{"id": number, "text": string, "expectedRevision"?: integer}',
     );
 
     const noOld = await caller.call('notes.edit', { id: 1 });
     assert.equal(
       noOld.error,
-      'old wants a string -- call it as: notes.edit {"id": number, "old": string, "new"?: string, "replaceAll"?: boolean}',
+      'old wants a string -- call it as: notes.edit ' +
+        '{"id": number, "old": string, "new"?: string, "replaceAll"?: boolean, "expectedRevision"?: integer}',
     );
   });
 });
 
-test('notes reads a document in line chunks, with the marker shell.read leaves', async () => {
+test('notes reads a document from a character offset, at most limit characters', async () => {
   await withCaller(async (caller) => {
-    assert.equal(
-      (await caller.call('notes.add', { title: 'lines', text: 'one\ntwo\nthree\nfour' })).ok,
-      true,
-    );
+    const text = 'one\ntwo\nthree\nfour';
+    assert.equal((await caller.call('notes.add', { title: 'lines', text })).ok, true);
     const id = await idOf(caller, 'lines');
 
-    const middle = await caller.call('notes.read', { id, offset: 2, limit: 2 });
-    assert.equal(middle.value, 'two\nthree\n… (4 lines in all; this stops at line 3)');
+    // `offset` and `limit` are characters — the same unit `search` reports — and a read that stops
+    // short says where it stopped.
+    const middle = await caller.call('notes.read', { id, offset: 4, limit: 3 });
+    assert.equal(
+      middle.value,
+      `two\n… (${text.length} characters in all; this stops at character 7)`,
+    );
     const head = await caller.call('notes.read', { id, limit: 2 });
-    assert.equal(head.value, 'one\ntwo\n… (4 lines in all; this stops at line 2)');
-    // The last chunk is the rest, so there is nothing left to say about lines.
-    assert.equal((await caller.call('notes.read', { id, offset: 3 })).value, 'three\nfour');
+    assert.equal(head.value, `on\n… (${text.length} characters in all; this stops at character 2)`);
+    // The last chunk is the rest, so there is nothing left to say about characters.
+    assert.equal((await caller.call('notes.read', { id, offset: 14 })).value, 'four');
     // No offset and no limit is the whole document, in one answer.
-    assert.equal((await caller.call('notes.read', { id })).value, 'one\ntwo\nthree\nfour');
+    assert.equal((await caller.call('notes.read', { id })).value, text);
+    // An offset past the end is an empty answer, not an error.
+    assert.equal((await caller.call('notes.read', { id, offset: 99 })).value, '');
     assert.equal((await caller.call('notes.read', { id: 999 })).ok, false);
+
+    // A hit's offset is an offset `read` takes: search says where, and read from there starts on
+    // the hit.
+    const found = (await caller.call('notes.search', { query: 'three' })).value as Result;
+    const at = found.hits[0].matches[0].offset;
+    assert.equal(text.slice(at, at + 'three'.length), 'three');
+    assert.equal((await caller.call('notes.read', { id, offset: at })).value, 'three\nfour');
+    // A limit that cuts the text short is marked; a limit that reaches the end is not.
+    assert.equal(
+      (await caller.call('notes.read', { id, offset: at, limit: 5 })).value,
+      `three\n… (${text.length} characters in all; this stops at character ${at + 5})`,
+    );
+    assert.equal(
+      (await caller.call('notes.read', { id, offset: at, limit: text.length - at })).value,
+      'three\nfour',
+    );
   });
 });
 
@@ -311,8 +352,71 @@ test('notes edits a snippet, and refuses the two edits shell refuses', async () 
     assert.equal(
       empty.error,
       'edit needs the old text to replace (old cannot be empty) -- call it as: notes.edit ' +
-        '{"id": number, "old": string, "new"?: string, "replaceAll"?: boolean}',
+        '{"id": number, "old": string, "new"?: string, "replaceAll"?: boolean, ' +
+        '"expectedRevision"?: integer}',
     );
+  });
+});
+
+test('notes uses the query exactly as it was sent, and edit/append honour expectedRevision', async () => {
+  await withCaller(async (caller) => {
+    await caller.call('notes.add', { title: 'spaces', text: 'alpha beta' });
+    const id = await idOf(caller, 'spaces');
+
+    // The pattern is compiled as it arrived: trimming it would turn `"beta "` (beta and a space)
+    // into `beta` and find a match that is not there.
+    const trailing = (await caller.call('notes.search', { query: 'beta ' })).value as Result;
+    assert.equal(trailing.docs, 0);
+    const bare = (await caller.call('notes.search', { query: 'beta' })).value as Result;
+    assert.equal(bare.docs, 1);
+    // Same at the front: `^ alpha` is a line that starts with a space, which this one does not.
+    const leading = (await caller.call('notes.search', { query: '^ alpha' })).value as Result;
+    assert.equal(leading.docs, 0);
+    const anchored = (await caller.call('notes.search', { query: '^alpha' })).value as Result;
+    assert.equal(anchored.docs, 1);
+    // A query of spaces is a pattern that matches spaces, not an empty query (which is "everything").
+    const blank = (await caller.call('notes.search', { query: ' ' })).value as Result;
+    assert.equal(blank.docs, 1);
+    assert.equal(blank.hits[0].matchCount, 1);
+
+    // `edit` and `append` take expectedRevision the way `rewrite` does: a stale one is a conflict,
+    // nothing is written, and the answer names the revision it found.
+    const staleEdit = await caller.call('notes.edit', {
+      id,
+      old: 'alpha',
+      new: 'ALPHA',
+      expectedRevision: 0,
+    });
+    assert.equal(staleEdit.ok, false);
+    assert.match(staleEdit.error ?? '', /^conflict: memo id=/);
+    const staleAppend = await caller.call('notes.append', {
+      id,
+      text: 'more',
+      expectedRevision: 0,
+    });
+    assert.equal(staleAppend.ok, false);
+    assert.match(staleAppend.error ?? '', /^conflict: memo id=/);
+    assert.equal((await caller.call('notes.read', { id })).value, 'alpha beta');
+
+    const goodEdit = await caller.call('notes.edit', {
+      id,
+      old: 'alpha',
+      new: 'ALPHA',
+      expectedRevision: 1,
+    });
+    assert.equal(goodEdit.ok, true);
+    const goodAppend = await caller.call('notes.append', {
+      id,
+      text: 'more',
+      expectedRevision: 2,
+    });
+    assert.equal(goodAppend.ok, true);
+    assert.equal((await caller.call('notes.read', { id })).value, 'ALPHA beta\nmore');
+
+    // The revision is checked the way `rewrite` checks it: a string or a negative is refused.
+    const silly = await caller.call('notes.append', { id, text: 'x', expectedRevision: '2' });
+    assert.equal(silly.ok, false);
+    assert.match(silly.error ?? '', /^expectedRevision wants a whole number, zero or more/);
   });
 });
 
@@ -340,7 +444,8 @@ test('notes appends one line at the end of a document', async () => {
     assert.equal(nothing.ok, false);
     assert.equal(
       nothing.error,
-      'append wants the text to add -- call it as: notes.append {"id": number, "text": string}',
+      'append wants the text to add -- call it as: notes.append ' +
+        '{"id": number, "text": string, "expectedRevision"?: integer}',
     );
     assert.equal((await caller.call('notes.append', { id, text: '   ' })).ok, true);
   });
@@ -413,8 +518,8 @@ test('notes searches for places, and a place can be read back', async () => {
 
     const found = (await caller.call('notes.search', { query: 'needle' })).value as Result;
     assert.equal(found.docs, 1);
-    assert.equal(found.totalDocs, 1);
-    assert.equal(found.more, false);
+    assert.equal(found.hits.length, 1);
+    assert.deepEqual(Object.keys(found).sort(), ['docs', 'hits']);
     const hit = found.hits[0];
     assert.equal(hit.id, id);
     assert.equal(hit.matchCount, 2);
@@ -423,42 +528,33 @@ test('notes searches for places, and a place can be read back', async () => {
     assert.equal(hit.bytes, 57);
     assert.equal(hit.lines, 3);
 
-    // Case-insensitive search, the document's own text back — `match` keeps the capital N.
+    // Case-insensitive search, the document's own text back — `match` keeps the capital N. The
+    // place is a 0-based character offset from the start of the document, and nothing else: no
+    // line, no column, no text around it.
     assert.equal(hit.matches[0].match, 'Needle');
     assert.equal(hit.matches[1].match, 'needle');
-    assert.equal(hit.matches[0].line, 2);
-    assert.equal(hit.matches[0].col, 5);
-    assert.equal(hit.matches[1].line, 2);
-    assert.equal(hit.matches[1].col, 24);
-    assert.equal(hit.matches[0].before, 'The ');
-    assert.equal(hit.matches[0].after, ' Is Here and needle again');
-    assert.equal(hit.matches[1].before, 'The Needle Is Here and ');
-    assert.equal(hit.matches[1].after, ' again');
+    assert.equal(hit.matches[0].offset, 'first line\nThe '.length);
+    assert.equal(hit.matches[1].offset, 'first line\nThe Needle Is Here and '.length);
+    assert.deepEqual(Object.keys(hit.matches[0]).sort(), ['match', 'offset']);
 
-    // `line` is the number `read` takes as `offset`: ask for that line and the hit is on it, at the
-    // column the answer gave.
+    // The offset cuts the document at the hit: `get` hands over the text, and the slice there is
+    // the match.
+    const full = (await caller.call('notes.get', { id })).value as { text: string };
     for (const match of hit.matches) {
-      const line = String(
-        (await caller.call('notes.read', { id, offset: match.line, limit: 1 })).value,
-      );
-      assert.ok(line.includes(match.match), `line ${match.line} holds ${match.match}`);
-      assert.equal(line.slice(match.col - 1, match.col - 1 + match.match.length), match.match);
+      assert.equal(full.text.slice(match.offset, match.offset + match.match.length), match.match);
     }
 
     // Title and tag are not searched; a miss is an empty answer, not an error.
     assert.equal(
-      ((await caller.call('notes.search', { query: 'places' })).value as Result).totalDocs,
+      ((await caller.call('notes.search', { query: 'places' })).value as Result).docs,
       0,
     );
     await caller.call('notes.add', { title: 'tagged', text: 'nothing here', tag: 'query' });
-    assert.equal(
-      ((await caller.call('notes.search', { query: 'query' })).value as Result).totalDocs,
-      0,
-    );
+    assert.equal(((await caller.call('notes.search', { query: 'query' })).value as Result).docs, 0);
   });
 });
 
-test('notes says how much it cut off: three places a document, twenty documents', async () => {
+test('notes says how much it cut off: three places a document, every document', async () => {
   await withCaller(async (caller) => {
     await caller.call('notes.add', { title: 'many', text: 'hit hit hit hit hit' });
     const id = await idOf(caller, 'many');
@@ -468,41 +564,37 @@ test('notes says how much it cut off: three places a document, twenty documents'
     assert.equal(one.hits[0].matches.length, 3);
     assert.equal(one.hits[0].id, id);
 
-    // Twenty-five documents with a hit: the twenty newest come back, and `more` says the rest is
-    // there instead of it disappearing.
+    // Twenty-five documents with a hit: all twenty-five come back, newest first. There is no cap on
+    // documents — the places are what is cut — and the answer says so with one number.
     for (let i = 0; i < 25; i += 1)
       await caller.call('notes.add', { title: `doc ${i}`, text: 'needle' });
     const many = (await caller.call('notes.search', { query: 'needle' })).value as Result;
-    assert.equal(many.docs, 20);
-    assert.equal(many.totalDocs, 25);
-    assert.equal(many.more, true);
+    assert.equal(many.docs, 25);
+    assert.equal(many.hits.length, 25);
     assert.deepEqual(
       many.hits.map((entry) => entry.title),
-      Array.from({ length: 20 }, (_, index) => `doc ${24 - index}`),
+      Array.from({ length: 25 }, (_, index) => `doc ${24 - index}`),
     );
 
     // An empty query is not a search: every document in scope is a summary, with no matches.
     const everything = (await caller.call('notes.search', { query: '' })).value as Result;
     assert.equal(everything.docs, 26);
-    assert.equal(everything.more, false);
     for (const entry of everything.hits) {
       assert.deepEqual(entry.matches, []);
       assert.equal(entry.matchCount, 0);
       assert.equal('text' in entry, false);
     }
 
-    // Context is cut at forty characters, and it never wraps a line: the space next to the match
-    // is kept (it is what separates the words), the cut edge is not padded.
+    // A hit is a place, not a quotation: the offset counts from the start of the document, across
+    // lines, and the match is the whole of what the pattern matched.
     await caller.call('notes.add', {
       title: 'long',
       text: `${'a'.repeat(60)} needle ${'b'.repeat(60)}\nafter`,
     });
     const long = (await caller.call('notes.search', { query: 'needle' })).value as Result;
-    const context = long.hits[0].matches[0];
-    assert.equal(context.before, `${'a'.repeat(39)} `);
-    assert.equal(context.after, ` ${'b'.repeat(39)}`);
-    assert.equal(context.line, 1);
-    assert.equal(context.col, 62);
+    const place = long.hits[0].matches[0];
+    assert.equal(place.offset, `${'a'.repeat(60)} `.length);
+    assert.equal(place.match, 'needle');
   });
 });
 
@@ -562,12 +654,11 @@ test('notes tags are labels: exact match, one per document, counted from the doc
 
     // A search scopes by tag the way list does — exactly.
     assert.equal(
-      ((await caller.call('notes.search', { query: 'd', tag: 'work/2026' })).value as Result)
-        .totalDocs,
+      ((await caller.call('notes.search', { query: 'd', tag: 'work/2026' })).value as Result).docs,
       1,
     );
     assert.equal(
-      ((await caller.call('notes.search', { query: 'd', tag: 'work' })).value as Result).totalDocs,
+      ((await caller.call('notes.search', { query: 'd', tag: 'work' })).value as Result).docs,
       0,
     );
 
@@ -686,45 +777,93 @@ test('the served copy is the page in src', (t) => {
   );
 });
 
-// The query a search takes is literal text, not a pattern: `hits` walks the case-folded text with
-// `indexOf`. That is not a gap in the RE2 work — it is the contract this capability has (a search
-// box sends text, and a note holding `(a+)+$` has to be findable by typing it).
-test('search matches its query as literal text, never as a regular expression', async () => {
+// The query a search takes is an RE2 regular expression: `hits` runs it with `re2js`, so a pattern
+// is a pattern (`a.b` is any character), and one RE2 cannot compile is refused with RE2's reason
+// rather than searched as text. Being linear-time is the point of RE2 here: `(a+)+$` against 200 000
+// characters of `a` is one pass, not a hang.
+test('search matches its query as an RE2 regular expression', async () => {
   await withCaller(async (caller) => {
     await caller.call('notes.add', {
       title: 'regexish',
       text: 'literal (a+)+$ here\nand a.b there',
     });
-
-    // Punctuation is the text it looks like: no compile step, so nothing to refuse.
-    const parens = (await caller.call('notes.search', { query: '(a+)+$' })).value as Result;
-    assert.equal(parens.totalDocs, 1);
-    assert.equal(parens.hits[0].matchCount, 1);
-    assert.equal(parens.hits[0].matches[0].match, '(a+)+$');
-    assert.equal(parens.hits[0].matches[0].line, 1);
-
-    // `.` is a full stop, not "any character": `a.b` finds the document that spells it out and not
-    // the one holding `axb`.
     await caller.call('notes.add', { title: 'dots', text: 'axb' });
+
+    // `.` is any character: `a.b` finds the document that spells it out and the one holding `axb`.
     const dot = (await caller.call('notes.search', { query: 'a.b' })).value as Result;
+    assert.deepEqual(dot.hits.map((hit) => hit.title).sort(), ['dots', 'regexish']);
+
+    // A character class and an alternation are patterns, and `match` is the document's own text,
+    // not the pattern that found it.
+    const cls = (await caller.call('notes.search', { query: 'a[x.]b' })).value as Result;
+    assert.deepEqual(cls.hits.map((hit) => hit.title).sort(), ['dots', 'regexish']);
+    const alt = (await caller.call('notes.search', { query: 'literal|axb' })).value as Result;
+    assert.deepEqual(alt.hits.map((hit) => hit.title).sort(), ['dots', 'regexish']);
+    const hit = alt.hits.find((entry) => entry.title === 'regexish')!;
+    assert.equal(hit.matches[0].match, 'literal');
+
+    // The search is case-insensitive, and `^`/`$` sit at line boundaries.
+    await caller.call('notes.add', {
+      title: 'lines',
+      text: 'first line\nThe Needle Is Here\nthird line',
+    });
+    const anchored = (await caller.call('notes.search', { query: '^the needle' })).value as Result;
     assert.deepEqual(
-      dot.hits.map((hit) => hit.title),
-      ['regexish'],
+      anchored.hits.map((entry) => entry.title),
+      ['lines'],
+    );
+    assert.equal(anchored.hits[0].matches[0].offset, 'first line\n'.length);
+    const tail = (await caller.call('notes.search', { query: 'line$' })).value as Result;
+    assert.equal(tail.hits[0].matchCount, 2);
+
+    // A pattern that can match nothing is not a hit at every position: only a match that consumed
+    // text is a place.
+    const empty = (await caller.call('notes.search', { query: 'a*' })).value as Result;
+    for (const entry of empty.hits) assert.ok(entry.matches.every((m) => m.match.length > 0));
+    const star = (await caller.call('notes.search', { query: 'q*' })).value as Result;
+    assert.equal(star.docs, 0);
+
+    // Case-insensitivity is a flag the pattern can turn off inline, the way RE2 allows.
+    const sensitive = (await caller.call('notes.search', { query: '(?-i)Needle' })).value as Result;
+    assert.deepEqual(
+      sensitive.hits.map((entry) => entry.title),
+      ['lines'],
     );
 
-    // A query shaped like a catastrophic pattern is still a literal, and one linear pass answers it
-    // over 200 000 characters of a most-matching text.
+    // A pattern RE2 cannot compile is refused with what RE2 said, not run as text: a lone bracket
+    // is an unbalanced group, and a lookaround is a construct RE2 does not support.
+    const unbalanced = await caller.call('notes.search', { query: '(' });
+    assert.equal(unbalanced.ok, false);
+    assert.match(
+      unbalanced.error ?? '',
+      /query is not a valid regular expression: .*missing closing/,
+    );
+    const lookahead = await caller.call('notes.search', { query: '(?=x)' });
+    assert.equal(lookahead.ok, false);
+    assert.match(lookahead.error ?? '', /query is not a valid regular expression: /);
+
+    // Punctuation that has no regex meaning is still itself: `C++` is a repetition error, `C\+\+`
+    // is the text, and `RE2JS.quote` is how a caller writes a literal.
+    await caller.call('notes.add', { title: 'pluses', text: 'C++ and (a+)+$' });
+    const quoted = (await caller.call('notes.search', { query: 'C\\+\\+' })).value as Result;
+    assert.deepEqual(
+      quoted.hits.map((entry) => entry.title),
+      ['pluses'],
+    );
+    const bad = await caller.call('notes.search', { query: 'C++' });
+    assert.equal(bad.ok, false);
+    assert.match(bad.error ?? '', /query is not a valid regular expression: .*nested repetition/);
+
+    // A query shaped like a catastrophic pattern is one linear pass over 200 000 characters: no
+    // backtracking, so a pattern that would spin a JS RegExp answers (or finds nothing) at once.
     await caller.call('notes.add', { title: 'long run', text: 'a'.repeat(200_000) });
     const started = process.hrtime.bigint();
-    const none = (await caller.call('notes.search', { query: '((a+)+)+$' })).value as Result;
+    const none = (await caller.call('notes.search', { query: '((a+)+)+b' })).value as Result;
     const ms = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.equal(none.totalDocs, 0);
+    assert.equal(none.docs, 0);
     assert.ok(ms < 2000, `search took ${ms}ms over 200 000 characters`);
-
-    // Nothing is refused as "invalid": an unbalanced bracket is a string to look for, and the note
-    // that spells one out is the answer.
-    const unbalanced = (await caller.call('notes.search', { query: '(' })).value as Result;
-    assert.equal(unbalanced.totalDocs, 1);
-    assert.equal(unbalanced.hits[0].title, 'regexish');
+    const whole = (await caller.call('notes.search', { query: '((a+)+)+$' })).value as Result;
+    assert.equal(whole.docs, 1);
+    assert.equal(whole.hits[0].title, 'long run');
   });
 });

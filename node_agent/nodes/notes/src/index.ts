@@ -5,11 +5,11 @@
 //
 // Eleven capabilities, all about those documents:
 //
-//   read {id, offset?, limit?}      the document's text, in line chunks (the marker shell.read
-//                                   leaves when it stops early is the marker this one leaves)
+//   read {id, offset?, limit?}      the document's text from a character offset (0-based), at most
+//                                   `limit` characters, with a marker saying where it stopped
 //   list {tag?}                     one summary per document (no body), newest first
 //   get {id}                        one document's entry, body included — the way to the text
-//   search {query, tag?}            where a substring appears: line, column and the text around it
+//   search {query, tag?}            where a regular expression appears: character offset and the text
 //   tags                            every tag in use, with how many documents carry it
 //   add {title, text?, tag?}        a new document
 //   rewrite {id, title?, text?, tag?, expectedRevision?}
@@ -21,8 +21,8 @@
 // list and search hand back **summaries and places, never bodies**: a body is what `get` is for,
 // and what `read` chunks. That is deliberate — a summary costs a few dozen bytes, so a model can
 // look at the whole store and then ask for the one document it wants, while a search answer says
-// *where* each hit is (line and column, the same line number `read` takes as `offset`) instead of
-// shipping the text again.
+// *where* each hit is (its character offset, and the text it matched) instead of shipping the text
+// again.
 //
 // Nothing outside knows how it is stored, and the node does not know who is asking — the model may
 // be writing your shopping list through run_on_node, the notes page may be doing it through /call.
@@ -44,6 +44,10 @@
 // without `expectedRevision` stay unconditional, which is what a model doing what it was told wants.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+// RE2 semantics in plain JavaScript: every compile and match below is linear in the input, so a
+// pattern a model or a user pasted (`(a+)+$`) cannot spin the node on a long line the way `RegExp`
+// would.
+import { RE2JS } from 're2js';
 import {
   Node,
   loadResource,
@@ -60,7 +64,7 @@ import {
 export type Memo = { id: number; title: string; text: string; tag: string; at: string };
 
 /** A document without its body: what `list` and `search` hand back. `bytes` is the body's UTF-8
- *  length — the same unit as the size bound below — and `lines` how many lines a read walks.
+ *  length — the same unit as the size bound below — and `lines` how many lines the document has.
  *  `revision` is how many times the document has been written: a page keeps it beside the copy it
  *  is showing, and the event announcing every write carries it too, so "has this document moved
  *  on since I read it" is a number the reader can compare instead of a guess. */
@@ -79,17 +83,18 @@ export type Summary = {
  *  it" — which is the difference between a conflict being reported and a change being overwritten. */
 export type Entry = Memo & { revision: number };
 
-/** One place a query appears: 1-based `line` (the same number `read` takes as `offset`) and 1-based
- *  character `col`, with the document's own text around it — `match` is the original, not the
- *  case-folded copy that was searched. */
-export type Match = { line: number; col: number; before: string; match: string; after: string };
+/** One place a query appears: 0-based character `offset` from the start of the document — the same
+ *  unit `slice(offset, offset + match.length)` takes, so a caller can cut the text at the hit — and
+ *  `match`, the text the pattern matched, in the document's own case. */
+export type Match = { offset: number; match: string };
 
 /** One document a query appears in: its summary, how many matches it holds, and the first few. */
 export type Hit = Summary & { matchCount: number; matches: Match[] };
 
-/** The answer to `search`. `totalDocs` against `docs` is how truncation is said out loud: when more
- *  documents matched than fit, `more` is true rather than the rest being dropped in silence. */
-export type Result = { docs: number; totalDocs: number; more: boolean; hits: Hit[] };
+/** The answer to `search`: `docs` (the number of documents that matched) and one entry per one of
+ *  them, newest first. There is no cap on documents — the store is small enough that a cap would
+ *  only hide which documents hold the answer — so `docs` is always `hits.length`. */
+export type Result = { docs: number; hits: Hit[] };
 
 /** One tag in use, and how many documents carry it. */
 export type TagCount = { tag: string; count: number };
@@ -99,13 +104,10 @@ export type TagCount = { tag: string; count: number };
  *  "limit" would be the only thing between the model and a megabyte of its own text. */
 const MAX_DOC_BYTES = 256 * 1024;
 
-/** How much of a search answer there is: at most this many places per document, and at most this
- *  many documents. Both limits are visible in the answer (`matchCount`, `totalDocs`/`more`). */
+/** How much of a search answer there is: at most this many places per document, of which the
+ *  total is `matchCount`. Every document that matched comes back — the store is small enough that a
+ *  cap would only hide which documents hold the answer — so the places are what is cut. */
 const MATCHES_PER_DOC = 3;
-const DOCS_PER_SEARCH = 20;
-
-/** Characters of the line kept on each side of a match. */
-const CONTEXT = 40;
 
 /** The capability names in declaration order — the order the directory prints them in. `caps`, the
  *  error a mistyped capability gets, and the test that pins `caps` against `schemas` all read this
@@ -218,8 +220,18 @@ export class Args {
     return value;
   }
 
-  /** An optional whole number: `offset`/`limit`, where anything else means "not given" rather than
-   *  a bad argument — a chunk request with a nonsense limit should still read the document. */
+  /** `expectedRevision` on every write that can carry one: a whole number, zero or more, and nothing
+   *  else — a revision the wire made up is refused rather than silently ignored. */
+  private static expected(cap: string, value: unknown): number | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0)
+      Args.wrong(cap, 'expectedRevision wants a whole number, zero or more');
+
+    return value;
+  }
+
+  /** An optional whole number: `offset`/`limit` in characters, where anything else means "not given"
+   *  rather than a bad argument — a read with a nonsense limit should still read the document. */
   private static count(value: unknown): number | undefined {
     return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
   }
@@ -267,10 +279,11 @@ export class Args {
   }
 
   static search(args: ToolArgs): Args.Search {
-    return {
-      query: Args.string('search', args.query, 'query', false),
-      tag: Args.givenTag('search', args.tag),
-    };
+    // The query is a pattern and is compiled as it was sent: trimming it would change what
+    // `"beta "` or `"^ foo"` matches. A missing query is refused like any other required argument.
+    const query = Args.raw('search', args.query, 'query');
+
+    return { query, tag: Args.givenTag('search', args.tag) };
   }
 
   static add(args: ToolArgs): Args.Add {
@@ -293,12 +306,9 @@ export class Args {
     }
     if (args.text !== undefined) parsed.text = Args.string('rewrite', args.text, 'text');
     if (args.tag !== undefined) parsed.tag = Args.tag('rewrite', args.tag);
-    if (args.expectedRevision !== undefined) {
-      const expected = args.expectedRevision;
-      if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0)
-        Args.wrong('rewrite', 'expectedRevision wants a whole number, zero or more');
-      parsed.expectedRevision = expected;
-    }
+    if (parsed.title === undefined && parsed.text === undefined && parsed.tag === undefined)
+      Args.wrong('rewrite', 'rewrite wants a title, text or tag to change');
+    parsed.expectedRevision = Args.expected('rewrite', args.expectedRevision);
 
     return parsed;
   }
@@ -313,6 +323,7 @@ export class Args {
       old,
       new: args.new === undefined ? undefined : Args.raw('edit', args.new, 'new'),
       replaceAll: args.replaceAll === true,
+      expectedRevision: Args.expected('edit', args.expectedRevision),
     };
   }
 
@@ -321,7 +332,7 @@ export class Args {
     const text = Args.raw('append', args.text, 'text');
     if (text === '') Args.wrong('append', 'append wants the text to add');
 
-    return { id, text };
+    return { id, text, expectedRevision: Args.expected('append', args.expectedRevision) };
   }
 
   static delete(args: ToolArgs): Args.Delete {
@@ -344,8 +355,14 @@ export namespace Args {
     tag?: string;
     expectedRevision?: number;
   };
-  export type Edit = { id: number; old: string; new?: string; replaceAll: boolean };
-  export type Append = { id: number; text: string };
+  export type Edit = {
+    id: number;
+    old: string;
+    new?: string;
+    replaceAll: boolean;
+    expectedRevision?: number;
+  };
+  export type Append = { id: number; text: string; expectedRevision?: number };
   export type Delete = { id: number };
 }
 
@@ -355,55 +372,29 @@ function sizeOf(body: string): number {
   return Buffer.byteLength(body, 'utf8');
 }
 
-/** How many lines a read walks. An empty document has none (not one empty line), and a body ending
- *  in a newline has one more: the same arithmetic `chunk` uses, so `lines` and `read` agree. */
+/** How many lines a document has. An empty document has none (not one empty line), and a body ending
+ *  in a newline has one more. */
 function linesOf(body: string): number {
   return body === '' ? 0 : body.split('\n').length;
 }
 
-/** One hit's place in a document: 1-based line and character column, with the document's own text
- *  around it. `line` is the number `read` takes as `offset`, so a hit can be read back:
- *  `read {id, offset: line, limit: 5}` starts at the line the hit is on. The search was
- *  case-insensitive, but `match` is the document's text, not the case-folded copy. */
-function place(body: string, at: number, length: number): Match {
-  const start = body.lastIndexOf('\n', at - 1) + 1;
-  const end = body.indexOf('\n', at);
-  const lineEnd = end === -1 ? body.length : end;
-
-  return {
-    line: body.slice(0, at).split('\n').length,
-    col: at - start + 1,
-    before: squeeze(body.slice(Math.max(start, at - CONTEXT), at), 'start'),
-    match: body.slice(at, at + length),
-    after: squeeze(body.slice(at + length, Math.min(lineEnd, at + length + CONTEXT)), 'end'),
-  };
-}
-
-/** Context on one line: runs of whitespace become one space, and the edge that CONTEXT cut loses
- *  the space it was cut in, while the edge that touches the match keeps it (`The ` + match). */
-function squeeze(part: string, cut: 'start' | 'end'): string {
-  const one = part.replace(/\s+/g, ' ');
-
-  return cut === 'start' ? one.replace(/^ /, '') : one.replace(/ $/, '');
-}
-
-/** Lines `offset` … `offset + limit` of a document, cut with the same marker shell.read leaves, so
- *  a chunk of a document reads exactly like a chunk of a file and a model's habit carries over. */
+/** `limit` characters of a document from the 0-based character `offset` — the same offset and the
+ *  same unit `search` reports, so a hit can be read back with `read {id, offset: match.offset}`.
+ *  A text cut short says where it stopped; the last chunk says nothing extra. */
 function chunk(body: string, offset?: number, limit?: number): string {
   if (offset === undefined && limit === undefined) return body;
 
-  const lines = body.split('\n');
-  const start = Math.max((offset ?? 1) - 1, 0);
-  const end = limit === undefined ? lines.length : start + limit;
-  const part = lines.slice(start, end).join('\n');
-  if (end < lines.length)
-    return `${part}\n… (${lines.length} lines in all; this stops at line ${end})`;
+  const start = Math.max(offset ?? 0, 0);
+  const end = limit === undefined ? body.length : start + Math.max(limit, 0);
+  const part = body.slice(start, end);
+  if (end < body.length)
+    return `${part}\n… (${body.length} characters in all; this stops at character ${end})`;
 
   return part;
 }
 
 /** The one size this node enforces, on every path that writes text: a document has to fit in a
- *  read. Without it the chunked `read` above would be the only thing between a model and a
+ *  read. Without it the bounded `read` above would be the only thing between a model and a
  *  document it cannot afford to look at. */
 function checked(body: string): string {
   const bytes = sizeOf(body);
@@ -563,7 +554,8 @@ class NotesService {
     return { ...memo, revision: this.revisionOf(memo.id) };
   }
 
-  /** The text of one document, in line chunks — the file half of `get`, which is the entry half. */
+  /** The text of one document from a character offset, at most `limit` characters — the file half of
+   *  `get`, which is the entry half. */
   read(args: Args.Read): string {
     return chunk(this.find(args.id).text, args.offset, args.limit);
   }
@@ -608,6 +600,7 @@ class NotesService {
    *  model learned there (no such text / not unique) are the complaints it gets here. */
   async edit(args: Args.Edit): Promise<string> {
     const memo = this.find(args.id);
+    this.expect(args.expectedRevision, memo.id);
     const old = args.old;
     const replacement = args.new ?? '';
     const hits = memo.text.split(old).length - 1;
@@ -632,6 +625,7 @@ class NotesService {
    *  gets one first, so appending twice can never glue two entries into the same line. */
   async append(args: Args.Append): Promise<string> {
     const memo = this.find(args.id);
+    this.expect(args.expectedRevision, memo.id);
     const line = args.text;
 
     const separator = memo.text === '' || memo.text.endsWith('\n') ? '' : '\n';
@@ -837,52 +831,75 @@ class NotesService {
   }
 
   /** Where a query appears: one entry per document that has it, with the places. `tag` narrows it
-   *  the way `list` does (exactly that label), and title and text are searched — not the tag.
+   *  the way `list` does (exactly that label), and the text is what is searched — not the title,
+   *  not the tag.
    *
    *  An empty query is "everything" — which is what the search box sends while it is empty — and
    *  every document in scope comes back as its own summary with no matches: there is nothing to
-   *  truncate. The search itself is case-insensitive; what comes back is the document's own text. */
+   *  truncate. The query is an [RE2](https://github.com/google/re2)-syntax regular expression
+   *  (`re2js`), matched case-insensitively with `^`/`$` at line boundaries — a pattern, not a
+   *  literal string (`a.b` is any character between `a` and `b`), and a pattern RE2 cannot compile
+   *  (an unbalanced group, a backreference, lookaround) is refused, with RE2's own reason, rather
+   *  than searched as text. The pattern is compiled exactly as it was sent: not trimmed, so
+   *  `"beta "` is a match on `beta` and a space. What comes back is the document's own text. */
   search(args: Args.Search): Result {
     const scope = args.tag;
     const scoped = this.all().filter((memo) => scope === undefined || memo.tag === scope);
-    const query = args.query.toLowerCase();
 
-    if (query === '') {
+    if (args.query === '') {
       const hits: Hit[] = scoped.map((memo) => ({
         ...this.summary(memo),
         matchCount: 0,
         matches: [],
       }));
-      return { docs: hits.length, totalDocs: hits.length, more: false, hits };
+      return { docs: hits.length, hits };
     }
 
-    const found = scoped.map((memo) => this.hits(memo, query)).filter((hit) => hit.matchCount > 0);
-    const hits = found.slice(0, DOCS_PER_SEARCH);
+    let pattern: RE2JS;
+    try {
+      pattern = RE2JS.compile(args.query, RE2JS.CASE_INSENSITIVE | RE2JS.MULTILINE);
+    } catch (e) {
+      // re2js names the piece it stopped on — an unbalanced group, or a construct RE2 cannot run —
+      // and that name is what whoever wrote the pattern needs to fix it.
+      throw new Error(
+        `query is not a valid regular expression: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
 
-    return { docs: hits.length, totalDocs: found.length, more: found.length > hits.length, hits };
+    const hits = scoped.map((memo) => this.hits(memo, pattern)).filter((hit) => hit.matchCount > 0);
+
+    return { docs: hits.length, hits };
   }
 
-  /** Every place one query appears in one document, of which MATCHES_PER_DOC are kept — the total
-   *  in `matchCount`, so a cut-off answer still says how many there were. */
-  private hits(memo: Memo, query: string): Hit {
-    const haystack = memo.text.toLowerCase();
+  /** Every place one pattern appears in one document, of which MATCHES_PER_DOC are kept — the total
+   *  in `matchCount`, so a cut-off answer still says how many there were. A match that consumed
+   *  nothing (`a*` over text with no `a`, `^`) is not a place: it would put a hit at every position
+   *  in the document and say nothing about where the pattern is. */
+  private hits(memo: Memo, pattern: RE2JS): Hit {
+    const matcher = pattern.matcher(memo.text);
     const matches: Match[] = [];
     let count = 0;
     let from = 0;
-    for (;;) {
-      const at = haystack.indexOf(query, from);
-      if (at === -1) break;
-      count += 1;
-      if (matches.length < MATCHES_PER_DOC) matches.push(place(memo.text, at, query.length));
-      from = at + query.length;
+    while (from <= memo.text.length && matcher.find(from)) {
+      const at = matcher.start();
+      const end = matcher.end();
+      if (end > at) {
+        count += 1;
+        if (matches.length < MATCHES_PER_DOC)
+          matches.push({ offset: at, match: memo.text.slice(at, end) });
+      }
+      // The step String.prototype.matchAll takes: past a match that consumed something, and one
+      // character past an empty one, so the walk always moves on.
+      from = end > at ? end : at + 1;
     }
 
     return { ...this.summary(memo), matchCount: count, matches };
   }
 
-  /** Every tag in use, alphabetical, with how many documents carry it. Nothing is stored for a tag:
-   *  it exists because a document has it, and `''` (no tag) is always there. The counts are exact —
-   *  one document has one tag, and a tag is a label, not a path, so nothing counts into anything. */
+  /** Every tag in use, alphabetical, with how many documents carry it — `''` (no tag) included when
+   *  there are untagged documents. Nothing is stored for a tag: it exists because a document has
+   *  it. The counts are exact — one document has one tag, and a tag is a label, not a path, so
+   *  nothing counts into anything. */
   tags(): TagCount[] {
     const counts = new Map<string, number>();
     for (const memo of this.all()) counts.set(memo.tag, (counts.get(memo.tag) ?? 0) + 1);
