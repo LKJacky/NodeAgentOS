@@ -44,8 +44,31 @@ test('every word the page shows has a sentence in both languages', () => {
   const marked = [...HTML.matchAll(/data-text-(?:placeholder-|label-|title-)?key="([^"]+)"/g)].map(
     (one) => String(one[1]),
   );
-  const built = [...HTML.matchAll(/\bt\('([^']+)'/g)].map((one) => String(one[1]));
-  assert.ok(marked.length >= 20, 'the page marks the words it shows');
+  // The sentences the page shows: the shell's markers, and every t() the React app calls (the form'
+  // fields and the state words are built from a name, so their keys are listed here too).
+  const app = ['src/ui/App.tsx', 'src/ui/Settings.tsx', 'src/ui/Transcript.tsx']
+    .map((file) => readFileSync(new URL(file, ROOT), 'utf8'))
+    .join('\n');
+  // `t('settings.' + name)` is a prefix, not a key: the keys it builds are listed below.
+  const built = [...app.matchAll(/\bt\('([^']+)'/g)]
+    .map((one) => String(one[1]))
+    .filter((key) => !key.endsWith('.'));
+  for (const field of [
+    'maxAgents',
+    'maxInputLengthPerTurn',
+    'compressionThreshold',
+    'compressionTokens',
+    'cacheSize',
+    'cachePageSize',
+    'max_steps',
+    'allowSpawn',
+    'allowAskUser',
+  ]) {
+    built.push(`settings.${field}`, `settings.${field}Hint`);
+  }
+  for (const state of ['idle', 'generating', 'tool', 'stopping']) built.push(`state.${state}`);
+  assert.ok(marked.length > 0, 'the shell marks the words it draws before the app runs');
+  assert.ok(marked.includes('title'), 'the page title is one of them');
   assert.ok(built.length >= 20, 'the sentences it builds at run time go through t(…)');
 
   for (const key of [...marked, ...built]) {
@@ -168,37 +191,51 @@ test('the manifest names the node, every capability and every argument, in both 
   assert.equal(labelText(labels.args?.settings?.maxAgents, 'en'), 'Sub-agents at once');
   assert.equal(labelText(labels.args?.settings?.maxAgents, 'zh-CN'), '同时运行的子智能体');
 });
-
 test('the settings panel is drawn in the language asked for', () => {
+  // The panel is React now: its sentences are read from the resource at run time, so what is drawn
+  // before the bundle runs is the page's language and the resource it will read. What is checked
+  // here is that both travel, and that the panel reads the words it shows.
   const english = drawn('en');
-  assert.match(english, /data-text-key="settings.title">Settings</);
-  assert.match(english, /data-text-key="settings.compressionThreshold"/);
-  assert.match(english, /data-text-key="settings.cacheSize">Cached texts kept</);
-  assert.match(english, /data-text-key="settings.allowSpawn">/);
-  assert.match(english, /data-text-key="settings.allowAskUser">/);
-  assert.equal(english.includes('settings.systemPrompt'), false, 'the instruction line is gone');
-  assert.match(english, /data-text-key="settings.maxAgents">Sub-agents at once</);
-  assert.match(english, /data-text-key="settings.save">/);
-  assert.match(english, /data-text-label-key="settings.open"/);
-  assert.match(english, /aria-label="Agent settings"/);
-
   const chinese = drawn('zh-CN');
+  assert.match(english, /<html lang="en"/);
   assert.match(chinese, /<html lang="zh-CN"/, 'the language asked for is the language drawn');
-  assert.match(chinese, /data-text-key="settings.title">设置</);
-  assert.match(chinese, /data-text-key="settings.compressionThreshold"/);
-  assert.match(chinese, /data-text-key="settings.cacheSize">缓存保留的文本数</);
-  assert.match(chinese, /data-text-key="settings.allowSpawn">/);
-  assert.match(chinese, /data-text-key="settings.allowAskUser">/);
-  assert.equal(chinese.includes('settings.systemPrompt'), false, 'the instruction line is gone');
-  assert.match(chinese, /data-text-key="settings.maxAgents">同时运行的子智能体</);
-  assert.match(chinese, /aria-label="智能体设置"/);
 
-  // Both languages travel in the page, so a change of language needs no reload.
-  const embedded = /<script type="application\/json" data-i18n-resource>(.*?)<\/script>/.exec(
-    english,
+  for (const [page, language] of [
+    [english, 'en'],
+    [chinese, 'zh-CN'],
+  ] as const) {
+    const embedded = /<script type="application\/json" data-i18n-resource>(.*?)<\/script>/.exec(
+      page,
+    );
+    assert.ok(embedded !== null, 'the page carries its resource');
+    const carried = JSON.parse(embedded[1] ?? '') as Record<string, Record<string, string>>;
+    const words = carried[language] ?? {};
+    for (const key of [
+      'settings.title',
+      'settings.hint',
+      'settings.maxAgents',
+      'settings.compressionThreshold',
+      'settings.cacheSize',
+      'settings.allowSpawn',
+      'settings.allowAskUser',
+      'settings.save',
+      'settings.close',
+      'settings.open',
+    ]) {
+      assert.equal(typeof words[key], 'string', `${key} is carried in ${language}`);
+      assert.notEqual(words[key]?.trim(), '', `${key} is not blank in ${language}`);
+    }
+  }
+
+  const settingsSource = readFileSync(new URL('src/ui/Settings.tsx', ROOT), 'utf8');
+  for (const key of ['settings.title', 'settings.save', 'settings.reset', 'settings.close']) {
+    assert.ok(settingsSource.includes(key), `the panel reads ${key}`);
+  }
+  assert.equal(
+    settingsSource.includes('settings.systemPrompt'),
+    false,
+    'the instruction line is gone',
   );
-  assert.ok(embedded !== null, 'the page carries its resource');
-  const carried = JSON.parse(embedded[1] ?? '') as Record<string, Record<string, string>>;
-  assert.equal(carried.en?.['settings.save'], 'Save');
-  assert.equal(carried['zh-CN']?.['settings.save'], '保存');
+  const appSource = readFileSync(new URL('src/ui/App.tsx', ROOT), 'utf8');
+  assert.ok(appSource.includes("'settings.open'"), 'the gear button is named in the reader words');
 });

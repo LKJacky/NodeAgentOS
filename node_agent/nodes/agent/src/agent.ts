@@ -53,6 +53,22 @@ export function readAsset(name: string): string {
   return readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
 }
 
+/** Read one file of the page's build. The build writes `dist/`, and a checkout that runs the sources
+ *  has no copy beside them: try the package's own `dist/` first, then this module's folder. */
+function readBundle(name: string): string {
+  for (const url of [
+    new URL(`../dist/${name}`, import.meta.url),
+    new URL(`./${name}`, import.meta.url),
+  ]) {
+    try {
+      return readFileSync(url, 'utf8');
+    } catch {
+      // the next place the build could be
+    }
+  }
+  throw new Error(`the page build has no ${name}: run npm run build`);
+}
+
 /** What the page gets when markdown-it is not installed: the same surface the page actually uses
  *  (`window.markdownit(...).use(plugin)` then `.render(text)`), rendering escaped plain text instead
  *  of Markdown. `use` is a no-op that hands the renderer back, the way markdown-it's own does. It is
@@ -71,6 +87,13 @@ box.innerHTML.replace(/\\n/g,'<br>');}};return renderer;};`;
  *  global when inlined in a `<script>`, so try the minified one first and take the readable one next.
  *  `index.cjs.js` is not a candidate: it is a CommonJS module and would throw on `module` in the page. */
 function markdownRenderer(): string {
+  // The build copies the bundle into `dist/` beside this module: a node whose reads are sandboxed to
+  // its own package can still inline the real renderer, whatever the install layout.
+  try {
+    return readFileSync(new URL('./markdown-it.js', import.meta.url), 'utf8');
+  } catch {
+    // A checkout running from source has no copy beside it; resolve the package below.
+  }
   const require = createRequire(import.meta.url);
   for (const at of ['markdown-it/dist/markdown-it.min.js', 'markdown-it/dist/markdown-it.js']) {
     try {
@@ -83,6 +106,13 @@ function markdownRenderer(): string {
   // it renders escaped text. Never the package's CommonJS entry — that throws on `module` in a page.
   return PLAIN_TEXT_RENDERER;
 }
+
+/** The files of the page's React build, and the type each is served with. Nothing else is readable
+ *  through `asset`: a path not in this table is a 404 for that asset, not a file read. */
+const ASSET_TYPES: Readonly<Record<string, string>> = {
+  'ui.js': 'text/javascript; charset=utf-8',
+  'ui.css': 'text/css; charset=utf-8',
+};
 
 let pageCache: string | null = null;
 
@@ -352,13 +382,11 @@ export class AgentNode extends Node {
         }
         const running = this.family.started(target);
         if (action === 'update') {
-          const answer = running !== undefined
-            ? await running.handleSettings(args)
-            : await writeSettings(this.ctx, prefix, args);
-          console.log(
-            `agent: settings updated for ${target || '(main)'}`,
-            JSON.stringify(args),
-          );
+          const answer =
+            running !== undefined
+              ? await running.handleSettings(args)
+              : await writeSettings(this.ctx, prefix, args);
+          console.log(`agent: settings updated for ${target || '(main)'}`, JSON.stringify(args));
           return answer;
         }
         return await settingsAnswer(this.ctx, prefix);
@@ -385,6 +413,15 @@ export class AgentNode extends Node {
         return await family.destroyAgent(name);
       },
       [PANEL]: async (args: ToolArgs) => page(this.family.main.identity.topic, args),
+      // The page's own bundle. The shell serves a panel's assets through this capability, so the
+      // React build has to be one of them: the names are the ones the build writes and nothing else
+      // is readable through here.
+      asset: (args: ToolArgs) => {
+        const path = typeof args.path === 'string' ? args.path : '';
+        const type = ASSET_TYPES[path];
+        if (type === undefined) return null;
+        return { content: readBundle(path), type, cache: 'no-cache' };
+      },
     };
   }
 

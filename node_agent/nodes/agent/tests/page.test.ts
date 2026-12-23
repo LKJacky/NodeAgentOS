@@ -1,32 +1,62 @@
-// The page and the manifest: the node fills its own name in, every script block parses, the
-// capabilities the page calls are the ones this package declares, and `ui` hands the page out.
+// The page and the manifest: the shell document the node hands out, the React bundle it names, the
+// capabilities the app calls, and the `asset` capability that serves the bundle. Since the page is a
+// React app, what is asserted here is the shell and the build; the app's own logic lives in
+// `src/ui/model.ts` and is tested in `ui-model.test.ts`.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { loadNodePackage, manifestFromPackage } from '@node-agent/sdk';
-import { CAPABILITIES, page } from '../src/agent.ts';
+import { AgentNode, CAPABILITIES, page } from '../src/agent.ts';
 import { ScriptedProvider } from './scripted_model.ts';
 import { FakeNet, startAgent } from './harness.ts';
 
 const ROOT = new URL('..', import.meta.url);
 const SOURCE = readFileSync(new URL('src/ui.html', ROOT), 'utf8');
+const APP = [
+  readFileSync(new URL('src/ui/App.tsx', ROOT), 'utf8'),
+  readFileSync(new URL('src/ui/Settings.tsx', ROOT), 'utf8'),
+  readFileSync(new URL('src/ui/Transcript.tsx', ROOT), 'utf8'),
+].join('\n');
+
+/** A capability handler the way an `asset` call reaches it, without a bus: the page bundle is a file
+ *  beside the compiled module, and the answer is what the webui serves. */
+function assetCall(path: string): unknown {
+  const instance = new AgentNode({
+    nodeId: 'agent',
+    tenantId: 't',
+    from: 'probe',
+    deadline: Date.now() + 1_000,
+    signal: new AbortController().signal,
+    call: async () => ({}),
+    publish: () => undefined,
+    fetch,
+  } as never);
+  return instance.handlers['asset']?.({ path });
+}
 
 test('the page is handed out with this node name filled in', () => {
-  assert.match(SOURCE, /const INJECTED = "__NODE__";/, 'the shipped page carries the placeholder');
+  assert.match(
+    SOURCE,
+    /window\.__NODE_AGENT_NAME__ = "__NODE__";/,
+    'the shell carries the placeholder',
+  );
   const filled = page('agent-2');
   assert.doesNotMatch(filled, /__NODE__/);
-  assert.match(filled, /const INJECTED = "agent-2";/);
+  assert.match(filled, /window\.__NODE_AGENT_NAME__ = "agent-2";/);
   // The renderer is inlined: the page draws Markdown without reaching for another route.
   assert.doesNotMatch(filled, /__MARKDOWN_IT__/);
   assert.match(filled, /markdownit/);
+  // And the app is a bundle beside the page, not a script tag's worth of inline code.
+  assert.match(filled, /<script type="module" src="\.\/ui\.js"><\/script>/);
+  assert.match(filled, /<link rel="stylesheet" href="\.\/ui\.css" \/>/);
+  assert.match(filled, /<div id="root"><\/div>/);
 });
 
 test('the renderer inlined in the page can be used the way the page uses it', () => {
-  // The page registers its markdown plugins with `.use(...)` before it does anything else that touches
-  // markdown. A renderer without `use` throws on that line and nothing after it runs — no transcript,
-  // no provider list, no token counters — so the fallback has to carry the same surface as the real
+  // The app registers its markdown plugins with `.use(...)` before it renders anything. A renderer
+  // without `use` throws on that line, so the fallback has to carry the same surface as the real
   // bundle, and the package has to find a bundle in copies that ship no `dist/markdown-it.min.js`.
   const source = readFileSync(new URL('src/agent.ts', ROOT), 'utf8');
   const fallback = /const PLAIN_TEXT_RENDERER = `([\s\S]*?)`;/.exec(source)?.[1];
@@ -62,6 +92,8 @@ test('the manifest declares the capabilities this package serves', () => {
   assert.equal(panel.slot, 'left', 'the webui puts the agent in the left column');
   assert.match(String(panel.icon), /^<svg/);
   assert.match(String(manifest.caps['chat']?.description), /hand this agent one message/);
+  const asset = manifest.caps['asset'] as Record<string, unknown>;
+  assert.equal(asset.expose, false, 'the bundle is for the shell, not for siblings or the model');
 });
 
 test('the stream capability is the page\u2019s own: hidden from other nodes, still served to the page', () => {
@@ -71,29 +103,26 @@ test('the stream capability is the page\u2019s own: hidden from other nodes, sti
   );
   const stream = manifest.caps['stream'] as Record<string, unknown>;
   assert.ok(stream, 'the page has a way to fill a gap in the deltas');
-  // It carries the line so far, so it is not something a sibling node or the model may ask for - and
-  // there is no permission row that could grant it. The page (webui) reaches it the way it reaches
-  // `ui`: a page's own read, not a door in the directory.
-  assert.equal(stream.expose, false, 'not offered to sibling nodes');
-  assert.equal(stream.allow_edit_permission, false, 'and not a policy anybody can edit');
+  assert.equal(stream.expose, false, 'a page\u2019s own read, not a door in the directory');
   assert.match(
     String(stream.description),
     /gap|delta/i,
     'it is for resyncing a stream, not a transcript read',
   );
   assert.ok(
-    SOURCE.includes('${NODE}.stream'),
-    'the page is the caller: one read, only when a delta went missing',
+    APP.includes("'stream'"),
+    'the app is the caller: one read, only when a delta went missing',
   );
 });
 
 test('the page calls only capabilities this node has', () => {
+  // A capability name is the quoted first argument of a call: `call('stream', …)`, after any generic.
   const called = new Set(
-    [...SOURCE.matchAll(/\$\{NODE\}\.([a-z_]+)/g)].map((match) => match[1] as string),
+    [...APP.matchAll(/call(?:<[^()]*?>)?\s*\(\s*'([a-z_]+)'/g)].map((m) => String(m[1])),
   );
-  assert.ok(called.size > 0, 'the page calls its own node');
+  assert.ok(called.size > 0, 'the app calls its own node');
   for (const cap of called) {
-    assert.ok((CAPABILITIES as readonly string[]).includes(cap), `page calls ${cap}`);
+    assert.ok((CAPABILITIES as readonly string[]).includes(cap), `the app calls ${cap}`);
   }
   for (const wanted of [
     'chat_no_wait',
@@ -112,11 +141,23 @@ test('the ui capability answers with the page', async () => {
   const agent = await startAgent({ net: new FakeNet(), provider: new ScriptedProvider() });
   try {
     const html = String(await agent.call('ui', {}));
-    assert.match(html, /const INJECTED = "agent";/);
+    assert.match(html, /window\.__NODE_AGENT_NAME__ = "agent";/);
     assert.doesNotMatch(html, /__NODE__/);
   } finally {
     await agent.stop();
   }
+});
+
+test('the asset capability serves the build and nothing else', () => {
+  const script = assetCall('ui.js') as { content: string; type: string } | null;
+  assert.ok(script, 'ui.js is served');
+  assert.match(script.type, /javascript/);
+  assert.ok(script.content.length > 1000, 'the bundle is the app, not a stub');
+  const style = assetCall('ui.css') as { content: string; type: string } | null;
+  assert.ok(style, 'ui.css is served');
+  assert.match(style.type, /css/);
+  assert.equal(assetCall('../package.json'), null, 'a path outside the build is not readable');
+  assert.equal(assetCall('index.js'), null, 'and neither is a file the build did not write');
 });
 
 test('a page read and a stop do not start a runtime', async () => {
@@ -142,17 +183,16 @@ test('a page read and a stop do not start a runtime', async () => {
   }
 });
 
-test('the page draws the question, the stop button and the provider switch', () => {
+test('the app draws the question, the stop button and the provider switch', () => {
   for (const wanted of [
-    'ask-choice',
-    'ask-countdown',
-    'ask_timeout',
-    'id="stop"',
-    'provider-switch',
+    'AskCard',
+    'className="stop"',
+    'id="provider-switch"',
+    'className="notice"',
     'reasoning_content',
-    'prompt-tokens',
+    'compactTokens',
   ]) {
-    assert.ok(SOURCE.includes(wanted), `the page carries ${wanted}`);
+    assert.ok(APP.includes(wanted), `the app carries ${wanted}`);
   }
 });
 

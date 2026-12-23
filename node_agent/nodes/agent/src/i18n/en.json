@@ -111,12 +111,14 @@
   "call": {
     "arguments": "Arguments",
     "result": "Result",
-    "noResult": "no result came back"
+    "noResult": "no result came back",
+    "name": "Called {name}"
   },
   "tool": {
     "listNodes": "List nodes",
     "listTools": "List tools",
-    "call": "Call"
+    "call": "Call",
+    "result": "Tool result"
   },
   "ask": {
     "preparing": "Preparing a question",
@@ -137,11 +139,13 @@
   },
   "empty": {
     "title": "How can I help?",
-    "text": "Start a new conversation; the Agent can call tools to get things done."
+    "text": "Start a new conversation; the Agent can call tools to get things done.",
+    "hint": "Send a message to start the transcript."
   },
   "older": {
     "loading": "Loading earlier messages…",
-    "failed": "Could not load earlier messages"
+    "failed": "Could not load earlier messages",
+    "more": "Load earlier messages"
   },
   "label": {
     "node": "Agent",
@@ -158,7 +162,8 @@
       "agents": "Agents",
       "destroy_agent": "Destroy an agent",
       "answer": "Answer a question",
-      "ui": "Chat page"
+      "ui": "Chat page",
+      "asset": "Page files"
     },
     "args": {
       "chat": {
@@ -212,6 +217,10 @@
         "id": "Question id",
         "answer": "Answer",
         "agent": "Agent"
+      },
+      "asset": {
+        "path": "file",
+        "query": "query"
       }
     }
   }

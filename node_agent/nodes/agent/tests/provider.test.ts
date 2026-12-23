@@ -503,7 +503,7 @@ test('a question nobody answers says so instead of pretending somebody did', asy
 test('a bus with no provider still starts the agent and its page', async () => {
   const agent = await startAgent({ net: new FakeNet(), materialize: false });
   try {
-    assert.match(String(await agent.call('ui', {})), /const INJECTED = "agent";/);
+    assert.match(String(await agent.call('ui', {})), /window.__NODE_AGENT_NAME__ = "agent";/);
     assert.deepEqual(await agent.call('provider', { action: 'list' }), {
       providers: [],
       active: '',

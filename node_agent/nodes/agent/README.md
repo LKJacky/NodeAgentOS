@@ -6,19 +6,19 @@ there is no bus here, no host here, and no socket here.
 
 ## What it serves
 
-| capability     | what it does                                                                               |
-| -------------- | ------------------------------------------------------------------------------------------ |
-| `chat`         | hand the agent one message, or a list of them, in `msg`; answers with the lines its turn added |
-| `chat_no_wait` | hand it one message and do not wait; answers `queued` / `interpreted`                      |
-| `history`      | a bounded window of the transcript (`from`, `count`, at most 200 lines)                    |
-| `status`       | `idle` / `generating` / `tool` / `stopping`, the queue behind it, cumulative usage, and where the answer being written has got to (`stream`: its id and last seq, no text) |
+| capability     | what it does                                                                                                                                                                                                                                                                                        |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `chat`         | hand the agent one message, or a list of them, in `msg`; answers with the lines its turn added                                                                                                                                                                                                      |
+| `chat_no_wait` | hand it one message and do not wait; answers `queued` / `interpreted`                                                                                                                                                                                                                               |
+| `history`      | a bounded window of the transcript (`from`, `count`, at most 200 lines)                                                                                                                                                                                                                             |
+| `status`       | `idle` / `generating` / `tool` / `stopping`, the queue behind it, cumulative usage, and where the answer being written has got to (`stream`: its id and last seq, no text)                                                                                                                          |
 | `stream`       | the answer being written right now, in full and once (`{stream: {id, messageId, seq, content, reasoning_content, tool_calls}}`, or `{stream: null}`): what a page asks for to fill a gap in the deltas. Hidden from other nodes (`expose: false`, like `ui`): it is the page's own read, not a tool |
-| `stop`         | cut that agent's turn short — and nothing else: the sub-agents, the queue behind it and the runtime itself are left alone |
-| `provider`     | list the provider rows this agent can use, or select one                                   |
-| `settings`     | read what this agent runs on, or save some of it (`action: get` / `update`, or `reset: true`) |
-| `answer`       | the page's way back in: the answer to a question the model asked                           |
-| `agents`       | the agents this node runs — the main one and its sub-agents, each with its topic and state |
-| `ui`           | the page (`slot: 'left'`)                                                                  |
+| `stop`         | cut that agent's turn short — and nothing else: the sub-agents, the queue behind it and the runtime itself are left alone                                                                                                                                                                           |
+| `provider`     | list the provider rows this agent can use, or select one                                                                                                                                                                                                                                            |
+| `settings`     | read what this agent runs on, or save some of it (`action: get` / `update`, or `reset: true`)                                                                                                                                                                                                       |
+| `answer`       | the page's way back in: the answer to a question the model asked                                                                                                                                                                                                                                    |
+| `agents`       | the agents this node runs — the main one and its sub-agents, each with its topic and state                                                                                                                                                                                                          |
+| `ui`           | the page (`slot: 'left'`)                                                                                                                                                                                                                                                                           |
 
 Every capability but `agents` and `ui` takes an optional `agent`: a sub-agent's name, or nothing for
 this node's own agent. That is how the page shows, sends to and stops one agent of the family.
@@ -128,18 +128,18 @@ starts; `(?i)`, `(?m)` and `(?s)` do work. The worker the match runs in is still
 
 Nine fields, each read by code that was already here — no setting is a knob with nothing behind it:
 
-| setting                 | what it changes                                                                     | in force   |
-| ----------------------- | ----------------------------------------------------------------------------------- | ---------- |
-| `maxAgents`             | how many sub-agents may run at once (1–64)                                          | next call  |
-| `maxInputLengthPerTurn` | the line length past which an answer is cached and trimmed (256–1,000,000)           | next turn  |
-| `compressionThreshold`  | the prompt tokens above which the oldest lines are summed up and forgotten (1,024–1,000,000) | next round |
-| `compressionTokens`     | how many tokens one compression lets go of at once (256–262,144)                    | next round |
-| `cacheSize`             | how many long texts the cache keeps; one more deletes the oldest (1–10,000)         | next turn  |
-| `maxCompletionTokens`   | the cap one round may answer with; 0 is the model server's own default (0–1,000,000) | next round |
+| setting                 | what it changes                                                                                       | in force   |
+| ----------------------- | ----------------------------------------------------------------------------------------------------- | ---------- |
+| `maxAgents`             | how many sub-agents may run at once (1–64)                                                            | next call  |
+| `maxInputLengthPerTurn` | the line length past which an answer is cached and trimmed (256–1,000,000)                            | next turn  |
+| `compressionThreshold`  | the prompt tokens above which the oldest lines are summed up and forgotten (1,024–1,000,000)          | next round |
+| `compressionTokens`     | how many tokens one compression lets go of at once (256–262,144)                                      | next round |
+| `cacheSize`             | how many long texts the cache keeps; one more deletes the oldest (1–10,000)                           | next turn  |
+| `maxCompletionTokens`   | the cap one round may answer with; 0 is the model server's own default (0–1,000,000)                  | next round |
 | `compressionNotice`     | what the model is told when the oldest messages are cut away; must say `{count}` (1–4,000 characters) | next round |
-| `allowSpawn`            | whether the model is offered `create_agent` / `destroy_agent` at all (true/false)    | next round |
-| `allowAskUser`          | whether the model is offered `ask_user` (true/false)                                 | next round |
-| `allow_node`            | whether the model is offered `NODE_TOOLS` (true/false)                               | next round |
+| `allowSpawn`            | whether the model is offered `create_agent` / `destroy_agent` at all (true/false)                     | next round |
+| `allowAskUser`          | whether the model is offered `ask_user` (true/false)                                                  | next round |
+| `allow_node`            | whether the model is offered `NODE_TOOLS` (true/false)                                                | next round |
 
 The defaults are what this package already did: 32 sub-agents, 8192 characters, a 128K-token
 compression threshold with a 32K-token step (`COMPRESSION_THRESHOLD` / `COMPRESSION_TOKENS` in
@@ -179,7 +179,7 @@ A sub-agent starts on its parent's settings and then keeps its own copy: a field
 follows the parent, a field it sets is its own — and its cache and compression pair follow a save,
 not only a start.
 
-The two switches are what the model is *offered*, checked per round and again per call: with
+The two switches are what the model is _offered_, checked per round and again per call: with
 `allowSpawn` off the spawn tools stay out of the tool list, a `create_agent` call that arrives anyway
 is answered with the refusal, and the children a previous run saved are no longer restored on start
 (starting one is starting one). With `allowAskUser` off the same holds for `ask_user`, and with
@@ -205,10 +205,25 @@ runs with an in-memory transcript — a missing history node is not a failed sta
 
 ## The page
 
-`src/ui.html` is the whole page; `ui` hands it out with this node's own name filled in (a name
-belongs to whoever started the node) and markdown-it inlined, so the page draws Markdown with no
-second HTTP route. When markdown-it is not installed the page gets an escaped-text renderer with the
-same `window.markdownit(...).render(text)` surface.
+The page is a React app under `src/ui/`, and `src/ui.html` is only the shell it is mounted into: the
+event scripts, the i18n resource slot, the inlined markdown-it and the formula rules, one `<div
+id="root">`, and the two bundle tags. `npm run build` compiles the app with esbuild into `dist/ui.js`
+and `dist/ui.css`, and the node's `asset` capability serves those two files to the shell (a path it
+did not write is a 404). `ui` hands the shell out with this node's own name filled in — a name belongs
+to whoever started the node — and with the words of the visit's language painted into it.
+
+`src/ui/app.css` is the page's own sheet, kept as it was: the rewrite moved the drawing into React
+but not the look, so the cards, the folds, the composer, the usage row and the settings panel are the
+same boxes, with the same measurements, they always had. `src/ui/Transcript.tsx` holds the transcript
+parts — a message, a thinking fold, a round of tool calls, a tool result, the ask card — and
+`src/ui/App.tsx` the chrome around it. `src/ui/model.ts` is the page's pure half: the delta
+protocol (`accept` / `applyDelta`), the compact token counts and the rail's order. It is kept out of
+React so `tests/ui-model.test.ts` can read it without a DOM, and `tests/retention.test.mjs` runs it
+and the node's `src/stream.ts` over the same deltas so the two copies of one rule cannot drift.
+`src/ui/Settings.tsx` is the settings dialog, drawn from the same resource the shell carries.
+Markdown and formulas are still markdown-it and MathJax from the shell's head: the app renders
+through `window.markdownit` with the formula plugin the head registers,
+so a page works offline and needs no second HTTP route.
 
 The page follows the node over its own topic: transcript lines, the deltas of an answer being written, `{type: 'ask'}` when the model asks a question and `{type: 'ask_timeout'}` when nobody answered in time.
 
@@ -228,53 +243,24 @@ increment, numbered:
 ```
 
 - A delta carries only what just arrived (`content` / `reasoning_content` / one call's new fragment) and
-the `seq` that orders it. The line so far is never sent as part of it.
+  the `seq` that orders it. The line so far is never sent as part of it.
 - The assembled line is still committed the way every line is — an array of messages on the same topic
-(`onCommit`) — and that is what a page draws. `stream_end` says the draft is done; `canceled: true` means
-the committed line is the partial answer a stop left behind.
+  (`onCommit`) — and that is what a page draws. `stream_end` says the draft is done; `canceled: true` means
+  the committed line is the partial answer a stop left behind.
 - A page that receives anything but the next `seq` (a lost frame, a reconnected stream, a stream it never
-saw start) does **not** append: it asks `status` for the live stream's id/seq and `stream` for the line as
-it stands, and adopts that. Nothing is glued together silently. `stream` is `expose: false` (and
-`allow_edit_permission: false`), like `ui`: the bus's `authorize` lets the page's own front end (`webui`)
-call it, while sibling nodes never see it in the directory and the model is never offered it as a tool —
-the one payload that carries the line so far is reachable only by the page it is for.
+  saw start) does **not** append: it asks `status` for the live stream's id/seq and `stream` for the line as
+  it stands, and adopts that. Nothing is glued together silently. `stream` is `expose: false` (and
+  `allow_edit_permission: false`), like `ui`: the bus's `authorize` lets the page's own front end (`webui`)
+  call it, while sibling nodes never see it in the directory and the model is never offered it as a tool —
+  the one payload that carries the line so far is reachable only by the page it is for.
 - `src/stream.ts` holds the protocol and the assembly (`StreamAssembly`); the page carries the same rule in
-its own script (`<script id="page-model">`), and `tests/retention.test.mjs` runs both over one set of
-deltas so the two cannot drift.
+  `src/ui/model.ts`, and `tests/retention.test.mjs` runs both over one set of deltas so the two cannot
+  drift.
 
-A page also keeps a bounded amount of it: at most 200 messages per agent (`RETENTION.maxMessages`), oldest
-first and only when the reader is at the tail, and a page nobody has looked at for five minutes lets go of
-its messages, draft and boxes entirely (`RETENTION.idleTtlMs`) and reads its window again when the reader
-comes back. Both numbers are the page's own: they are overridden with `globalThis.AGENT_RETENTION` (that
-is how the tests run a cap of three and a TTL of milliseconds), and they are **not** settings any more —
-the node no longer stores a `retention` pair, so a deployment that needs another policy sets it here.
-
-The settings panel is the cog at the right end of the usage row. It asks `settings` for what is in force,
-shows each field with the range it accepts, saves the fields the reader changed (and nothing else), says
-what came back — the node's refusal verbatim when one comes back — and resets to the deployment's
-defaults. The active provider is shown there but changed with the select beside it: `provider` is the one
-place a provider is chosen.
-
-**Compatibility.** The protocol is additive for the node's own page and a break for anything else that
-read `{type: 'stream', message}`: an old page draws nothing from the new events (it treats each as
-"something changed" and re-reads `history`, so it stays correct but pays a read per token), and the new
-page ignores a legacy snapshot for the same reason. Reload the page after upgrading; no other node and no
-part of `@node-agent/sdk` reads these events.
-
-## The session and its two owners
-
-The process joins the bus once. `serve.ts` hands the package to the SDK's `servePackage`, which
-builds the legacy transport (the wire the Python nodes speak), connects it, and registers the
-manifest. That same host owns the
-bus for the whole process, and gives each tenant a binding scope over it: the object `ctx.bind`
-makes gets `scope.call/publish/subscribe/list*`, with no invocation deadline behind it (a bound
-call's own ceiling is 30 minutes). A session carries one identity, so a process that serves two
-tenants has two scopes over two sessions — never one scope for every tenant.
-
-`AgentNode` keeps no runtime and no scope in a field: `runtime` is a getter over the current
-`this.ctx`, so a stateful host handing the instance a newer context is followed. Nothing on the
-runtime is an invocation context — no `ctx`, no `signal` — which the tests check directly, along
-with a call that still reaches the bus after the invocation that started it was answered.
+The page does not keep a transcript of its own: it reads 25 lines at a time from `history` (the
+node's own `HISTORY_MAX` is 200, so the page's ask is inside that cap) and appends what arrives after
+it. Reading older lines is another `history` read from the window's first index; back at the tail the
+page lets its oldest lines go, so it holds at most 200 lines.
 
 ## Build, test, run
 
@@ -282,7 +268,7 @@ with a call that still reaches the bus after the invocation that started it was 
 # the SDK this package imports (once, from a checkout)
 (cd ../../../sdk && npm install && npm run build)
 
-npm run build                      # tsc -> dist/, then ui.html + icon.svg copied next door
+npm run build                      # tsc, then the React bundle (esbuild), ui.html and icon.svg
 npm test                           # node --test tests/*.test.ts tests/*.test.mjs
 NODE_AGENT_BUS_URL=ws://127.0.0.1:8788 NODE_AGENT_TOKEN=demo-token node dist/serve.js
 NODE_AGENT_BUS_URL=... node dist/serve.js --name agent-2   # a second agent, same package
