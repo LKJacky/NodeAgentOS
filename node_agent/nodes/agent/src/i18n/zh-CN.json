@@ -30,6 +30,15 @@
     "label": "本页正在显示哪个智能体",
     "entry": "{name} · {state}"
   },
+  "add": {
+    "open": "新建子智能体",
+    "title": "新建子智能体",
+    "label": "新 agent 用来做什么",
+    "placeholder": "你需要一个新agent做什么",
+    "ok": "发送",
+    "message": "需要一个{text}的子agent",
+    "failed": "无法向主智能体请求子智能体：{reason}"
+  },
   "menu": {
     "label": "智能体操作",
     "delete": "删除智能体"

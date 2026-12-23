@@ -120,6 +120,9 @@ export function App() {
   const [notice, setNotice] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmName, setConfirmName] = useState('');
+  const [addOpen, setAddOpen] = useState(false);
+  const [addText, setAddText] = useState('');
+  const [adding, setAdding] = useState(false);
   const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null);
   const [sentAsks, setSentAsks] = useState<Record<string, boolean>>({});
   const [timedOutAsks, setTimedOutAsks] = useState<Record<string, boolean>>({});
@@ -156,6 +159,9 @@ export function App() {
   const confirmRef = useRef<HTMLDivElement | null>(null);
   const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
   const confirmReturnRef = useRef<HTMLElement | null>(null);
+  const addRef = useRef<HTMLDivElement | null>(null);
+  const addInputRef = useRef<HTMLInputElement | null>(null);
+  const addReturnRef = useRef<HTMLElement | null>(null);
   rowsRef.current = rows;
   currentRef.current = current;
 
@@ -773,6 +779,30 @@ export function App() {
     [refreshAgents],
   );
 
+  // The plus at the end of the tab row: one line for the main agent saying what a new sub-agent is
+  // for. It goes with chat_no_wait like the composer does, so the dialog closes at once and the
+  // new tab turns up when the main agent has made the agent.
+  const addAgent = useCallback(async () => {
+    const ask = addText.trim();
+    if (ask === '' || adding) return;
+    setAdding(true);
+    const reply = await call('chat_no_wait', {
+      msg: { role: 'user', content: t('add.message', { text: ask }) },
+      priority: 'interpret',
+      ...argsFor(mainName),
+    });
+    setAdding(false);
+    if (!reply.ok) {
+      setNotice(t('add.failed', { reason: reply.error }));
+      return;
+    }
+    setAddOpen(false);
+    setAddText('');
+    refreshStatus(mainName);
+    if (current === mainName) void loadHistory(mainName);
+    composerRef.current?.focus();
+  }, [addText, adding, argsFor, current, mainName, refreshStatus, loadHistory]);
+
   const selectProvider = useCallback(
     async (name: string) => {
       if (name === '' || current === '') return;
@@ -857,6 +887,47 @@ export function App() {
     };
   }, [confirmName]);
 
+  // The new-agent question holds focus like the delete one does: it takes it when it opens, keeps
+  // Tab inside its input and two buttons, closes on Escape, and hands focus back to the plus that
+  // opened it.
+  useEffect(() => {
+    if (!addOpen) return;
+    addInputRef.current?.focus();
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setAddOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const root = addRef.current;
+      if (root === null) return;
+      const focusable = [
+        ...root.querySelectorAll<HTMLElement>('input:not([disabled]), button:not([disabled])'),
+      ];
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (first === undefined || last === undefined) return;
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !root.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !root.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => {
+      window.removeEventListener('keydown', key);
+      const back = addReturnRef.current;
+      addReturnRef.current = null;
+      if (back !== null && back.isConnected) back.focus();
+    };
+  }, [addOpen]);
+
   useEffect(() => {
     if (!rows.some((row) => row.name === menu?.name)) setMenu(null);
   }, [rows, menu]);
@@ -892,7 +963,7 @@ export function App() {
 
   return (
     <>
-      <nav className="agents" aria-label={t('tabs.label')} hidden={ordered.length < 2}>
+      <nav className="agents" aria-label={t('tabs.label')} hidden={ordered.length === 0}>
         {ordered.map((row) => {
           const icon = tabIcon(row, ordered);
           return (
@@ -935,6 +1006,20 @@ export function App() {
             </button>
           );
         })}
+        <button
+          type="button"
+          className="agent-add"
+          aria-label={t('add.open')}
+          title={t('add.open')}
+          aria-haspopup="dialog"
+          onClick={(event) => {
+            addReturnRef.current = event.currentTarget;
+            setAddText('');
+            setAddOpen(true);
+          }}
+        >
+          +
+        </button>
       </nav>
 
       {menu === null ? null : (
@@ -983,6 +1068,49 @@ export function App() {
           </div>
         </div>
       )}
+
+      {addOpen ? (
+        <div
+          className="agent-confirm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="agent-add-title"
+          ref={addRef}
+        >
+          <div className="agent-confirm-card agent-add-card">
+            <p id="agent-add-title">{t('add.title')}</p>
+            <input
+              ref={addInputRef}
+              type="text"
+              value={addText}
+              placeholder={t('add.placeholder')}
+              aria-label={t('add.label')}
+              onChange={(event) => setAddText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.shiftKey) return;
+                const native = event.nativeEvent;
+                if (composingRef.current || native.isComposing || native.keyCode === 229) return;
+                if (Date.now() - composingEndAtRef.current < 60) return;
+                event.preventDefault();
+                void addAgent();
+              }}
+            />
+            <div className="agent-confirm-actions">
+              <button type="button" onClick={() => setAddOpen(false)}>
+                {t('confirm.cancel')}
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={addText.trim() === '' || adding}
+                onClick={() => void addAgent()}
+              >
+                {t('add.ok')}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="pages">
         <div className="agent-page">

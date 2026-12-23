@@ -30,6 +30,15 @@
     "label": "which agent this page is showing",
     "entry": "{name} · {state}"
   },
+  "add": {
+    "open": "New sub-agent",
+    "title": "New sub-agent",
+    "label": "what the new agent is for",
+    "placeholder": "What do you need a new agent for?",
+    "ok": "Send",
+    "message": "I need a new sub-agent: {text}",
+    "failed": "Could not ask the main agent for a sub-agent: {reason}"
+  },
   "menu": {
     "label": "agent actions",
     "delete": "Delete agent"

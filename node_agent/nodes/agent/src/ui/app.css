@@ -200,9 +200,8 @@ main.following {
 }
 /* Which agent the page is looking at: one button per agent the node runs, the main one first.
    The row is only there when there is a choice to make - a node with no sub-agents draws no
-   row at all, and the page looks exactly as it did before there were any. The row is one line:
-   a node with many agents scrolls sideways instead of stacking tabs that would hide the
-   transcript. Where the tab on screen is said: the whole chip takes a light tint and coloured
+   row at all, and the page looks exactly as it did before there were any. The row wraps onto
+   another line when the tabs do not fit beside each other. Where the tab on screen is said: the whole chip takes a light tint and coloured
    text, with no underline; idle chips have no fill at all; a running chip breathes a border
    (cool teal while it answers or calls a tool, amber while it is being stopped). */
 .agents {
@@ -214,13 +213,11 @@ main.following {
   --tab-stop-line-soft: rgb(217 119 6 / 25%);
   --tab-breathe: 2.2s;
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 6px clamp(14px, 4vw, 36px);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 @media (prefers-color-scheme: dark) {
   .agents {
@@ -231,9 +228,6 @@ main.following {
     --tab-stop-line: rgb(251 191 36 / 95%);
     --tab-stop-line-soft: rgb(251 191 36 / 30%);
   }
-}
-.agents::-webkit-scrollbar {
-  display: none;
 }
 .agents[hidden] {
   display: none;
@@ -340,6 +334,37 @@ main.following {
   width: 14px;
   height: 14px;
 }
+/* The plus at the end of the row: one more agent, asked for in a line for the main agent. It is
+   drawn like a tab so it sits in the same line, but it keeps the quiet outline of an empty slot
+   until it is hovered. It sits at the far right of its line, away from the tabs. */
+.agent-add {
+  display: grid;
+  flex: none;
+  margin-left: auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.agent-add:hover {
+  border-color: var(--muted);
+  color: var(--text);
+}
+.agent-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 /* What a right click on a sub-agent's tab offers: one menu, drawn over the page at the
    pointer, with the things this page can do to that agent. It is `fixed` because the row it
    belongs to scrolls away under it, and it is hidden until a sub-agent's tab is right
@@ -429,6 +454,33 @@ main.following {
   background: var(--danger);
   color: #fff;
   font-weight: 600;
+}
+.agent-confirm-actions .primary {
+  border-color: transparent;
+  background: var(--accent-fill);
+  color: #fff;
+  font-weight: 600;
+}
+.agent-confirm-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* The one line the new-agent question asks for, above its two buttons. */
+.agent-add-card input {
+  width: 100%;
+  height: 30px;
+  margin: 0 0 12px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+.agent-add-card input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 /* The settings button at the usage row's right end, and the panel it opens: a card over the page,
    drawn the way a delete's second question is. The rows are a label, the field and the range the
