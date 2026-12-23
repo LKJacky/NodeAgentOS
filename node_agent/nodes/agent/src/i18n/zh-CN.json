@@ -28,7 +28,8 @@
   },
   "tabs": {
     "label": "本页正在显示哪个智能体",
-    "entry": "{name} · {state}"
+    "entry": "{name} · {state}",
+    "delete": "删除 {name}"
   },
   "add": {
     "open": "新建子智能体",
@@ -39,13 +40,9 @@
     "message": "需要一个{text}的子agent",
     "failed": "无法向主智能体请求子智能体：{reason}"
   },
-  "menu": {
-    "label": "智能体操作",
-    "delete": "删除智能体"
-  },
   "confirm": {
-    "delete": "删除智能体“{name}”？它的对话记录会一起删掉，页面会回到主智能体。",
     "cancel": "取消",
+    "delete": "删除智能体「{name}」？它的对话记录一起删除，页面回到主智能体。",
     "ok": "删除"
   },
   "destroy": {

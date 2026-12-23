@@ -105,13 +105,6 @@ const HISTORY_PAGE = 25;
 const MAX_PAGE_MESSAGES = 200;
 const PAGE_IDLE_TTL_MS = 5 * 60 * 1000;
 
-/** Where a menu can open without hanging off the page: where it was asked for, pulled inside. */
-function menuPoint(x: number, y: number): { x: number; y: number } {
-  const maxX = Math.max(4, window.innerWidth - 150);
-  const maxY = Math.max(4, window.innerHeight - 52);
-  return { x: Math.max(4, Math.min(x, maxX)), y: Math.max(4, Math.min(y, maxY)) };
-}
-
 export function App() {
   const [rows, setRows] = useState<AgentRow[]>([]);
   const [pages, setPages] = useState<Record<string, Page>>({});
@@ -119,11 +112,11 @@ export function App() {
   const [text, setText] = useState('');
   const [notice, setNotice] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleting, setDeleting] = useState('');
   const [confirmName, setConfirmName] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [addText, setAddText] = useState('');
   const [adding, setAdding] = useState(false);
-  const [menu, setMenu] = useState<{ name: string; x: number; y: number } | null>(null);
   const [sentAsks, setSentAsks] = useState<Record<string, boolean>>({});
   const [timedOutAsks, setTimedOutAsks] = useState<Record<string, boolean>>({});
 
@@ -152,10 +145,7 @@ export function App() {
   const askScrollRef = useRef<string | null>(null);
   // When each page was last looked at, for the idle release below (a ref: it moves no render).
   const seenRef = useRef<Record<string, number>>({});
-  // The menu and the question it opened: where focus goes back to, and what holds it meanwhile.
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  const menuItemRef = useRef<HTMLButtonElement | null>(null);
-  const menuReturnRef = useRef<HTMLElement | null>(null);
+  // The two questions: what holds focus while each is open and where focus goes back to.
   const confirmRef = useRef<HTMLDivElement | null>(null);
   const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
   const confirmReturnRef = useRef<HTMLElement | null>(null);
@@ -764,10 +754,14 @@ export function App() {
     [current, argsFor, loadHistory, patch],
   );
 
+  // Deleting a sub-agent: the red cross on its icon keeps a ring turning until the node answers.
+  // One delete at a time, and a refusal leaves the tab where it was and says why.
   const destroy = useCallback(
     async (name: string) => {
-      setConfirmName('');
+      if (deleting !== '') return;
+      setDeleting(name);
       const reply = await call('destroy_agent', { name });
+      setDeleting('');
       if (!reply.ok) {
         setNotice(t('destroy.failed', { name, reason: reply.error }));
         return;
@@ -776,7 +770,7 @@ export function App() {
       await refreshAgents();
       composerRef.current?.focus();
     },
-    [refreshAgents],
+    [deleting, refreshAgents],
   );
 
   // The plus at the end of the tab row: one line for the main agent saying what a new sub-agent is
@@ -820,37 +814,9 @@ export function App() {
     [argsFor, current, loadProviders],
   );
 
-  // A menu over an agent that may have just been destroyed, or closed by the next press anywhere.
-  // A press inside the menu is its own — closing on it would take the item away before the click;
-  // Escape puts focus back on the tab it came from, and Tab simply leaves.
-  useEffect(() => {
-    if (menu === null) return;
-    menuItemRef.current?.focus();
-    const close = (event: PointerEvent) => {
-      if (menuRef.current?.contains(event.target as Node) === true) return;
-      setMenu(null);
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setMenu(null);
-        const back = menuReturnRef.current;
-        if (back !== null && back.isConnected) back.focus();
-      } else if (event.key === 'Tab') {
-        setMenu(null);
-      }
-    };
-    window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', key);
-    return () => {
-      window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', key);
-    };
-  }, [menu]);
-
-  // The delete confirmation holds focus while it is open: it takes it when it appears (on Cancel,
-  // the safe answer), keeps Tab inside its two buttons, closes on Escape, and hands focus back to
-  // the tab that opened it.
+  // The delete question holds focus while it is open: it takes it when it appears (on Cancel, the
+  // safe answer), keeps Tab inside its two buttons, closes on Escape, and hands focus back to the
+  // red cross that opened it.
   useEffect(() => {
     if (confirmName === '') return;
     confirmCancelRef.current?.focus();
@@ -928,10 +894,6 @@ export function App() {
     };
   }, [addOpen]);
 
-  useEffect(() => {
-    if (!rows.some((row) => row.name === menu?.name)) setMenu(null);
-  }, [rows, menu]);
-
   const ordered = useMemo(() => railOrder(rows), [rows]);
   const usage = status?.usage;
   const queued = Array.isArray(status?.queued) ? status.queued : [];
@@ -966,44 +928,54 @@ export function App() {
       <nav className="agents" aria-label={t('tabs.label')} hidden={ordered.length === 0}>
         {ordered.map((row) => {
           const icon = tabIcon(row, ordered);
+          const sub = row.parent !== null && row.parent !== '';
+          const busy = deleting === row.name;
           return (
-            <button
-              key={row.name}
-              type="button"
-              className={'agent-tab' + (row.name === current ? ' current' : '')}
-              aria-pressed={row.name === current}
-              aria-label={t('tabs.entry', { name: row.name, state: stateWord(row.state) })}
-              title={t('tabs.entry', { name: row.name, state: stateWord(row.state) })}
-              data-busy={row.state === 'idle' ? 'false' : 'true'}
-              data-state={row.state}
-              onClick={() => setCurrent(row.name)}
-              onContextMenu={(event) => {
-                if (row.parent === null || row.parent === '') return;
-                event.preventDefault();
-                menuReturnRef.current = event.currentTarget;
-                setMenu({ name: row.name, ...menuPoint(event.clientX, event.clientY) });
-              }}
-              onKeyDown={(event) => {
-                if (row.parent === null || row.parent === '') return;
-                if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
-                event.preventDefault();
-                menuReturnRef.current = event.currentTarget;
-                const rect = event.currentTarget.getBoundingClientRect();
-                setMenu({
-                  name: row.name,
-                  ...menuPoint(Math.round(rect.left), Math.round(rect.bottom + 4)),
-                });
-              }}
-            >
-              {icon === '' ? null : (
-                <span
-                  className="agent-icon"
-                  aria-hidden="true"
-                  dangerouslySetInnerHTML={{ __html: icon }}
-                />
-              )}
-              <span className="agent-name">{row.name}</span>
-            </button>
+            <div key={row.name} className="agent-tab-wrap">
+              <button
+                type="button"
+                className={'agent-tab' + (row.name === current ? ' current' : '')}
+                aria-pressed={row.name === current}
+                aria-label={t('tabs.entry', { name: row.name, state: stateWord(row.state) })}
+                title={t('tabs.entry', { name: row.name, state: stateWord(row.state) })}
+                data-busy={row.state === 'idle' ? 'false' : 'true'}
+                data-state={row.state}
+                onClick={() => setCurrent(row.name)}
+              >
+                {icon === '' ? null : (
+                  <span
+                    className="agent-icon"
+                    aria-hidden="true"
+                    dangerouslySetInnerHTML={{ __html: icon }}
+                  />
+                )}
+                <span className="agent-name">{row.name}</span>
+              </button>
+              {sub ? (
+                <button
+                  type="button"
+                  className="agent-tab-delete"
+                  data-deleting={busy ? 'true' : 'false'}
+                  aria-label={t('tabs.delete', { name: row.name })}
+                  title={t('tabs.delete', { name: row.name })}
+                  aria-busy={busy}
+                  disabled={deleting !== ''}
+                  onClick={(event) => {
+                    confirmReturnRef.current = event.currentTarget;
+                    setConfirmName(row.name);
+                  }}
+                >
+                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none">
+                    <path
+                      d="M4.4 4.4 9.6 9.6M9.6 4.4 4.4 9.6"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              ) : null}
+            </div>
           );
         })}
         <button
@@ -1022,31 +994,6 @@ export function App() {
         </button>
       </nav>
 
-      {menu === null ? null : (
-        <div
-          className="agent-menu"
-          role="menu"
-          aria-label={t('menu.label')}
-          ref={menuRef}
-          style={{ left: menu.x, top: menu.y }}
-        >
-          <button
-            type="button"
-            className="agent-menu-item"
-            role="menuitem"
-            ref={menuItemRef}
-            onClick={() => {
-              const back = menuReturnRef.current;
-              if (back !== null && back.isConnected) confirmReturnRef.current = back;
-              setMenu(null);
-              setConfirmName(menu.name);
-            }}
-          >
-            {t('menu.delete')}
-          </button>
-        </div>
-      )}
-
       {confirmName === '' ? null : (
         <div
           className="agent-confirm"
@@ -1061,7 +1008,15 @@ export function App() {
               <button type="button" ref={confirmCancelRef} onClick={() => setConfirmName('')}>
                 {t('confirm.cancel')}
               </button>
-              <button type="button" className="danger" onClick={() => void destroy(confirmName)}>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  const name = confirmName;
+                  setConfirmName('');
+                  void destroy(name);
+                }}
+              >
                 {t('confirm.ok')}
               </button>
             </div>

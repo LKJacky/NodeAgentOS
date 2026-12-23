@@ -28,7 +28,8 @@
   },
   "tabs": {
     "label": "which agent this page is showing",
-    "entry": "{name} · {state}"
+    "entry": "{name} · {state}",
+    "delete": "Delete {name}"
   },
   "add": {
     "open": "New sub-agent",
@@ -39,13 +40,9 @@
     "message": "I need a new sub-agent: {text}",
     "failed": "Could not ask the main agent for a sub-agent: {reason}"
   },
-  "menu": {
-    "label": "agent actions",
-    "delete": "Delete agent"
-  },
   "confirm": {
-    "delete": "Delete the agent “{name}”? Its transcript is deleted with it, and the page goes back to the main agent.",
     "cancel": "Cancel",
+    "delete": "Delete the agent “{name}”? Its transcript is deleted with it, and the page goes back to the main agent.",
     "ok": "Delete"
   },
   "destroy": {

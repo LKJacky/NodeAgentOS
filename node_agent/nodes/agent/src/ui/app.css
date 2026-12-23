@@ -334,6 +334,83 @@ main.following {
   width: 14px;
   height: 14px;
 }
+/* One tab is a wrap around the tab button and, for a sub-agent, the red cross that deletes it.
+   The cross sits exactly where the icon is: hovering that spot turns the drawing into a red cross
+   (the drawing steps aside), and a press asks the node to delete the agent. */
+.agent-tab-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+/* A red disc the size of the drawing it replaces (the icon's svg is 14px, centred in its 18px
+   box), with the white cross drawn by the svg inside it so it sits dead centre. */
+.agent-tab-delete {
+  position: absolute;
+  top: 7px;
+  left: 11px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--danger);
+  color: #fff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.agent-tab-delete svg {
+  display: block;
+}
+.agent-tab-delete:hover,
+.agent-tab-delete:focus-visible,
+.agent-tab-delete[data-deleting='true'] {
+  opacity: 1;
+}
+.agent-tab-wrap:has(.agent-tab-delete:hover) .agent-icon,
+.agent-tab-wrap:has(.agent-tab-delete:focus-visible) .agent-icon,
+.agent-tab-wrap:has(.agent-tab-delete[data-deleting='true']) .agent-icon {
+  opacity: 0;
+}
+.agent-tab-delete:focus-visible {
+  outline: 2px solid var(--danger);
+  outline-offset: 1px;
+}
+/* While the delete is under way the cross wears a ring of light that turns and breathes until the
+   node answers. */
+.agent-tab-delete[data-deleting='true']::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid transparent;
+  border-top-color: var(--danger);
+  border-right-color: var(--danger);
+  border-radius: 50%;
+  animation:
+    agent-delete-spin 0.7s linear infinite,
+    agent-delete-glow 0.9s ease-in-out infinite;
+}
+@keyframes agent-delete-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes agent-delete-glow {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-tab-delete[data-deleting='true']::after {
+    animation: none;
+  }
+}
 /* The plus at the end of the row: one more agent, asked for in a line for the main agent. It is
    drawn like a tab so it sits in the same line, but it keeps the quiet outline of an empty slot
    until it is hovered. It sits at the far right of its line, away from the tabs. */
@@ -365,48 +442,8 @@ main.following {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* What a right click on a sub-agent's tab offers: one menu, drawn over the page at the
-   pointer, with the things this page can do to that agent. It is `fixed` because the row it
-   belongs to scrolls away under it, and it is hidden until a sub-agent's tab is right
-   clicked - the main agent cannot be destroyed, so it has no menu at all. */
-.agent-menu {
-  position: fixed;
-  z-index: 40;
-  min-width: 132px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
-}
-.agent-menu[hidden] {
-  display: none;
-}
-.agent-menu-item {
-  display: block;
-  width: 100%;
-  height: 26px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--danger);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-.agent-menu-item:hover,
-.agent-menu-item:focus-visible {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  outline: 0;
-}
-.agent-menu-item[disabled] {
-  color: var(--muted);
-  cursor: default;
-}
-/* The second question a delete asks, over the page it is about: the row the reader pressed is
-   still there until they say yes, and the dialog is the one thing a press can land on. */
+/* A question over the page it is about: the second ask before an agent is deleted, or the line a
+   new agent is asked for - and the one thing a press can land on while it is open. */
 .agent-confirm {
   position: fixed;
   inset: 0;
@@ -449,15 +486,15 @@ main.following {
   font-size: 12px;
   cursor: pointer;
 }
-.agent-confirm-actions .danger {
-  border-color: transparent;
-  background: var(--danger);
-  color: #fff;
-  font-weight: 600;
-}
 .agent-confirm-actions .primary {
   border-color: transparent;
   background: var(--accent-fill);
+  color: #fff;
+  font-weight: 600;
+}
+.agent-confirm-actions .danger {
+  border-color: transparent;
+  background: var(--danger);
   color: #fff;
   font-weight: 600;
 }
