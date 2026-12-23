@@ -126,6 +126,12 @@ export function App() {
 
   const logRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  // True between compositionstart and compositionend: the Enter that picks an IME candidate
+  // must not send the line.
+  const composingRef = useRef(false);
+  // Some browsers (Safari) fire the confirming keydown right after compositionend, when
+  // isComposing is already false; this timestamp still swallows that Enter.
+  const composingEndAtRef = useRef(0);
   const stickRef = useRef(true);
   // A window that is opened lands at its last line instead of travelling there, the way it
   // always has: the flag is spent by the first paint that has a transcript to land on.
@@ -1035,11 +1041,20 @@ export function App() {
             placeholder={t('composer.placeholder')}
             aria-label={t('composer.label')}
             onChange={(event) => setText(event.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+              composingEndAtRef.current = Date.now();
+            }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void send();
-              }
+              if (event.key !== 'Enter' || event.shiftKey) return;
+              const native = event.nativeEvent;
+              if (composingRef.current || native.isComposing || native.keyCode === 229) return;
+              if (Date.now() - composingEndAtRef.current < 60) return;
+              event.preventDefault();
+              void send();
             }}
           />
           {/* The send button stays while a turn runs: the node queues the line. Stop joins it. */}
