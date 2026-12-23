@@ -76,6 +76,19 @@ function stateWord(state: string | undefined): string {
   return t(STATE_WORDS[state ?? ''] ?? 'state.idle');
 }
 
+/** The SVG one row draws, or '' when it has none. */
+function svgOf(row: AgentRow | undefined): string {
+  return row !== undefined && typeof row.icon === 'string' && row.icon.trim().startsWith('<svg')
+    ? row.icon
+    : '';
+}
+
+/** The tab's icon: the agent's own, or the main agent's for a sub-agent the model started without
+ *  one - every tab has a drawing for the running ring to sit around, and none is a blank square. */
+function tabIcon(row: AgentRow, rows: readonly AgentRow[]): string {
+  return svgOf(row) || svgOf(rows[0]);
+}
+
 /** The `agent` argument of a call: the main agent is addressed by naming no agent at all, a
  *  sub-agent by the name its row carries. */
 function targetArgs(name: string, main: string): { agent?: string } {
@@ -875,20 +888,15 @@ export function App() {
     <>
       <nav className="agents" aria-label={t('tabs.label')} hidden={ordered.length < 2}>
         {ordered.map((row) => {
-          const icon =
-            typeof row.icon === 'string' && row.icon.trim().startsWith('<svg') ? row.icon : '';
+          const icon = tabIcon(row, ordered);
           return (
             <button
               key={row.name}
               type="button"
               className={'agent-tab' + (row.name === current ? ' current' : '')}
               aria-pressed={row.name === current}
-              aria-label={row.name}
-              title={
-                row.parent === null || row.parent === ''
-                  ? t('tabs.main')
-                  : t('tabs.sub', { parent: row.parent })
-              }
+              aria-label={t('tabs.entry', { name: row.name, state: stateWord(row.state) })}
+              title={t('tabs.entry', { name: row.name, state: stateWord(row.state) })}
               data-busy={row.state === 'idle' ? 'false' : 'true'}
               data-state={row.state}
               onClick={() => setCurrent(row.name)}
@@ -917,7 +925,7 @@ export function App() {
                   dangerouslySetInnerHTML={{ __html: icon }}
                 />
               )}
-              {row.name}
+              <span className="agent-name">{row.name}</span>
             </button>
           );
         })}

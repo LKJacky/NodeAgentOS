@@ -28,8 +28,7 @@
   },
   "tabs": {
     "label": "本页正在显示哪个智能体",
-    "main": "主智能体",
-    "sub": "{parent} 的子智能体"
+    "entry": "{name} · {state}"
   },
   "menu": {
     "label": "智能体操作",

@@ -200,50 +200,97 @@ main.following {
 }
 /* Which agent the page is looking at: one button per agent the node runs, the main one first.
    The row is only there when there is a choice to make - a node with no sub-agents draws no
-   row at all, and the page looks exactly as it did before there were any. */
+   row at all, and the page looks exactly as it did before there were any. The row is one line:
+   a node with many agents scrolls sideways instead of stacking tabs that would hide the
+   transcript. Where the tab on screen is said: the whole chip takes a light tint and coloured
+   text, with no underline; idle chips have no fill at all; a running chip breathes a border
+   (cool teal while it answers or calls a tool, amber while it is being stopped). */
 .agents {
+  --b-current-bg: #e8eafc;
+  --b-current-fg: #000000;
+  --tab-live-line: rgb(14 159 140 / 95%);
+  --tab-live-line-soft: rgb(14 159 140 / 25%);
+  --tab-stop-line: rgb(217 119 6 / 95%);
+  --tab-stop-line-soft: rgb(217 119 6 / 25%);
+  --tab-breathe: 2.2s;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
-  padding: 6px clamp(14px, 4vw, 36px) 0;
+  padding: 6px clamp(14px, 4vw, 36px);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+@media (prefers-color-scheme: dark) {
+  .agents {
+    --b-current-bg: #2e3566;
+    --b-current-fg: #e2e5ff;
+    --tab-live-line: rgb(45 212 191 / 95%);
+    --tab-live-line-soft: rgb(45 212 191 / 30%);
+    --tab-stop-line: rgb(251 191 36 / 95%);
+    --tab-stop-line-soft: rgb(251 191 36 / 30%);
+  }
+}
+.agents::-webkit-scrollbar {
+  display: none;
 }
 .agents[hidden] {
   display: none;
 }
+/* Two facts about an agent, said in two different places so neither hides the other: the chip on
+   screen takes the tint and the coloured text (no underline), and a running agent breathes a
+   border around its own chip - cool teal while it answers or calls a tool, amber while an
+   answer is being stopped. The icon keeps its own colours in every state. */
 .agent-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  flex: none;
   gap: 5px;
   width: auto;
-  height: 24px;
+  height: 28px;
   min-width: 0;
-  padding: 0 9px;
-  overflow: hidden;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11px;
-  line-height: 22px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1;
   cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    filter 0.15s ease,
+    transform 0.15s ease;
 }
 .agent-tab:hover {
   color: var(--text);
-  background: var(--surface-2);
 }
 .agent-tab.current {
-  border-color: var(--line);
-  background: var(--surface-2);
-  color: var(--text);
+  background: var(--b-current-bg);
+  color: var(--b-current-fg);
   font-weight: 600;
 }
+.agent-tab.current:hover {
+  background: var(--b-current-bg);
+  filter: brightness(0.94);
+}
+.agent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Running is the breathing border on the tab's own rounded rectangle: teal while it answers or
+   calls a tool, amber while it is being stopped. The border alone breathes - no inner glow - and
+   nothing is drawn outside the chip, which a sideways scroll container would cut off. Selection
+   never uses the border, so the two never compete. */
 .agent-tab[data-busy='true'] {
-  animation: agent-breathe 1.2s ease-in-out infinite;
+  animation: agent-breathe var(--tab-breathe) ease-in-out infinite;
 }
 .agent-tab[data-busy='true'][data-state='stopping'] {
   animation-name: agent-breathe-stop;
@@ -251,30 +298,42 @@ main.following {
 @keyframes agent-breathe {
   0%,
   100% {
-    border-color: rgb(34 197 94 / 20%);
+    border-color: var(--tab-live-line-soft);
   }
   50% {
-    border-color: rgb(34 197 94 / 90%);
+    border-color: var(--tab-live-line);
   }
 }
 @keyframes agent-breathe-stop {
   0%,
   100% {
-    border-color: rgb(245 158 11 / 20%);
+    border-color: var(--tab-stop-line-soft);
   }
   50% {
-    border-color: rgb(245 158 11 / 90%);
+    border-color: var(--tab-stop-line);
+  }
+}
+/* A reader who asked for no motion still sees which agents are running: the light stays, still. */
+@media (prefers-reduced-motion: reduce) {
+  .agent-tab[data-busy='true'] {
+    animation: none;
+    border-color: var(--tab-live-line);
+  }
+  .agent-tab[data-busy='true'][data-state='stopping'] {
+    animation: none;
+    border-color: var(--tab-stop-line);
   }
 }
 .agent-tab:focus-visible {
-  border-color: var(--accent);
-  outline: 0;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .agent-icon {
-  display: inline-flex;
+  display: grid;
   flex: none;
-  width: 14px;
-  height: 14px;
+  place-items: center;
+  width: 18px;
+  height: 18px;
 }
 .agent-icon svg {
   display: block;

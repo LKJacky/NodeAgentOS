@@ -28,8 +28,7 @@
   },
   "tabs": {
     "label": "which agent this page is showing",
-    "main": "the main agent",
-    "sub": "sub-agent of {parent}"
+    "entry": "{name} · {state}"
   },
   "menu": {
     "label": "agent actions",
