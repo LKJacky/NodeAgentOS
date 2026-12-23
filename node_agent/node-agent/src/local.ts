@@ -41,6 +41,16 @@ import {
   type UserHandle,
 } from './runtime/index.js';
 
+/** How the `nodes` node names a run-node child: the cloud runtime keys those apart from published
+ *  nodes by this prefix (and puts the tenant under it). A local runtime keeps one node table, where
+ *  a project child sits under its own name, so `private.reactview` means the node `reactview`. */
+const PRIVATE_NODE = 'private.';
+
+/** The node name behind a runtime name: drops the `private.` prefix the `nodes` node adds. */
+function localNodeName(value: string): string {
+  return value.startsWith(PRIVATE_NODE) ? value.slice(PRIVATE_NODE.length) : value;
+}
+
 /** Conventional source entries of a history project whose package points at a built dist/. */
 const SOURCE_ENTRIES = [
   'src/index.ts',
@@ -1092,7 +1102,7 @@ export class LocalRuntime implements Runtime {
     this.knownUsers.add(who);
     // A connect by node name must reuse the already-running shared node; only a launch by package
     // root needs package resolution.
-    const name = nodeName(node);
+    const name = nodeName(localNodeName(node));
     const existing = this.nodes.get(name);
     // A bus node another process owns (the Python runtime node, for example) is already running.
     // Connect it to this user's table instead of trying to launch a package with its name.
@@ -1119,7 +1129,7 @@ export class LocalRuntime implements Runtime {
     const handle =
       existing !== undefined && existing.state === 'running' && existing.exitCode === null
         ? existing.handle
-        : await this.launchNode(node, resolved);
+        : await this.launchNode(name, resolved);
     this.busRecord!.bus.user(this.busSpaceFor(who), true)!.connect(handle.name);
     return handle;
   }
@@ -1127,7 +1137,7 @@ export class LocalRuntime implements Runtime {
   async disconnect(user: string, node: string): Promise<void> {
     const who = this.resolveUser(user);
     userName(who);
-    const name = nodeName(node);
+    const name = nodeName(localNodeName(node));
     if (this.busRecord !== undefined)
       this.busRecord.bus.user(this.busSpaceFor(who))?.disconnect(name);
   }

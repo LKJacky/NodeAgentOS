@@ -37,6 +37,24 @@ test('connect and disconnect accept the bus tenant a node caller sees', async ()
   }
 });
 
+test('connect accepts the private. prefix a nodes run-node child is named with', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-private-'));
+  const runtime = new LocalRuntime({ home, env: { NODE_AGENT_WEBUI_PORT: '0' } });
+  try {
+    const node = await runtime.connect('alice', 'private.webui');
+    assert.equal(node.name, 'webui', 'private.<name> is the node <name> in a local runtime');
+    await runtime.disconnect('alice', 'private.webui');
+    await assert.rejects(runtime.connect('alice', 'private.'), (error) => {
+      assert.ok(error instanceof RuntimeError);
+      assert.equal(error.code, 'invalid_node');
+      return true;
+    });
+  } finally {
+    await runtime.stopAll();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('connect starts a bus and a shared node; disconnect keeps the node', async () => {
   const home = await mkdtemp(join(tmpdir(), 'node-agent-runtime-'));
   const runtime = new LocalRuntime({ home, env: { NODE_AGENT_WEBUI_PORT: '0' } });
