@@ -1638,20 +1638,17 @@ mjx-container[jax='SVG'][display='true'] {
   pointer-events: none;
 }
 
-/* The send button is a square of the composer's height; the stop button has to read as a word, the
-   way it did before. */
+/* The send and stop buttons are both squares of the composer's height, side by side. */
 .composer .send {
   width: 36px;
   height: 36px;
   font-size: 18px;
 }
 .composer .stop {
-  width: auto;
-  min-width: 58px;
+  width: 36px;
   height: 36px;
-  padding: 0 12px;
-  font-size: 12px;
-  font-weight: 600;
+  padding: 0;
+  font-size: 18px;
 }
 
 /* The status line while a turn runs and no delta has arrived yet sits where a message would. */
@@ -1675,7 +1672,6 @@ main > .empty span {
   .composer .send,
   .composer .stop {
     width: 44px;
-    min-width: 44px;
     height: 44px;
   }
 }
