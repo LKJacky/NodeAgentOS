@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import {
   buildProvider,
@@ -574,6 +575,14 @@ test('responses replays reasoning inline with encrypted content, not as a stored
   assert.equal(r1.message.reasoning_content, 'thinking');
   const state = r1.message.provider_state;
   assert.ok(state, 'the reasoning part is kept as provider state');
+  assert.equal(state?.v, 2);
+  assert.equal('message' in state, false, 'the SDK message is rebuilt, not stored again');
+  assert.equal('source' in state, false, 'the route is folded into the digest');
+  assert.match(String(state?.d), /^[0-9a-f]{32}$/);
+  const savedState = JSON.stringify(state);
+  assert.doesNotMatch(savedState, /"text":"thinking"/, 'reasoning text is not duplicated');
+  assert.doesNotMatch(savedState, /"text":"333"/, 'the answer text is not duplicated');
+  assert.match(savedState, /enc-abc/, 'only the opaque encrypted reasoning is kept');
   await provider.chat(
     [
       ...first,
@@ -612,6 +621,167 @@ test('responses replays reasoning inline with encrypted content, not as a stored
   assert.ok(
     replay.some((item) => item.role === 'assistant' && item.content === '333'),
     'the assistant text is replayed inline too',
+  );
+});
+
+test('compact provider state keeps only opaque part options and rebuilds tool calls', async () => {
+  type Body = { input?: Record<string, unknown>[] };
+  const bodies: Body[] = [];
+  const long = 'needle'.repeat(20);
+  const answers = [
+    json({
+      id: 'resp_t1',
+      created_at: 123,
+      model: 'gpt-5',
+      status: 'completed',
+      output: [
+        {
+          type: 'reasoning',
+          id: 'rs_1',
+          summary: [{ type: 'summary_text', text: 'thinking' }],
+          encrypted_content: 'enc-abc',
+        },
+        {
+          type: 'message',
+          id: 'msg_1',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'checking', annotations: [] }],
+        },
+        {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'lookup',
+          arguments: JSON.stringify({ q: long }),
+        },
+      ],
+      usage: { input_tokens: 10, output_tokens: 5 },
+    }),
+    responsesAnswer(),
+  ];
+  let call = 0;
+  const provider = buildProvider(
+    {
+      type: 'responses',
+      api_key: 'sk-test',
+      model_name: 'gpt-5',
+      base_url: 'https://example.test/v1',
+      thinking_effort: 'low',
+    },
+    (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Body);
+      return answers[call++] ?? responsesAnswer();
+    }) as typeof fetch,
+  );
+  const tools = [{ type: 'function' as const, function: { name: 'lookup' } }];
+  const first = { role: 'user' as const, content: 'hi' };
+  const r1 = await provider.chat([first], tools);
+  const state = r1.message.provider_state;
+  assert.equal(state?.v, 2);
+  const saved = JSON.stringify(state);
+  assert.doesNotMatch(saved, /needle/, 'tool arguments are not duplicated in the state');
+  assert.doesNotMatch(saved, /lookup/, 'the tool name is not duplicated in the state');
+  assert.doesNotMatch(saved, /"text":"checking"/, 'the answer text is not duplicated in the state');
+  assert.match(saved, /fc_1/, 'the opaque part option survives');
+  await provider.chat(
+    [
+      first,
+      {
+        role: 'assistant' as const,
+        content: r1.message.content ?? '',
+        ...(r1.message.reasoning_content !== undefined && {
+          reasoning_content: r1.message.reasoning_content,
+        }),
+        ...(r1.message.tool_calls !== undefined && { tool_calls: r1.message.tool_calls }),
+        ...(state !== undefined && { provider_state: state }),
+      },
+      { role: 'tool' as const, tool_call_id: 'call_1', content: 'found' },
+      { role: 'user' as const, content: 'go on' },
+    ],
+    tools,
+  );
+  const input = bodies[1]?.input ?? [];
+  assert.equal(
+    input.some((item) => item.type === 'item_reference'),
+    false,
+    'replayed items are inline, never item references',
+  );
+  assert.deepEqual(
+    input.find((item) => item.type === 'reasoning'),
+    {
+      type: 'reasoning',
+      id: 'rs_1',
+      encrypted_content: 'enc-abc',
+      summary: [{ type: 'summary_text', text: 'thinking' }],
+    },
+  );
+  const callItem = input.find((item) => item.type === 'function_call');
+  assert.equal(callItem?.call_id, 'call_1');
+  assert.equal(callItem?.name, 'lookup');
+  assert.equal(callItem?.arguments, JSON.stringify({ q: long }));
+});
+
+test('legacy full-message provider state still replays inline', async () => {
+  type Body = { input?: Record<string, unknown>[] };
+  const bodies: Body[] = [];
+  const provider = buildProvider(
+    {
+      type: 'responses',
+      api_key: 'sk-test',
+      model_name: 'gpt-5',
+      base_url: 'https://example.test/v1',
+    },
+    (async (_url: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Body);
+      return responsesAnswer();
+    }) as typeof fetch,
+  );
+  const source = createHash('sha256')
+    .update(JSON.stringify(['', 'responses', 'https://example.test/v1', undefined, 'gpt-5']))
+    .digest('hex');
+  const digest = createHash('sha256')
+    .update(JSON.stringify(['old', 'old-thought', []]))
+    .digest('hex');
+  await provider.chat([
+    { role: 'user', content: 'q' },
+    {
+      role: 'assistant',
+      content: 'old',
+      reasoning_content: 'old-thought',
+      provider_state: {
+        type: 'ai-sdk',
+        source,
+        digest,
+        message: {
+          role: 'assistant',
+          content: [
+            {
+              type: 'reasoning',
+              text: 'old-thought',
+              providerOptions: {
+                openai: { itemId: 'rs_old', reasoningEncryptedContent: 'enc-old' },
+              },
+            },
+            { type: 'text', text: 'old', providerOptions: { openai: { itemId: 'msg_old' } } },
+          ],
+        },
+      },
+    },
+    { role: 'user', content: 'next' },
+  ]);
+  const input = bodies[0]?.input ?? [];
+  assert.equal(
+    input.some((item) => item.type === 'item_reference'),
+    false,
+  );
+  assert.deepEqual(
+    input.find((item) => item.type === 'reasoning'),
+    {
+      type: 'reasoning',
+      id: 'rs_old',
+      encrypted_content: 'enc-old',
+      summary: [{ type: 'summary_text', text: 'old-thought' }],
+    },
   );
 });
 

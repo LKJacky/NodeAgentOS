@@ -47,9 +47,11 @@ same cache shard. Responses requests send `store: false` with
 `include: ["reasoning.encrypted_content"]`, so a replayed reasoning item travels inline as encrypted
 content instead of an `item_reference` into a server store, and it stays inside the cached prefix.
 `prompt_cache_retention` is not sent (the upstream default applies). Chat Completions replays a
-reasoning model's `reasoning_content` the same way, through the saved SDK parts in `provider_state`;
-public fields from another wire (or a rebuilt history) are never forwarded. When either wire reports
-cached tokens, `usage.cached_tokens` carries them.
+reasoning model's `reasoning_content` the same way. `provider_state` keeps only the provider-private
+part options (encrypted reasoning, thinking signatures, item ids); the text, reasoning and
+tool-call payloads are rebuilt from the public message, and a legacy full-message state is still
+read. Public fields from another wire (or a rebuilt history) are never forwarded. When either wire
+reports cached tokens, `usage.cached_tokens` carries them.
 Old private state is not replayed. Use `extra_body` only on Chat Completions (`openai`,
 `openai-compatible`, `deepseek`). Legacy `organization` is retained, but its header is sent only to the official HTTPS OpenAI origin, not proxies. The SDK controls reasoning presets and token field names.
 

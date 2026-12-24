@@ -68,46 +68,209 @@ function userContent(content: unknown): UserContent {
   });
 }
 
-// History retains its public shape. Cache the SDK assistant parts only for their original
-// route, and only while the visible reply, reasoning and tool calls are unchanged.
 function hash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
-function digest(message: Message) {
-  return hash([
-    message.content ?? '',
-    message.reasoning_content ?? '',
-    (message.tool_calls ?? []).map((c) => [c.id, c.function?.name, c.function?.arguments]),
-  ]);
-}
-function sdkState(source: string, messages: ModelMessage[]): JsonObject | undefined {
-  const message = messages.find((m) => m.role === 'assistant');
-  if (!message || !Array.isArray(message.content)) return;
-  const parts = message.content;
-  if (!parts.some((p) => p.type === 'reasoning' || ('providerOptions' in p && p.providerOptions)))
-    return;
-  if (
-    parts.some(
-      (p) =>
-        p.type !== 'reasoning' &&
-        p.type !== 'text' &&
-        p.type !== 'tool-call' &&
-        p.type !== 'custom',
+
+// History keeps its public shape. ProviderState stores only each part's provider-private options
+// (encrypted reasoning, thinking signatures, item ids) for one route; text, reasoning and
+// tool-call payloads are rebuilt from the public message when the transcript is replayed.
+class ProviderState {
+  private static readonly VERSION = 2;
+
+  static capture(source: string, messages: ModelMessage[]): JsonObject | undefined {
+    const message = messages.find((m) => m.role === 'assistant');
+    const parts = Array.isArray(message?.content) ? (message.content as unknown[]) : null;
+    if (parts === null || !ProviderState.replayable(parts)) return;
+    return {
+      type: 'ai-sdk',
+      v: ProviderState.VERSION,
+      d: ProviderState.digest(source, ProviderState.visibleOfParts(parts)),
+      parts: parts.map(ProviderState.encodePart),
+    };
+  }
+
+  /** The SDK assistant message rebuilt from the public fields plus the saved part metadata, or
+   *  null when the state is missing, foreign, stale or malformed (the caller then falls back to
+   *  the public fields alone). Legacy full-message states are still read. */
+  static restore(source: string, message: Message): ModelMessage | null {
+    const saved = message.provider_state;
+    if (!saved || saved.type !== 'ai-sdk') return null;
+    if (saved.v !== ProviderState.VERSION) return ProviderState.legacy(source, message, saved);
+    if (typeof saved.d !== 'string' || saved.d !== ProviderState.digest(source, message)) {
+      return null;
+    }
+    if (!Array.isArray(saved.parts)) return null;
+    const body = typeof message.content === 'string' ? message.content : '';
+    const reasoning = message.reasoning_content ?? '';
+    const calls = message.tool_calls ?? [];
+    let textAt = 0;
+    let reasoningAt = 0;
+    let callAt = 0;
+    const content: unknown[] = [];
+    for (const raw of saved.parts as unknown[]) {
+      const part = ProviderState.objectOf(raw);
+      if (part === null) return null;
+      let providerOptions: JsonObject | undefined;
+      if (part.o !== undefined) {
+        providerOptions = ProviderState.objectOf(part.o) ?? undefined;
+        if (providerOptions === undefined) return null;
+      }
+      if (part.k === 'r' || part.k === 'x') {
+        if (typeof part.n !== 'number' || !Number.isSafeInteger(part.n) || part.n < 0) return null;
+        const text = part.k === 'r' ? reasoning : body;
+        const at = part.k === 'r' ? reasoningAt : textAt;
+        const piece = text.slice(at, at + part.n);
+        if (piece.length !== part.n) return null;
+        if (part.k === 'r') reasoningAt += part.n;
+        else textAt += part.n;
+        content.push({
+          type: part.k === 'r' ? 'reasoning' : 'text',
+          text: piece,
+          ...(providerOptions !== undefined && { providerOptions }),
+        });
+        continue;
+      }
+      if (part.k === 'c') {
+        const call = calls[callAt++];
+        const name = call?.function?.name;
+        if (!call?.id || !name) return null;
+        content.push({
+          type: 'tool-call',
+          toolCallId: call.id,
+          toolName: name,
+          input: toolInput(call.function?.arguments),
+          ...(providerOptions !== undefined && { providerOptions }),
+        });
+        continue;
+      }
+      if (part.k === 'z' && 'p' in part) {
+        content.push(part.p);
+        continue;
+      }
+      return null;
+    }
+    if (textAt !== body.length || reasoningAt !== reasoning.length || callAt !== calls.length) {
+      return null;
+    }
+    const parsed = assistantModelMessageSchema.safeParse({ role: 'assistant', content });
+    if (!parsed.success || !Array.isArray(parsed.data.content)) return null;
+    const rebuilt = parsed.data.content as unknown[];
+    if (ProviderState.digest(source, ProviderState.visibleOfParts(rebuilt)) !== saved.d)
+      return null;
+    return parsed.data;
+  }
+
+  private static legacy(source: string, message: Message, saved: JsonObject): ModelMessage | null {
+    if (saved.source !== source || saved.digest !== ProviderState.digestOf(message)) return null;
+    const parsed = assistantModelMessageSchema.safeParse(saved.message);
+    if (!parsed.success || !Array.isArray(parsed.data.content)) return null;
+    const parts = parsed.data.content as unknown[];
+    if (
+      !ProviderState.replayable(parts) ||
+      ProviderState.digestOf(ProviderState.visibleOfParts(parts)) !== saved.digest
     )
-  )
-    return;
-  const visible: Message = {
-    content: parts
-      .filter((p) => p.type === 'text')
-      .map((p) => p.text)
-      .join(''),
-    reasoning_content: parts
-      .filter((p) => p.type === 'reasoning')
-      .map((p) => p.text)
-      .join(''),
-    tool_calls: parts.filter((p) => p.type === 'tool-call').map(callOf),
-  };
-  return { type: 'ai-sdk', source, digest: digest(visible), message };
+      return null;
+    return parsed.data;
+  }
+
+  private static digest(source: string, message: Message): string {
+    return hash([source, ...ProviderState.visible(message)]).slice(0, 32);
+  }
+  private static digestOf(message: Message): string {
+    return hash(ProviderState.visible(message));
+  }
+  private static visible(message: Message): unknown[] {
+    return [
+      message.content ?? '',
+      message.reasoning_content ?? '',
+      (message.tool_calls ?? []).map((c) => [c.id, c.function?.name, c.function?.arguments]),
+    ];
+  }
+  private static visibleOfParts(parts: readonly unknown[]): Message {
+    const content: string[] = [];
+    const reasoning: string[] = [];
+    const calls: ToolCall[] = [];
+    for (const raw of parts) {
+      const part = ProviderState.objectOf(raw);
+      if (part === null) continue;
+      if (part.type === 'text' && typeof part.text === 'string') content.push(part.text);
+      else if (part.type === 'reasoning' && typeof part.text === 'string')
+        reasoning.push(part.text);
+      else if (part.type === 'tool-call')
+        calls.push(
+          callOf({
+            toolCallId: typeof part.toolCallId === 'string' ? part.toolCallId : '',
+            toolName: typeof part.toolName === 'string' ? part.toolName : '',
+            input: part.input,
+          }),
+        );
+    }
+    return { content: content.join(''), reasoning_content: reasoning.join(''), tool_calls: calls };
+  }
+  private static replayable(parts: readonly unknown[]): boolean {
+    let hasPrivate = false;
+    for (const raw of parts) {
+      const part = ProviderState.objectOf(raw);
+      if (part === null) return false;
+      if (part.type === 'reasoning' || ('providerOptions' in part && part.providerOptions)) {
+        hasPrivate = true;
+      }
+      if (
+        part.type !== 'reasoning' &&
+        part.type !== 'text' &&
+        part.type !== 'tool-call' &&
+        part.type !== 'custom'
+      )
+        return false;
+    }
+    return hasPrivate;
+  }
+  private static encodePart(raw: unknown): JsonObject {
+    const part = ProviderState.objectOf(raw);
+    if (part === null) return { k: 'z', p: raw };
+    const o = ProviderState.optionsOf(part);
+    if (
+      part.type === 'reasoning' &&
+      typeof part.text === 'string' &&
+      ProviderState.onlyKeys(part, ['type', 'text', 'providerOptions'])
+    )
+      return { k: 'r', n: part.text.length, ...(o && { o }) };
+    if (
+      part.type === 'text' &&
+      typeof part.text === 'string' &&
+      ProviderState.onlyKeys(part, ['type', 'text', 'providerOptions'])
+    )
+      return { k: 'x', n: part.text.length, ...(o && { o }) };
+    if (
+      part.type === 'tool-call' &&
+      typeof part.toolCallId === 'string' &&
+      typeof part.toolName === 'string' &&
+      part.providerExecuted !== true &&
+      ProviderState.onlyKeys(part, [
+        'type',
+        'toolCallId',
+        'toolName',
+        'input',
+        'providerExecuted',
+        'providerOptions',
+      ])
+    )
+      return { k: 'c', ...(o && { o }) };
+    return { k: 'z', p: raw };
+  }
+  private static optionsOf(part: Record<string, unknown>): JsonObject | undefined {
+    const options = ProviderState.objectOf(part.providerOptions);
+    return options && Object.keys(options).length > 0 ? options : undefined;
+  }
+  private static onlyKeys(part: Record<string, unknown>, keys: readonly string[]): boolean {
+    return Object.keys(part).every((key) => keys.includes(key));
+  }
+  private static objectOf(value: unknown): Record<string, unknown> | null {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  }
 }
 
 // Models occasionally emit malformed JSON for tool arguments, and a stopped stream can leave a
@@ -146,16 +309,8 @@ function transcript(messages: Message[], source: string): ModelMessage[] {
             input: toolInput(call.function?.arguments),
           };
         });
-        const saved = message.provider_state;
-        if (
-          saved?.type === 'ai-sdk' &&
-          saved.source === source &&
-          saved.digest === digest(message)
-        ) {
-          const parsed = assistantModelMessageSchema.safeParse(saved.message);
-          if (parsed.success && sdkState(source, [parsed.data])?.digest === saved.digest)
-            return parsed.data;
-        }
+        const replay = ProviderState.restore(source, message);
+        if (replay !== null) return replay;
         // Reasoning is replayed only from the SDK parts above (encrypted reasoning items on
         // Responses, reasoning_content on Chat Completions), and only when the visible answer,
         // reasoning and tool calls are unchanged. Public fields from another wire (or a rebuilt
@@ -394,7 +549,7 @@ export class AiSdkProvider extends Provider {
   ): Promise<ChatOutput> {
     const options = await this.options(messages, tools, limit);
     const result = await this.attempt(() => generateText(options));
-    const state = sdkState(this.source(), result.responseMessages);
+    const state = ProviderState.capture(this.source(), result.responseMessages);
     return {
       message: {
         role: 'assistant',
@@ -432,7 +587,7 @@ export class AiSdkProvider extends Provider {
             yield { delta: { tool_calls: [{ ...callOf(part), index: index++ }] } };
             break;
           case 'finish': {
-            const state = sdkState(source, await result.responseMessages);
+            const state = ProviderState.capture(source, await result.responseMessages);
             yield {
               delta: {},
               usage: usageOf(part.totalUsage),
