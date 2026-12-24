@@ -22,7 +22,6 @@ const providerNode = () =>
     chat: (args) => ({
       message: { content: `answer from ${String(args.name)}` },
       usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
-      previous_response_id: null,
     }),
   });
 
@@ -78,7 +77,7 @@ class Held implements Provider {
   async *stream(_request: ChatRequest): AsyncGenerator<StreamEvent> {
     yield { type: 'content', text: 'working' };
     await this.#open;
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -172,7 +171,6 @@ test('a stream is asked for by id, subscribed by id, and started only after that
         chunk: {
           delta: {},
           usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
-          previous_response_id: 'resp-1',
         },
       });
       deliver({ stream_id: id, event: 'done' });
@@ -206,11 +204,6 @@ test('a stream is asked for by id, subscribed by id, and started only after that
     assert.equal(agent.session.subscriptionNodes.at(-1), 'provider');
     assert.equal((events[1] as { text: string }).text, 'hello ');
     assert.equal((events[2] as { name?: string }).name, 'list_nodes');
-    assert.equal(
-      (events.at(-1) as { previous_response_id?: string | null }).previous_response_id,
-      'resp-1',
-      'the handle a stateful provider returned reaches the model',
-    );
     assert.deepEqual(
       agent.session.unsubscribed,
       [`provider.stream.${id}`],
@@ -546,7 +539,6 @@ test('an agent uses a provider that joins after its model loaded', async () => {
       chat: () => ({
         message: { content: 'provider is ready' },
         usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-        previous_response_id: null,
       }),
       start_stream: () => ({
         stream_id: 'a'.repeat(32),

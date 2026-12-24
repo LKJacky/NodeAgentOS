@@ -106,15 +106,13 @@
         "name": "Provider",
         "messages": "Messages",
         "tools": "Tools",
-        "max_completion_tokens": "Max reply tokens",
-        "previous_response_id": "Previous response id"
+        "max_completion_tokens": "Max reply tokens"
       },
       "start_stream": {
         "name": "Provider",
         "messages": "Messages",
         "tools": "Tools",
-        "max_completion_tokens": "Max reply tokens",
-        "previous_response_id": "Previous response id"
+        "max_completion_tokens": "Max reply tokens"
       },
       "stream_ready": {
         "stream_id": "Stream id"

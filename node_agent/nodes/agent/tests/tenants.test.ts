@@ -31,7 +31,7 @@ class GatedProvider implements Provider {
   async *stream(): AsyncGenerator<StreamEvent> {
     await this.#gate;
     yield { type: 'content', text: 't1 answer' };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -49,7 +49,7 @@ class ProseProvider implements Provider {
 
   async *stream(): AsyncGenerator<StreamEvent> {
     yield { type: 'content', text: this.#answer };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 

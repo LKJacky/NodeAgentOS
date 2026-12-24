@@ -114,9 +114,6 @@
           },
           "max_completion_tokens": {
             "type": "integer"
-          },
-          "previous_response_id": {
-            "type": "string"
           }
         },
         "description": "serve one LLM chat request through a named provider",
@@ -143,9 +140,6 @@
           },
           "max_completion_tokens": {
             "type": "integer"
-          },
-          "previous_response_id": {
-            "type": "string"
           }
         },
         "description": "ask for a stream id: the model is not dialled until stream_ready",

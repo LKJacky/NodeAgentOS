@@ -61,7 +61,7 @@ class ToolCallProvider implements Provider {
         name: call.function.name,
         arguments: call.function.arguments,
       };
-      yield { type: 'end', previous_response_id: null };
+      yield { type: 'end' };
       return;
     }
     const said = request.messages
@@ -70,7 +70,7 @@ class ToolCallProvider implements Provider {
       .join('\n');
     yield { type: 'content', text: `done:\n${said}` };
     yield { type: 'usage', usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -112,7 +112,7 @@ class GatedProvider implements Provider {
     const answer = this.answers.shift() ?? 'done';
     yield { type: 'content', text: answer };
     yield { type: 'usage', usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -132,7 +132,7 @@ class SlowProvider implements Provider {
       yield { type: 'content', text: 'x' };
       await sleep(5);
     }
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -334,7 +334,6 @@ test('stop ends a turn while the provider is still handing out a stream id', asy
     chat: () => ({
       message: { content: '' },
       usage: { prompt_tokens: 1, completion_tokens: 0, total_tokens: 1 },
-      previous_response_id: null,
     }),
     start_stream: () => {
       streamStarted = true;
@@ -460,7 +459,11 @@ test('an agent cannot chat with itself through chat or chat_no_wait', async () =
   try {
     const lines = (await agent.call('chat', { msg: { content: 'go' } })) as Message[];
     const answer = lines.filter((line) => line.role === 'tool').map((line) => line.content);
-    assert.match(String(answer.at(-1)), /cannot chat with itself/, 'the model tool call is refused');
+    assert.match(
+      String(answer.at(-1)),
+      /cannot chat with itself/,
+      'the model tool call is refused',
+    );
 
     const history = (await agent.call('history', {})) as HistoryWindow;
     const posted = history.messages.filter(

@@ -36,7 +36,7 @@ class RecordingProvider implements Provider {
     this.requests.push(request);
     yield { type: 'content', text: 'ok' };
     yield { type: 'usage', usage: { prompt_tokens: 4, completion_tokens: 1, total_tokens: 5 } };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -74,7 +74,11 @@ test('a list in msg is the exchange the model reads, line for line and in order'
     assert.equal(provider.requests.length, 1, 'one turn, one request');
     const sent = provider.requests[0] as ChatRequest;
     assertNamed(sent.messages);
-    assert.deepEqual(sent.messages.map(unwrapped), PROMPT, 'every line, in order, as it was written');
+    assert.deepEqual(
+      sent.messages.map(unwrapped),
+      PROMPT,
+      'every line, in order, as it was written',
+    );
 
     // The answer is what the turn added: the lines the caller wrote are not handed back.
     assert.deepEqual(lines.map(wire), [{ role: 'assistant', content: 'ok' }]);
@@ -123,7 +127,7 @@ test('a list of one is named like any other line', async () => {
   }
 });
 
-test('one message is still one line of this agent\'s own conversation', async () => {
+test("one message is still one line of this agent's own conversation", async () => {
   const provider = new RecordingProvider();
   const agent = await startAgent({ provider });
   try {
@@ -148,12 +152,18 @@ test('a list without waiting is a turn of its own, and the answer lands when it 
   try {
     assert.equal(await agent.call('chat_no_wait', { msg: PROMPT }), 'queued');
     // The turn runs behind the answer, so wait for it the way a caller would: until it is over.
-    await until(async () =>
-      (((await agent.call('status', {})) as AgentStatus).state === 'idle' &&
-        ((await agent.call('history', {})) as HistoryWindow).total) === PROMPT.length + 1);
+    await until(
+      async () =>
+        (((await agent.call('status', {})) as AgentStatus).state === 'idle' &&
+          ((await agent.call('history', {})) as HistoryWindow).total) ===
+        PROMPT.length + 1,
+    );
     const history = (await agent.call('history', {})) as HistoryWindow;
     assertNamed(history.messages.slice(0, PROMPT.length));
-    assert.deepEqual(history.messages.map(unwrapped), [...PROMPT, { role: 'assistant', content: 'ok' }]);
+    assert.deepEqual(history.messages.map(unwrapped), [
+      ...PROMPT,
+      { role: 'assistant', content: 'ok' },
+    ]);
     assert.equal(provider.requests.length, 1, 'a list queued behind it is one request');
   } finally {
     await agent.stop();

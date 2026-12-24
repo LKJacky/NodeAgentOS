@@ -28,7 +28,7 @@ class LengthProvider implements Provider {
     this.requests += 1;
     yield { type: 'content', text: 'x' };
     yield { type: 'finish', reason: 'length' };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -49,7 +49,7 @@ class CutOnceProvider implements Provider {
       yield { type: 'content', text: ', and the rest' };
       yield { type: 'finish', reason: 'stop' };
     }
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -61,7 +61,7 @@ class QuietProvider implements Provider {
 
   async *stream(_request: ChatRequest): AsyncGenerator<StreamEvent> {
     yield { type: 'content', text: '' };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 

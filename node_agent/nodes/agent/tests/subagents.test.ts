@@ -55,12 +55,12 @@ class Script implements Provider {
         name: step.call.function.name,
         arguments: step.call.function.arguments,
       };
-      yield { type: 'end', previous_response_id: null };
+      yield { type: 'end' };
       return;
     }
     yield { type: 'content', text: step.text };
     yield { type: 'usage', usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 } };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -111,25 +111,25 @@ class Held implements Provider {
         name: 'create_agent',
         arguments: JSON.stringify({ name: 'helper', icon: ICON }),
       };
-      yield { type: 'end', previous_response_id: null };
+      yield { type: 'end' };
       return;
     }
     if (said.includes('keep talking')) {
       yield { type: 'content', text: 'the main agent speaking' };
       await this.#hold(request.signal);
       if (request.signal?.aborted) return;
-      yield { type: 'end', previous_response_id: null };
+      yield { type: 'end' };
       return;
     }
     if (said.includes('say something')) {
       yield { type: 'content', text: 'the child speaking' };
       await this.#hold(request.signal);
       if (request.signal?.aborted) return;
-      yield { type: 'end', previous_response_id: null };
+      yield { type: 'end' };
       return;
     }
     yield { type: 'content', text: 'ready' };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 
@@ -750,7 +750,6 @@ async function startWithProviders(
     chat: (args: Record<string, unknown>) => ({
       message: { content: `answer from ${String(args.name)}` },
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
-      previous_response_id: null,
     }),
     start_stream: () => ({ stream_id: stream.id, topic: `provider.stream.${stream.id}` }),
     stream_ready: () => {
@@ -1040,7 +1039,7 @@ test('a sub-agent reads the stream of the provider it was handed', async () => {
   // family's shared stream hub observable.
   net.node('local-provider', 'the local endpoint', {
     providers: () => ({ providers: [{ name: 'fast' }] }),
-    chat: () => ({ message: { content: 'from chat' }, previous_response_id: null }),
+    chat: () => ({ message: { content: 'from chat' } }),
     start_stream: () => ({ stream_id: id, topic: `provider.stream.${id}` }),
     stream_ready: () => {
       deliver({ stream_id: id, event: 'chunk', chunk: { delta: { content: 'from the child' } } });

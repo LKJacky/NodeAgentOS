@@ -47,7 +47,7 @@ class ScriptedStream implements Provider {
   }
 
   async chat(): Promise<ChatReply> {
-    return { content: 'not streamed', previous_response_id: null };
+    return { content: 'not streamed' };
   }
 
   async *stream(): AsyncGenerator<StreamEvent> {
@@ -85,7 +85,7 @@ test('consecutive chunks publish only what arrived, never the line so far', asyn
     { type: 'content', text: 'Hel' },
     { type: 'content', text: 'lo, ' },
     { type: 'content', text: 'world' },
-    { type: 'end', previous_response_id: null },
+    { type: 'end' },
   ]);
   const agent = await startAgent({ net: new FakeNet(), provider });
   try {
@@ -157,7 +157,7 @@ test('the round still commits the whole line, after its deltas', async () => {
   const provider = new ScriptedStream([
     { type: 'content', text: 'two ' },
     { type: 'content', text: 'words' },
-    { type: 'end', previous_response_id: null },
+    { type: 'end' },
   ]);
   const agent = await startAgent({ net: new FakeNet(), provider });
   try {
@@ -259,11 +259,7 @@ test('a gap in the seq is a gap, and the node can say where the stream stands', 
     release = resolve;
   });
   const provider = new ScriptedStream(
-    [
-      { type: 'content', text: 'first ' },
-      { type: 'content', text: 'second' },
-      { type: 'end', previous_response_id: null },
-    ],
+    [{ type: 'content', text: 'first ' }, { type: 'content', text: 'second' }, { type: 'end' }],
     gate,
   );
   const agent = await startAgent({ net: new FakeNet(), provider });
@@ -325,11 +321,7 @@ test('a stopped round ends its stream and keeps the partial answer', async () =>
     release = resolve;
   });
   const provider = new ScriptedStream(
-    [
-      { type: 'content', text: 'half an ' },
-      { type: 'content', text: 'answer' },
-      { type: 'end', previous_response_id: null },
-    ],
+    [{ type: 'content', text: 'half an ' }, { type: 'content', text: 'answer' }, { type: 'end' }],
     gate,
   );
   const agent = await startAgent({ net: new FakeNet(), provider });
@@ -363,7 +355,7 @@ test('a sub-agent streams on its own topic, under its own name', async () => {
   const provider = new ScriptedStream([
     { type: 'content', text: 'from ' },
     { type: 'content', text: 'the child' },
-    { type: 'end', previous_response_id: null },
+    { type: 'end' },
   ]);
   const agent = await startAgent({ net: new FakeNet(), provider });
   try {
@@ -395,7 +387,7 @@ test('malformed tool arguments are normalized before they are stored', async () 
     readonly requests: ChatRequest[] = [];
 
     async chat(): Promise<ChatReply> {
-      return { content: 'not streamed', previous_response_id: null };
+      return { content: 'not streamed' };
     }
 
     async *stream(request: ChatRequest): AsyncGenerator<StreamEvent> {
@@ -408,11 +400,11 @@ test('malformed tool arguments are normalized before they are stored', async () 
           name: 'run_on_node',
           arguments: '{"node": computer, "tool": "shell"}',
         };
-        yield { type: 'end', previous_response_id: null };
+        yield { type: 'end' };
         return;
       }
       yield { type: 'content', text: 'recovered' };
-      yield { type: 'end', previous_response_id: null };
+      yield { type: 'end' };
     }
   }
 
@@ -443,7 +435,7 @@ test('malformed tool arguments are normalized before they are stored', async () 
 });
 
 test('a round that streams no news publishes no stream at all', async () => {
-  const provider = new ScriptedStream([{ type: 'end', previous_response_id: null }]);
+  const provider = new ScriptedStream([{ type: 'end' }]);
   const agent = await startAgent({ net: new FakeNet(), provider });
   try {
     await agent.call('chat', { msg: { role: 'user', content: 'go' } });

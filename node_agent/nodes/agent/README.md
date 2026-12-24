@@ -63,8 +63,8 @@ same path:
 - a **`provider`** row is dialled in the agent's own process. The rows are filed in the bus history
   under the provider node's name, so the node hands one over (its `row` capability, declared for
   `agent`) and the agent then speaks to the endpoint itself, through `@node-agent/provider`'s core -
-  the same wires, chunk parsing and failure sentences the node uses. Deltas, `usage`, the stateful
-  handle, errors, abort and the idle bound are the same as before; what is gone is the round trip, the
+  the same wires, chunk parsing and failure sentences the node uses. Deltas, `usage`, the opaque
+  provider state, errors, abort and the idle bound are the same as before; what is gone is the round trip, the
   stream topic and the subscribe/start dance per answer. A row that cannot be handed over is an error
   naming the row - never a quiet fall back to the bus.
 - a **`local-provider`** row stays on the bus, streamed over `start_stream` / `stream_ready`: that

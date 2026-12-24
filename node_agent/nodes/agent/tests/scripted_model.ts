@@ -162,7 +162,6 @@ export class ScriptedProvider implements Provider {
     return {
       content: line.content,
       ...(line.tool_calls !== undefined ? { tool_calls: line.tool_calls } : {}),
-      previous_response_id: null,
     };
   }
 
@@ -180,7 +179,7 @@ export class ScriptedProvider implements Provider {
         arguments: toolCall.function.arguments,
       };
     }
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 

@@ -24,7 +24,7 @@ class GatedProvider implements Provider {
   async *stream(): AsyncGenerator<StreamEvent> {
     await this.#gate;
     yield { type: 'content', text: '' };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 

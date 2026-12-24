@@ -342,7 +342,6 @@ export class AgentRuntime {
   #closing: Promise<void> | null = null;
   #provider: Provider | null = null;
   #providerName: string | null = null;
-  #providerRevision: number | null = null;
   /** This agent's own settings, as its page last saved them: only the fields somebody chose, so a
    *  field nobody touched keeps following the deployment's default. */
   #stored: SettingsPatch = {};
@@ -726,26 +725,6 @@ export class AgentRuntime {
       return unit.revision > 0 && typeof unit.meta.name === 'string' ? unit.meta.name : null;
     } catch {
       return null;
-    }
-  }
-
-  async #persistActiveProvider(name: string): Promise<void> {
-    if (!this.cache.enabled) return;
-    try {
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        const unit = activeProviderStorage(this.bus(), this.unitPrefix);
-        await unit.load();
-        unit.meta = { name };
-        try {
-          await unit.save();
-          this.#providerRevision = unit.revision;
-          return;
-        } catch (error) {
-          if (attempt === 2) throw error;
-        }
-      }
-    } catch (error) {
-      console.warn(`agent: could not store the active provider: ${String(error)}`);
     }
   }
 

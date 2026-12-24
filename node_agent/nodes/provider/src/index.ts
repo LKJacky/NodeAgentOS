@@ -7,8 +7,8 @@
 // process; each row selects its own protocol.
 //
 //   providers {} | save_provider {name, config} | delete_provider {name}
-//   chat {name, messages, tools?, max_completion_tokens?, previous_response_id?}
-//   start_stream {name, messages, tools?, max_completion_tokens?, previous_response_id?} -> {stream_id, topic}
+//   chat {name, messages, tools?, max_completion_tokens?}
+//   start_stream {name, messages, tools?, max_completion_tokens?} -> {stream_id, topic}
 //   stream_ready {stream_id} -> {started}
 //   cancel_stream {stream_id} -> {canceled}
 //   ui
@@ -118,7 +118,6 @@ type StreamSession = {
   readonly messages: Message[];
   readonly tools: ToolSpec[] | null;
   readonly limit: number | null;
-  readonly previous: string | null;
   readonly controller: AbortController;
   /** True once `stream_ready` said go: the model is being dialled, or has answered. */
   started: boolean;
@@ -275,7 +274,6 @@ class ProviderManager {
       messages: request.messages,
       tools: request.tools,
       limit: request.limit,
-      previous: request.previous,
       controller: new AbortController(),
       started: false,
       expiry: null,
@@ -348,7 +346,6 @@ class ProviderManager {
         session.messages,
         session.tools,
         session.limit,
-        session.previous,
         controller.signal,
       );
       for await (const chunk of stream) {

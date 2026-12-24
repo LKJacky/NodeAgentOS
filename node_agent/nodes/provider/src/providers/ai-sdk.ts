@@ -156,6 +156,10 @@ function transcript(messages: Message[], source: string): ModelMessage[] {
           if (parsed.success && sdkState(source, [parsed.data])?.digest === saved.digest)
             return parsed.data;
         }
+        // Reasoning is replayed only from the SDK parts above (encrypted reasoning items on
+        // Responses, reasoning_content on Chat Completions), and only when the visible answer,
+        // reasoning and tool calls are unchanged. Public fields from another wire (or a rebuilt
+        // history) are never forwarded: that is how Anthropic thinking stays private.
         return {
           role,
           content: [...(content ? [{ type: 'text' as const, text: text(content) }] : []), ...calls],
@@ -226,10 +230,21 @@ function wireTranscript(messages: Message[], protocol: string, source: string): 
   return rest;
 }
 
+// The tools are the start of every prompt, so their order has to be byte-stable across rounds:
+// a caller that rebuilds the list in another order would otherwise miss the prefix cache on the
+// very first block. Sort by name once, here, where the wire shape is decided.
+function orderedTools(tools: readonly ToolSpec[]): ToolSpec[] {
+  return [...tools].sort((a, b) => {
+    const left = a.function?.name ?? '';
+    const right = b.function?.name ?? '';
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+}
+
 function toolSet(tools?: ToolSpec[] | null): ToolSet | undefined {
   if (!tools?.length) return undefined;
   return Object.fromEntries(
-    tools.map(({ function: fn }) => {
+    orderedTools(tools).map(({ function: fn }) => {
       if (!fn?.name) throw new Error('AI SDK tool needs a function name');
       // No execute callback: the agent owns tool execution and the next turn.
       return [
@@ -255,10 +270,14 @@ function callOf(call: { toolCallId: string; toolName: string; input: unknown }):
 function usageOf(usage: LanguageModelUsage): Usage | null {
   const { inputTokens, outputTokens, totalTokens } = usage;
   if (inputTokens == null && outputTokens == null && totalTokens == null) return null;
+  // The SDK turns OpenAI's input_tokens_details.cached_tokens into inputTokenDetails.cacheReadTokens;
+  // surfacing it is the only way a caller can tell whether the prompt cache was reused.
+  const cached = usage.inputTokenDetails?.cacheReadTokens ?? 0;
   return {
     prompt_tokens: inputTokens ?? 0,
     completion_tokens: outputTokens ?? 0,
     total_tokens: totalTokens ?? (inputTokens ?? 0) + (outputTokens ?? 0),
+    ...(cached > 0 && { cached_tokens: cached }),
   };
 }
 
@@ -323,11 +342,37 @@ export class AiSdkProvider extends Provider {
     ]);
   }
 
+  /** Which providerOptions namespace the Responses wire reads the cache key from. Chat Completions
+   *  has no such field: the same stable prefix (leading system/developer blocks, sorted tools) is
+   *  cached automatically on both wires. */
+  private cacheProvider(): 'openai' | 'azure' | null {
+    if (this.upstream.protocol === 'responses') return 'openai';
+    if (this.upstream.protocol === 'azure') return 'azure';
+    return null;
+  }
+
+  private providerOptions() {
+    const name = this.cacheProvider();
+    if (name === null) return undefined;
+    // The cache key is a hash of this provider row: every request the row serves is routed to the
+    // same shard. The wire is stateless (`store: false`), so nothing relies on server-side items;
+    // encrypted reasoning is requested so a replayed reasoning part can travel inline instead of as
+    // an item_reference. `prompt_cache_retention` is a row setting we removed and is not sent.
+    return {
+      [name]: {
+        promptCacheKey: `na-${this.source().slice(0, 32)}`,
+        store: false,
+        include: ['reasoning.encrypted_content'],
+      },
+    };
+  }
+
   private async options(messages: Message[], tools?: ToolSpec[] | null, limit?: number | null) {
     const { api_key, model_name, thinking_effort, timeout } = this.config;
     // Only explicitly anonymous protocols can omit a key; never use host credentials.
     if ((!api_key?.trim() && !this.upstream.anonymous) || !model_name.trim())
       throw new Error(blankProviderMessage());
+    const providerOptions = this.providerOptions();
     return {
       model: await upstreamModel(this.upstream, model_name, api_key, this.fetcher),
       // The agent inserts system notices mid-turn; moving them to instructions would reorder history.
@@ -338,6 +383,7 @@ export class AiSdkProvider extends Provider {
       reasoning: thinking_effort ?? undefined,
       timeout: timeout == null ? undefined : timeout * 1000,
       maxRetries: 0,
+      ...(providerOptions && { providerOptions }),
     };
   }
 
@@ -354,11 +400,12 @@ export class AiSdkProvider extends Provider {
         role: 'assistant',
         content: result.text,
         ...(state && { provider_state: state }),
-        ...(result.reasoningText && { reasoning_content: result.reasoningText }),
+        ...(result.finalStep.reasoningText && {
+          reasoning_content: result.finalStep.reasoningText,
+        }),
         ...(result.toolCalls.length && { tool_calls: result.toolCalls.map(callOf) }),
       },
-      usage: usageOf(result.totalUsage),
-      previous_response_id: null,
+      usage: usageOf(result.usage),
     };
   }
 
@@ -366,7 +413,6 @@ export class AiSdkProvider extends Provider {
     messages: Message[],
     tools?: ToolSpec[] | null,
     limit?: number | null,
-    _previous?: string | null,
     signal?: AbortSignal,
   ): AsyncGenerator<StreamOutput, void, unknown> {
     const options = await this.options(messages, tools, limit);

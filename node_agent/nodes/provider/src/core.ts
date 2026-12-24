@@ -86,7 +86,6 @@ export type ProviderRequest = {
   readonly messages: Message[];
   readonly tools: ToolSpec[] | null;
   readonly limit: number | null;
-  readonly previous: string | null;
 };
 
 /** Check one `chat` / `start_stream` argument set against the rows, and build the wire it names.
@@ -112,9 +111,6 @@ export function providerRequest(
     (!Number.isInteger(limit) || typeof limit === 'boolean')
   )
     throw new Error('max_completion_tokens must be an integer or null');
-  const previous = args.previous_response_id;
-  if (previous !== undefined && previous !== null && typeof previous !== 'string')
-    throw new Error('previous_response_id must be a string or null');
   return {
     // The row's name travels with the provider: a connection that fails says which row and which
     // host, instead of the SDK's bare "Connection error."
@@ -122,19 +118,13 @@ export function providerRequest(
     messages: messages as Message[],
     tools: (tools as ToolSpec[] | undefined) ?? null,
     limit: (limit as number | undefined) ?? null,
-    previous: (previous as string | undefined) ?? null,
   };
 }
 
 /** One non-streamed answer, with the wire closed whichever way it ended. */
 export async function runChat(request: ProviderRequest): Promise<ChatOutput> {
   try {
-    return await request.provider.chat(
-      request.messages,
-      request.tools,
-      request.limit,
-      request.previous,
-    );
+    return await request.provider.chat(request.messages, request.tools, request.limit);
   } finally {
     await request.provider.close();
   }

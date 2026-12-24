@@ -48,7 +48,8 @@ export type Message = {
   usage?: TokenUsage;
   at?: string;
   took_ms?: number;
-  /** An opaque handle a stateful provider returned with this answer (`provider_state`). */
+  /** Opaque provider state returned with this answer (`provider_state`), replayed only when the
+   *  visible message is unchanged. */
   provider_state?: unknown;
   /** Why the model stopped this line (`stop`, `length`, `tool_calls`, ...). `length` is the one
    *  worth acting on: the answer was cut off at the output cap, not finished. */
@@ -71,14 +72,13 @@ export type StreamEvent =
    *  and the round writes it onto the line it commits. */
   | { readonly type: 'finish'; readonly reason: string | null }
   | { readonly type: 'state'; readonly state: unknown }
-  | { readonly type: 'end'; readonly previous_response_id?: string | null };
+  | { readonly type: 'end' };
 
 /** One provider-neutral request. Everything a provider may be handed, and nothing it may not. */
 export type ChatRequest = {
   readonly messages: readonly Message[];
   readonly tools?: readonly ToolSpec[];
   readonly max_completion_tokens?: number;
-  readonly previous_response_id?: string | null;
   /** Aborting ends the turn, and the stream that turn opened is cancelled by its own id. */
   readonly signal?: AbortSignal;
 };
@@ -89,7 +89,6 @@ export type ChatReply = {
   readonly reasoning_content?: string;
   readonly tool_calls?: ToolCall[];
   readonly usage?: TokenUsage;
-  readonly previous_response_id?: string | null;
   readonly provider_state?: unknown;
 };
 

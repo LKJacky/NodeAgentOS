@@ -1,7 +1,7 @@
 // The model side of the agent: the transcript and its context budget, the transcript written down
 // as history units, and the provider nodes a bus carries (`provider` / `local-provider`, one row
-// per named model). A compression or a provider switch drops the stateful handle and sends the
-// active context again from scratch; a turn writes its new lines, then advances the count unit
+// per named model). A compression or a provider switch drops the cached token count, and every
+// round sends the active context in full; a turn writes its new lines, then advances the count unit
 // atomically with an expected revision.
 import type { BindingScope, UnitContext } from '@node-agent/sdk';
 import {
@@ -254,9 +254,6 @@ export type RoundResult = { readonly message: Message; readonly canceled: boolea
 export class CachedModel {
   messages = new WindowMessages();
   provider: Provider;
-  previousResponseId: string | null = null;
-  /** How many leading lines of the active context the provider already has. */
-  sentMessages = 0;
   readonly usage: UsageSummary = emptyUsage();
   /** The prompt tokens the provider last reported for the active context; 0 while no count is
    *  known (a fresh model, a provider switch, a restart that saved none). A count is saved with the
@@ -353,8 +350,6 @@ export class CachedModel {
    *  cached number is dropped rather than carried over. */
   setProvider(provider: Provider): void {
     this.provider = provider;
-    this.previousResponseId = null;
-    this.sentMessages = 0;
     this.cachedNumTokens = 0;
   }
 
@@ -369,21 +364,6 @@ export class CachedModel {
       ...this.messages.absoluteSlice(this.messages.forgotten, this.messages.total),
       ...extra,
     ];
-  }
-
-  /** What goes on the wire: full context, or the unsent suffix plus the handle that names the rest. */
-  requestMessages(extra: readonly Message[] = []): {
-    messages: Message[];
-    previous: string | null;
-  } {
-    const active = this.activeMessages(extra);
-    if (this.previousResponseId === null || this.sentMessages > active.length) {
-      return { messages: active, previous: null };
-    }
-    return {
-      messages: active.slice(this.sentMessages),
-      previous: this.previousResponseId,
-    };
   }
 
   /** One streamed round: the assistant line it commits, and whether it was cut short.
@@ -425,13 +405,12 @@ export class CachedModel {
     const started = Date.now();
     await this.maybeCompress(tools);
 
-    const outgoing = this.requestMessages();
+    const outgoing = this.activeMessages();
     let content = '';
     let reasoning = '';
     const calls = new Map<number, { id: string; name: string; arguments: string }>();
     let rawUsage: TokenUsage | undefined;
     let providerState: unknown;
-    let nextResponseId: string | null | undefined;
     let finishReason: string | null = null;
     let canceled = false;
 
@@ -451,9 +430,8 @@ export class CachedModel {
 
     try {
       const stream = this.provider.stream({
-        messages: outgoing.messages,
+        messages: outgoing,
         tools: wireTools(tools, this.messages.forgotten, this.radicalForget),
-        previous_response_id: outgoing.previous,
         signal: options.signal,
         ...(this.maxCompletionTokens === null
           ? {}
@@ -490,7 +468,6 @@ export class CachedModel {
         } else if (event.type === 'finish') finishReason = event.reason;
         else if (event.type === 'usage') rawUsage = event.usage;
         else if (event.type === 'state') providerState = event.state;
-        else if (event.type === 'end') nextResponseId = event.previous_response_id ?? null;
       }
     } catch (error) {
       // A stream the reader stopped throws whatever the transport calls an abort; the partial answer
@@ -528,12 +505,6 @@ export class CachedModel {
     }
 
     await this.pushMessages([message]);
-    if (!canceled) {
-      // A successful round owns the new upstream position. On cancellation the previous one stays,
-      // so the partial answer is replayed as a delta next time.
-      this.previousResponseId = nextResponseId ?? null;
-      this.sentMessages = nextResponseId != null ? this.activeMessages().length : 0;
-    }
     return { message, canceled };
   }
 
@@ -579,7 +550,6 @@ export class CachedModel {
       messages: this.activeMessages(),
       tools: wireTools(tools, this.messages.forgotten, this.radicalForget),
       max_completion_tokens: 16,
-      previous_response_id: null,
     });
     this.cachedNumTokens = reply.usage?.prompt_tokens ?? 0;
   }
@@ -614,8 +584,6 @@ export class CachedModel {
         `${this.messages.length} held, ${this.messages.forgotten} forgotten`;
     }
     this.nextForgetIndex = -1;
-    this.previousResponseId = null;
-    this.sentMessages = 0;
     await this.recomputeCachedNumTokens(tools);
   }
 
@@ -1074,13 +1042,12 @@ export function abortable<T>(wait: Promise<T>, signal?: AbortSignal): Promise<T>
   });
 }
 
-/** Maps one provider chunk (`{delta, usage?, previous_response_id?, provider_state?}`) to events. */
+/** Maps one provider chunk (`{delta, usage?, provider_state?}`) to events. */
 export function chunkEvents(chunk: unknown, calls: Map<number, string>): StreamEvent[] {
   if (typeof chunk !== 'object' || chunk === null) return [];
   const payload = chunk as {
     delta?: { content?: unknown; reasoning_content?: unknown; tool_calls?: unknown };
     usage?: unknown;
-    previous_response_id?: unknown;
     provider_state?: unknown;
     finish_reason?: unknown;
   };
@@ -1199,9 +1166,6 @@ export class NodeProvider implements Provider {
       ...(request.max_completion_tokens !== undefined
         ? { max_completion_tokens: request.max_completion_tokens }
         : {}),
-      ...(request.previous_response_id !== undefined && request.previous_response_id !== null
-        ? { previous_response_id: request.previous_response_id }
-        : {}),
     };
   }
 
@@ -1210,7 +1174,6 @@ export class NodeProvider implements Provider {
     const reply = await this.#bus().call<{
       message?: { content?: unknown; reasoning_content?: unknown; tool_calls?: unknown };
       usage?: unknown;
-      previous_response_id?: unknown;
     }>(node, cap, this.#request({ name }, request));
     const message = reply?.message ?? {};
     const calls = Array.isArray(message.tool_calls)
@@ -1224,8 +1187,6 @@ export class NodeProvider implements Provider {
         : {}),
       ...(calls !== undefined && calls.length > 0 ? { tool_calls: calls } : {}),
       ...(usage !== undefined ? { usage } : {}),
-      previous_response_id:
-        typeof reply?.previous_response_id === 'string' ? reply.previous_response_id : null,
     };
   }
 
@@ -1260,7 +1221,6 @@ export class NodeProvider implements Provider {
     let completed = false;
     let ended = false;
     const callIndexes = new Map<number, string>();
-    let previousResponseId: string | null | undefined;
     // One idle timeout for the whole stream: a provider that stalls between events fails the turn,
     // while one that merely thinks for longer than a chunk usually takes is left alone. The
     // deployment's number: NODE_AGENT_STREAM_IDLE_MS, or this package's default under it.
@@ -1278,12 +1238,6 @@ export class NodeProvider implements Provider {
         if (event === undefined) throw new Error('the provider stream ended without a done event');
         const kind = event.event;
         if (kind === 'chunk') {
-          // A stateful provider hands back the handle of the answer it is building; the next
-          // request sends only what came after it.
-          const chunk = event.chunk as { previous_response_id?: unknown } | undefined;
-          if (typeof chunk?.previous_response_id === 'string') {
-            previousResponseId = chunk.previous_response_id;
-          }
           for (const chunkEvent of chunkEvents(event.chunk, callIndexes)) yield chunkEvent;
         } else if (kind === 'error') {
           throw new Error(String(event.error ?? 'provider stream failed'));
@@ -1293,7 +1247,7 @@ export class NodeProvider implements Provider {
         }
       }
       ended = true;
-      yield { type: 'end', previous_response_id: previousResponseId ?? null };
+      yield { type: 'end' };
     } finally {
       this.#hub.close(streamId);
       if (!completed && !ended) {

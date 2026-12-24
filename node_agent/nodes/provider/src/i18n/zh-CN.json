@@ -106,15 +106,13 @@
         "name": "服务商",
         "messages": "消息",
         "tools": "工具",
-        "max_completion_tokens": "最大回复 token 数",
-        "previous_response_id": "上一条响应 id"
+        "max_completion_tokens": "最大回复 token 数"
       },
       "start_stream": {
         "name": "服务商",
         "messages": "消息",
         "tools": "工具",
-        "max_completion_tokens": "最大回复 token 数",
-        "previous_response_id": "上一条响应 id"
+        "max_completion_tokens": "最大回复 token 数"
       },
       "stream_ready": {
         "stream_id": "流 id"

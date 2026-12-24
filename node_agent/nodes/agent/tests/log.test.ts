@@ -19,7 +19,7 @@ class RecordingProvider implements Provider {
     this.seen.push(request);
     yield { type: 'content', text: 'ok' };
     yield { type: 'usage', usage: { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 } };
-    yield { type: 'end', previous_response_id: null };
+    yield { type: 'end' };
   }
 }
 

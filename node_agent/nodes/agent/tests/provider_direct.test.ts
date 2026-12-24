@@ -3,8 +3,9 @@
 //
 // The two halves this file holds apart: which seam a selection means (`provider` -> the provider
 // package's core in this process, `local-provider` -> the bus as before), and that a call made
-// directly carries what the bus path carried - deltas, usage, the stateful handle, the provider's
-// own error sentence, a cancel and an idle bound - without ever asking the node to do the model call.
+// directly carries what the bus path carried - deltas, usage, the opaque provider state, the
+// provider's own error sentence, a cancel and an idle bound - without ever asking the node to do the
+// model call.
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { test } from 'node:test';
@@ -78,7 +79,6 @@ class FakeCore {
       this.plan.answer ?? {
         message: { content: 'measured' },
         usage: null,
-        previous_response_id: null,
       }
     );
   }
@@ -235,7 +235,6 @@ test('a local-provider row still goes over the bus, and the core is never built 
     chat: () => ({
       message: { content: '' },
       usage: { prompt_tokens: 3, completion_tokens: 0, total_tokens: 3 },
-      previous_response_id: null,
     }),
     start_stream: () => {
       asked.push('start_stream');
@@ -336,7 +335,7 @@ test('a provider node too old to hand a row over says so instead of dialling not
   const tenantId = 'old';
   const net = new FakeNet().withHistory().node('provider', 'the shared providers', {
     providers: () => ({ providers: [{ name: 'fast' }], persistent: true }),
-    chat: () => ({ message: { content: 'from the bus' }, previous_response_id: null }),
+    chat: () => ({ message: { content: 'from the bus' } }),
   });
   const { build, rows } = recordingBuilder(new FakeCore({}));
   const agent = await startAgent({ net, tenantId, runtime: { buildProvider: build } });
@@ -397,7 +396,6 @@ test('a direct stream maps every chunk the way the bus path maps an event', asyn
       },
       { delta: { tool_calls: [{ index: 0, function: { arguments: '}' } }] } },
       { delta: {}, usage: USAGE },
-      { delta: {}, previous_response_id: 'resp-1' },
     ],
   });
   const events = await drain(provider, { ...REQUEST, tools: [TOOL], max_completion_tokens: 64 });
@@ -408,11 +406,6 @@ test('a direct stream maps every chunk the way the bus path maps an event', asyn
   assert.equal((events[0] as { text: string }).text, 'think ');
   assert.equal((events[1] as { text: string }).text, 'hel');
   assert.deepEqual((events[5] as { usage: unknown }).usage, USAGE);
-  assert.equal(
-    (events.at(-1) as { previous_response_id?: string | null }).previous_response_id,
-    'resp-1',
-    'the handle a stateful provider returned reaches the model',
-  );
   assert.equal(core.streams.length, 1);
   assert.deepEqual(core.asked.at(-1)?.tools, undefined, 'a stream is not measured with a chat');
   assert.equal(core.streams[0]?.messages.at(-1)?.content, 'hi');
@@ -443,12 +436,11 @@ test('a direct stream that goes quiet past the idle timeout fails the turn', asy
 
 test('a direct chat reports usage and closes the wire', async () => {
   const { provider, core } = direct({
-    answer: { message: { content: 'measured' }, usage: USAGE, previous_response_id: 'resp-2' },
+    answer: { message: { content: 'measured' }, usage: USAGE },
   });
   const reply = await provider.chat({ ...REQUEST, max_completion_tokens: 16 });
   assert.equal(reply.content, 'measured');
   assert.deepEqual(reply.usage, USAGE);
-  assert.equal(reply.previous_response_id, 'resp-2');
   assert.equal(core.asked[0]?.limit, 16);
   assert.equal(core.closed, 1);
 });

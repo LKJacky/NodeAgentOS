@@ -38,7 +38,18 @@ The TypeScript runtime uses a single `AiSdkProvider` for remote and in-process c
 Legacy `type` values migrate on read: `openai` → `openai-compatible` (default OpenAI v1),
 `anthropic` / `claude` → `anthropic` (append `/v1` if missing), `deepseek` → `deepseek`,
 `responses` → `responses`. The persisted shape on save is `{type: "ai-sdk", upstream, ...}`.
-Send full transcripts, including tool results; Responses no longer uses `previous_response_id`.
+Send full transcripts, including tool results: every wire is used the same way, statelessly. The
+provider keeps no conversation handle, so Responses and Chat Completions both resend the whole
+transcript and rely on the automatic prefix cache; tools are sorted by name so that prefix is
+byte-stable across rounds. OpenAI Responses (`responses` and `azure`) requests carry a
+`prompt_cache_key` hashed from the provider row, so every request through that row is routed to the
+same cache shard. Responses requests send `store: false` with
+`include: ["reasoning.encrypted_content"]`, so a replayed reasoning item travels inline as encrypted
+content instead of an `item_reference` into a server store, and it stays inside the cached prefix.
+`prompt_cache_retention` is not sent (the upstream default applies). Chat Completions replays a
+reasoning model's `reasoning_content` the same way, through the saved SDK parts in `provider_state`;
+public fields from another wire (or a rebuilt history) are never forwarded. When either wire reports
+cached tokens, `usage.cached_tokens` carries them.
 Old private state is not replayed. Use `extra_body` only on Chat Completions (`openai`,
 `openai-compatible`, `deepseek`). Legacy `organization` is retained, but its header is sent only to the official HTTPS OpenAI origin, not proxies. The SDK controls reasoning presets and token field names.
 

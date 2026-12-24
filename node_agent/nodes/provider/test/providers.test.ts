@@ -307,13 +307,10 @@ test('responses sends the full history without reusing a response handle', async
     ],
     null,
     null,
-    'resp_0',
   );
   assert.equal(seen[0]?.url, 'https://example.test/v1/responses');
   const body = JSON.parse(String(seen[0]?.init.body));
   assert.match(JSON.stringify(body.input), /be brief/);
-  assert.equal(body.previous_response_id, undefined);
-  assert.equal(out.previous_response_id, null);
   assert.equal(out.message.tool_calls?.[0]?.id, 'call_1');
   assert.deepEqual(out.usage, { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 });
 });
@@ -406,7 +403,380 @@ test('responses streams text, a tool call and usage as neutral chunks', async ()
   assert.equal(calls[0]?.function?.arguments, '{"path":"a"}');
   const last = chunks.at(-1);
   assert.deepEqual(last?.usage, { prompt_tokens: 5, completion_tokens: 3, total_tokens: 8 });
-  assert.equal(last?.previous_response_id, undefined);
+});
+
+function responsesAnswer(usage: unknown = { input_tokens: 3, output_tokens: 2 }): Response {
+  return json({
+    id: 'resp_1',
+    created_at: 123,
+    model: 'gpt-5',
+    status: 'completed',
+    output: [
+      {
+        type: 'message',
+        id: 'm1',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'ok', annotations: [] }],
+      },
+    ],
+    usage,
+  });
+}
+
+test('responses keys the prompt cache from the provider row and sorts its tools', async () => {
+  type Body = {
+    prompt_cache_key?: string;
+    store?: boolean;
+    include?: string[];
+    tools?: { name?: string }[];
+  };
+  const bodies: Body[] = [];
+  const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as Body);
+    return responsesAnswer({
+      input_tokens: 10,
+      output_tokens: 2,
+      input_tokens_details: { cached_tokens: 6 },
+    });
+  }) as typeof fetch;
+  const provider = buildProvider(
+    {
+      type: 'responses',
+      api_key: 'sk-test',
+      model_name: 'gpt-5',
+      base_url: 'https://example.test/v1',
+    },
+    fetcher,
+  );
+  const tools = [
+    { type: 'function' as const, function: { name: 'b' } },
+    { type: 'function' as const, function: { name: 'a' } },
+  ];
+  const first = [
+    { role: 'system' as const, content: 'policy' },
+    { role: 'user' as const, content: 'go' },
+  ];
+  const out = await provider.chat(first, tools);
+  await provider.chat(
+    [
+      ...first,
+      { role: 'assistant' as const, content: 'ok' },
+      { role: 'user' as const, content: 'more' },
+    ],
+    [...tools].reverse(),
+  );
+  await provider.chat(
+    [
+      { role: 'system' as const, content: 'another policy' },
+      { role: 'user' as const, content: 'go' },
+    ],
+    tools,
+  );
+  assert.match(bodies[0]?.prompt_cache_key ?? '', /^na-[0-9a-f]{32}$/);
+  assert.equal(
+    bodies[1]?.prompt_cache_key,
+    bodies[0]?.prompt_cache_key,
+    'the provider row hash stays the same as the transcript grows',
+  );
+  assert.equal(
+    bodies[2]?.prompt_cache_key,
+    bodies[0]?.prompt_cache_key,
+    'and does not depend on the system block',
+  );
+  const other = buildProvider(
+    {
+      type: 'responses',
+      api_key: 'sk-test',
+      model_name: 'gpt-5b',
+      base_url: 'https://example.test/v1',
+    },
+    fetcher,
+  );
+  await other.chat(first, tools);
+  assert.notEqual(
+    bodies[3]?.prompt_cache_key,
+    bodies[0]?.prompt_cache_key,
+    'another provider row hashes to another key',
+  );
+  assert.deepEqual(
+    bodies[0]?.tools?.map((tool) => tool.name),
+    ['a', 'b'],
+    'tool order is byte-stable whatever order the caller supplied',
+  );
+  assert.deepEqual(
+    bodies[1]?.tools?.map((tool) => tool.name),
+    ['a', 'b'],
+    'and stays stable on the next round',
+  );
+  assert.equal(bodies[0]?.store, false, 'stateless requests do not rely on server-stored items');
+  assert.equal(
+    'prompt_cache_retention' in (bodies[0] ?? {}),
+    false,
+    'retention is left to the upstream default',
+  );
+  assert.deepEqual(bodies[0]?.include, ['reasoning.encrypted_content']);
+  assert.deepEqual(out.usage, {
+    prompt_tokens: 10,
+    completion_tokens: 2,
+    total_tokens: 12,
+    cached_tokens: 6,
+  });
+});
+
+test('responses replays reasoning inline with encrypted content, not as a stored item', async () => {
+  type Body = { input?: Record<string, unknown>[]; store?: boolean; include?: string[] };
+  const bodies: Body[] = [];
+  const answers = [
+    json({
+      id: 'resp_r1',
+      created_at: 123,
+      model: 'gpt-5',
+      status: 'completed',
+      output: [
+        {
+          type: 'reasoning',
+          id: 'rs_1',
+          summary: [{ type: 'summary_text', text: 'thinking' }],
+          encrypted_content: 'enc-abc',
+        },
+        {
+          type: 'message',
+          id: 'msg_1',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: '333', annotations: [] }],
+        },
+      ],
+      usage: { input_tokens: 10, output_tokens: 30, input_tokens_details: { cached_tokens: 8 } },
+    }),
+    responsesAnswer(),
+  ];
+  let call = 0;
+  const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as Body);
+    return answers[call++] ?? responsesAnswer();
+  }) as typeof fetch;
+  const provider = buildProvider(
+    {
+      type: 'responses',
+      api_key: 'sk-test',
+      model_name: 'gpt-5',
+      base_url: 'https://example.test/v1',
+      thinking_effort: 'low',
+    },
+    fetcher,
+  );
+  const first = [
+    { role: 'system' as const, content: 'policy' },
+    { role: 'user' as const, content: '17*23?' },
+  ];
+  const r1 = await provider.chat(first, null, 64);
+  assert.equal(r1.message.content, '333');
+  assert.equal(r1.message.reasoning_content, 'thinking');
+  const state = r1.message.provider_state;
+  assert.ok(state, 'the reasoning part is kept as provider state');
+  await provider.chat(
+    [
+      ...first,
+      {
+        role: 'assistant' as const,
+        content: r1.message.content ?? '333',
+        ...(r1.message.reasoning_content !== undefined && {
+          reasoning_content: r1.message.reasoning_content,
+        }),
+        ...(state !== undefined && { provider_state: state }),
+      },
+      { role: 'user' as const, content: 'double it' },
+    ],
+    null,
+    64,
+  );
+  assert.equal(bodies[0]?.store, false, 'store is false so nothing depends on server-side storage');
+  assert.deepEqual(
+    bodies[0]?.include,
+    ['reasoning.encrypted_content'],
+    'encrypted reasoning is requested so it can be replayed statelessly',
+  );
+  const replay = bodies[1]?.input ?? [];
+  assert.equal(
+    replay.some((item) => item.type === 'item_reference'),
+    false,
+    'replayed items are inline, never item references into an empty store',
+  );
+  const reasoning = replay.find((item) => item.type === 'reasoning');
+  assert.deepEqual(reasoning, {
+    type: 'reasoning',
+    id: 'rs_1',
+    encrypted_content: 'enc-abc',
+    summary: [{ type: 'summary_text', text: 'thinking' }],
+  });
+  assert.ok(
+    replay.some((item) => item.role === 'assistant' && item.content === '333'),
+    'the assistant text is replayed inline too',
+  );
+});
+
+test('responses ignores legacy row cache controls and hashes the key from the row', async () => {
+  const seen: Seen[] = [];
+  const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+    seen.push({ url: String(url), init: init ?? {} });
+    return responsesAnswer();
+  }) as typeof fetch;
+  const row = {
+    type: 'responses',
+    api_key: 'sk-test',
+    model_name: 'gpt-5',
+    base_url: 'https://example.test/v1',
+    prompt_cache_key: 'conversation-1',
+    store: true,
+    prompt_cache_retention: '24h',
+  };
+  const provider = buildProvider(row, fetcher);
+  await provider.chat([{ role: 'user', content: 'hi' }]);
+  const body = JSON.parse(String(seen[0]?.init.body));
+  assert.match(body.prompt_cache_key, /^na-[0-9a-f]{32}$/);
+  assert.notEqual(body.prompt_cache_key, 'conversation-1');
+  assert.equal(body.store, false, 'store is fixed false, not taken from the row');
+  assert.equal('prompt_cache_retention' in body, false);
+  const saved = provider.dump();
+  assert.equal('prompt_cache_key' in saved, false, 'the row stores no cache key override');
+  assert.equal('store' in saved, false, 'the row stores no store switch');
+  assert.equal('prompt_cache_retention' in saved, false, 'the row stores no retention');
+});
+
+test('responses stream reports cached prompt tokens in the closing usage', async () => {
+  const events = [
+    { type: 'response.created', response: { id: 'resp_3', created_at: 123, model: 'gpt-5' } },
+    {
+      type: 'response.output_item.added',
+      output_index: 0,
+      item: { type: 'message', id: 'm1', role: 'assistant', content: [] },
+    },
+    {
+      type: 'response.output_text.delta',
+      item_id: 'm1',
+      content_index: 0,
+      output_index: 0,
+      delta: 'hi',
+    },
+    {
+      type: 'response.completed',
+      response: {
+        id: 'resp_3',
+        created_at: 123,
+        model: 'gpt-5',
+        usage: {
+          input_tokens: 8,
+          output_tokens: 1,
+          input_tokens_details: { cached_tokens: 5 },
+        },
+      },
+    },
+  ];
+  const provider = buildProvider(
+    {
+      type: 'responses',
+      api_key: 'sk-test',
+      model_name: 'gpt-5',
+      base_url: 'https://example.test/v1',
+    },
+    (async () => sse(events.map((event) => JSON.stringify(event)))) as typeof fetch,
+  );
+  const chunks: StreamOutput[] = [];
+  for await (const chunk of provider.chatStream([{ role: 'user', content: 'hi' }]))
+    chunks.push(chunk);
+  assert.deepEqual(chunks.at(-1)?.usage, {
+    prompt_tokens: 8,
+    completion_tokens: 1,
+    total_tokens: 9,
+    cached_tokens: 5,
+  });
+});
+
+test('chat completions replay reasoning_content and report cached tokens, like Responses', async () => {
+  type Body = {
+    messages?: { role?: string; content?: unknown; reasoning_content?: string }[];
+    store?: boolean;
+    include?: string[];
+    prompt_cache_key?: string;
+  };
+  const bodies: Body[] = [];
+  const answers = [
+    json({
+      choices: [
+        {
+          index: 0,
+          message: { role: 'assistant', content: '333', reasoning_content: 'thinking' },
+          finish_reason: 'stop',
+        },
+      ],
+      usage: {
+        prompt_tokens: 12,
+        completion_tokens: 9,
+        total_tokens: 21,
+        prompt_tokens_details: { cached_tokens: 7 },
+        completion_tokens_details: { reasoning_tokens: 4 },
+      },
+    }),
+    json({ choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: null }),
+    json({ choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: null }),
+  ];
+  let call = 0;
+  const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as Body);
+    return answers[call++] ?? answers[1];
+  }) as typeof fetch;
+  const provider = buildProvider(
+    {
+      type: 'openai',
+      api_key: 'sk-test',
+      model_name: 'gpt-test',
+      base_url: 'https://example.test/v1',
+    },
+    fetcher,
+  );
+  const first = [
+    { role: 'system' as const, content: 'policy' },
+    { role: 'user' as const, content: '17*23?' },
+  ];
+  const r1 = await provider.chat(first, null, 64);
+  assert.equal(r1.message.content, '333');
+  assert.equal(r1.message.reasoning_content, 'thinking');
+  assert.equal(r1.usage?.cached_tokens, 7);
+  assert.equal('store' in (bodies[0] ?? {}), false, 'chat completions has no store field');
+  assert.equal('include' in (bodies[0] ?? {}), false);
+  assert.equal('prompt_cache_key' in (bodies[0] ?? {}), false);
+  assert.ok(r1.message.provider_state, 'the SDK parts, including reasoning, are kept');
+  const history = [
+    ...first,
+    {
+      role: 'assistant' as const,
+      content: r1.message.content ?? '333',
+      ...(r1.message.reasoning_content !== undefined && {
+        reasoning_content: r1.message.reasoning_content,
+      }),
+      ...(r1.message.provider_state !== undefined && {
+        provider_state: r1.message.provider_state,
+      }),
+    },
+    { role: 'user' as const, content: 'double it' },
+  ];
+  await provider.chat(history, null, 64);
+  assert.equal(
+    bodies[1]?.messages?.at(-2)?.reasoning_content,
+    'thinking',
+    'unchanged history replays the saved SDK parts',
+  );
+  const rebuilt = [
+    ...first,
+    { role: 'assistant' as const, content: '333', reasoning_content: 'thinking' },
+    { role: 'user' as const, content: 'double it' },
+  ];
+  await provider.chat(rebuilt, null, 64);
+  assert.equal(
+    bodies[2]?.messages?.at(-2)?.reasoning_content,
+    undefined,
+    'public reasoning_content is never forwarded without matching provider_state',
+  );
 });
 
 test('a gateway that buries its own message in the error body still reaches the caller', async () => {
@@ -1006,7 +1376,6 @@ test('a cancel that lands while the request waits sends no second request', asyn
       (async () => {
         for await (const chunk of provider.chatStream(
           [{ role: 'user', content: 'hi' }],
-          null,
           null,
           null,
           controller.signal,

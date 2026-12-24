@@ -5,8 +5,8 @@
 // topic per stream and a subscribe/start dance for every round. What this class does instead is
 // import the provider package's core - the same `buildProvider` the node uses, and the same wires -
 // and speak to the endpoint itself: the deltas arrive as the generator yields them, usage and the
-// stateful handle come from the same chunks, and a failure is the same sentence the node would have
-// sent.
+// opaque provider state come from the same chunks, and a failure is the same sentence the node
+// would have sent.
 //
 // The row (credentials included) comes from the node's `row` capability, because the rows are filed
 // in the bus history under the *node's* name and no other node can read them. That is one small
@@ -135,8 +135,6 @@ function replyOf(answer: ChatOutput): ChatReply {
       : {}),
     ...(calls !== undefined ? { tool_calls: calls } : {}),
     ...(usage !== undefined ? { usage } : {}),
-    previous_response_id:
-      typeof answer?.previous_response_id === 'string' ? answer.previous_response_id : null,
     ...(message.provider_state !== undefined && message.provider_state !== null
       ? { provider_state: message.provider_state }
       : {}),
@@ -185,7 +183,6 @@ export class DirectProvider implements Provider {
           coreMessages(request.messages),
           coreTools(request.tools),
           request.max_completion_tokens ?? null,
-          request.previous_response_id ?? null,
         ),
         request.signal,
       );
@@ -213,13 +210,11 @@ export class DirectProvider implements Provider {
     );
     const idleMs = this.#options.idleMs?.() ?? streamIdleMs();
     const calls = new Map<number, string>();
-    let previousResponseId: string | null | undefined;
     let ended = false;
     const stream: AsyncGenerator<StreamOutput> = wire.chatStream(
       coreMessages(request.messages),
       coreTools(request.tools),
       request.max_completion_tokens ?? null,
-      request.previous_response_id ?? null,
       request.signal,
     );
     try {
@@ -228,15 +223,10 @@ export class DirectProvider implements Provider {
         const next = await abortable(withinIdle(stream.next(), idleMs), request.signal);
         if (next.done === true) break;
         const chunk = next.value;
-        // A stateful provider hands back the handle of the answer it is building; the next request
-        // sends only what came after it.
-        if (typeof chunk?.previous_response_id === 'string') {
-          previousResponseId = chunk.previous_response_id;
-        }
         for (const event of chunkEvents(chunk, calls)) yield event;
       }
       ended = true;
-      yield { type: 'end', previous_response_id: previousResponseId ?? null };
+      yield { type: 'end' };
     } catch (error) {
       throw this.#failed(error, request.signal);
     } finally {

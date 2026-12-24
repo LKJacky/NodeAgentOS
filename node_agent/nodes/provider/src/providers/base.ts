@@ -576,7 +576,14 @@ export async function waitBeforeRetrying(
   await retryPause.for(wait, signal);
 }
 
-export type Usage = { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+export type Usage = {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  /** Prompt tokens the upstream served from its cache, when it reports them (OpenAI
+   *  `input_tokens_details.cached_tokens`). Absent when nothing was cached. */
+  cached_tokens?: number;
+};
 export type ToolCall = {
   id?: string;
   type?: 'function';
@@ -600,13 +607,11 @@ export type ToolSpec = {
 export type ChatOutput = {
   message: Message;
   usage: Usage | null;
-  previous_response_id: string | null;
 };
 export type StreamOutput = {
   delta: Message;
   finish_reason?: string;
   usage?: Usage | null;
-  previous_response_id?: string | null;
   provider_state?: JsonObject;
 };
 
@@ -842,13 +847,11 @@ export abstract class Provider {
     messages: Message[],
     tools?: ToolSpec[] | null,
     maxCompletionTokens?: number | null,
-    previousResponseId?: string | null,
   ): Promise<ChatOutput>;
   abstract chatStream(
     messages: Message[],
     tools?: ToolSpec[] | null,
     maxCompletionTokens?: number | null,
-    previousResponseId?: string | null,
     signal?: AbortSignal,
   ): AsyncGenerator<StreamOutput, void, unknown>;
   async close(): Promise<void> {}
