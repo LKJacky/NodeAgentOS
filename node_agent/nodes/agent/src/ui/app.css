@@ -815,9 +815,14 @@ main.following {
 .section-label {
   margin-bottom: 3px;
 }
+/* A round keeps one width whatever it holds — the column's, up to the measure a bubble is held to —
+   rather than shrinking to the width of its longest call: its facts row is placed against the
+   round's right edge, and a round that shrinks to one short call would drag that row left and
+   squeeze it. */
 .tool-round {
   position: relative;
   align-self: flex-start;
+  width: 100%;
   max-width: min(88%, 78ch);
 }
 /* A round's facts row — when it finished, what it cost — is a note about the round, not a line of
