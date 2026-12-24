@@ -1,6 +1,6 @@
 {
   "name": "@node-agent/runtime",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "The runtime: one shared bus, nodes as worker threads, and the small HTTP surface over it",
   "exports": {

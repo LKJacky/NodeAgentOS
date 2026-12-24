@@ -1,6 +1,6 @@
 {
   "name": "node-agent-agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "publisher": "node-agent",
   "description": "The agent node: the only node that holds a model, plus its own page",

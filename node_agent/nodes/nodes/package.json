@@ -1,6 +1,6 @@
 {
   "name": "node-agent-nodes",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Nodes: make a node with the agent, browse project files and run projects",
   "publisher": "node-agent",

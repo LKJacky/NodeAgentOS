@@ -1,6 +1,6 @@
 {
   "name": "node-agent-bus",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "The node agent bus package: the bus (Bus) + the wire protocol (wire) + the Node base class, with an entry that starts only the bus (bin: node-agent-bus)",
   "bin": {

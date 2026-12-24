@@ -1,6 +1,6 @@
 {
   "name": "node-agent-webui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "The webui node: the browser shell that assembles the nodes' pages (it registers no ability of its own)",
   "exports": {
