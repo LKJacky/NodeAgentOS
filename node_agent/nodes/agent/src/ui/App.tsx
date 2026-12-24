@@ -19,6 +19,7 @@ import {
 } from './model.ts';
 import { SettingsDialog } from './Settings.tsx';
 import { iconUrl } from './icon.ts';
+import { useGrowText } from './grow.ts';
 import { MessageView, Transcript, type NodeDirectory, type NodeRow } from './Transcript.tsx';
 
 const t = translator();
@@ -121,6 +122,9 @@ export function App() {
 
   const logRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // The composer opens with what is typed into it, up to the cap the stylesheet gives the box.
+  useGrowText(composerRef, text);
   // True between compositionstart and compositionend: the Enter that picks an IME candidate
   // must not send the line.
   const composingRef = useRef(false);

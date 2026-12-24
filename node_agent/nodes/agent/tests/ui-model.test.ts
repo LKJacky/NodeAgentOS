@@ -9,10 +9,7 @@ import {
   askOutcome,
   compactTokens,
   draft,
-  foldLevelFor,
-  outline,
   railOrder,
-  responseCut,
   startOf,
   type AgentRow,
 } from '../src/ui/model.ts';
@@ -141,45 +138,4 @@ test('the rail puts the main agent first and the sub-agents after it', () => {
     railOrder(rows).map((it) => it.name),
     ['main', 'main.alpha', 'main.beta'],
   );
-});
-
-test('an answer with headings is read as sections, fences and all', () => {
-  const source = '## One\n\ntext\n### Under\n\nmore\n```\n## not a heading\n```\n## Two\n';
-  const tree = outline(source);
-  assert.equal(tree.parts.length, 2, 'two top-level sections, no stray prose');
-  const first = tree.parts[0];
-  assert.ok(first !== undefined && 'section' in first);
-  assert.equal(first.section.level, 2);
-  assert.equal(first.section.heading, 'One');
-  const inner = first.section.parts;
-  assert.ok(
-    inner[1] !== undefined && 'section' in inner[1],
-    'the deeper heading is a section of it',
-  );
-  assert.equal(inner[1].section.level, 3);
-  const fenced = inner[1].section.parts[0];
-  assert.ok(fenced !== undefined && 'text' in fenced, 'a heading inside a fence stays text');
-  assert.ok(fenced.text.join('\n').includes('## not a heading'));
-});
-
-test('a long answer folds at the deepest heading that brings it inside the budget', () => {
-  const body = Array.from({ length: 30 }, (_, line) => `line ${line + 1}`).join('\n');
-  const short = outline('## One\n\nshort');
-  assert.equal(foldLevelFor(short.parts), null, 'a short answer is not folded at all');
-  const long = outline(`## One\n\n${body}\n### Under\n\n${body}\n## Two\n\n${body}`);
-  assert.equal(foldLevelFor(long.parts), 2, 'level two hides the bodies, level one the headings');
-});
-
-test('a headingless answer is cut at a line boundary and never inside a fence', () => {
-  const lines = Array.from({ length: 40 }, (_, line) => `line ${line + 1}`).join('\n');
-  assert.equal(
-    responseCut(lines),
-    'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\n'
-      .length,
-  );
-  assert.equal(responseCut('short answer'), 'short answer'.length, 'a short answer is not cut');
-  const fenced = ['open', '```', 'code', '```'].join('\n');
-  assert.equal(responseCut(fenced), fenced.length, 'a fence that fits is not cut');
-  const big = ['```', ...Array.from({ length: 40 }, (_, line) => `line ${line}`), '```'].join('\n');
-  assert.equal(responseCut(big), 0, 'a block too big for the budget folds away as one unit');
 });

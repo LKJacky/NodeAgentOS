@@ -16,15 +16,12 @@ import {
 } from 'react';
 import { NODE, copyText, hasMarkdown, renderMarkdown, translator } from './client.ts';
 import { iconUrl } from './icon.ts';
+import { useGrowText } from './grow.ts';
 import {
   askOutcome,
   compactTokens,
-  foldLevelFor,
-  outline,
-  responseCut,
   type AskQuestion,
   type Message,
-  type OutlinePart,
   type ToolCall,
 } from './model.ts';
 
@@ -55,28 +52,6 @@ function Markdown({ source, className }: { source: string; className?: string })
   );
 }
 
-/** A long answer folded behind its own summary: the rest of a headingless reply, or one section of
- *  a reply whose headings already say what is in it. Open while it is being written, then closed;
- *  the reader's own click is theirs and a redraw does not undo it. */
-function LongFold({
-  head = false,
-  live,
-  summary,
-  children,
-}: {
-  head?: boolean;
-  live: boolean;
-  summary: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <details className={head ? 'long head' : 'long'} open={live}>
-      <summary>{summary}</summary>
-      {children}
-    </details>
-  );
-}
-
 /** The downward chevron that says there is more below — or, opened, that the rest can go away. */
 const CHEVRON = (
   <svg viewBox="0 0 24 24">
@@ -91,25 +66,54 @@ const CHEVRON = (
   </svg>
 );
 
-/** The rest of an answer behind one fold, said without words: closed, the last lines fade under a
- *  soft shadow and a downward chevron says there is more; opened, the rest follows and the chevron
- *  turns up to put it away again. */
-function RestFold({
-  count,
+/** How tall an answer may stand before the rest folds away: the sheet's `--fold-h`, read here so the
+ *  measuring and the clipping agree on the same number. */
+function foldHeight(): number {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue('--fold-h');
+  const cap = Number.parseFloat(raw);
+  return Number.isFinite(cap) && cap > 0 ? cap : 400;
+}
+
+/** An answer that runs taller than one fixed height folds: closed, it stands exactly `--fold-h`
+ *  tall — the same height whichever answer it is — with the last lines fading under a chevron;
+ *  opened, the whole of it follows and the chevron turns up to put the rest away again. Whether it
+ *  folds is the rendered height's question and nothing else: no count of lines or characters, and
+ *  no headings to fold by — a shorter answer is below the cap and is not clipped at all. */
+function Fold({
   live,
+  half = false,
   children,
 }: {
-  count: number;
   live: boolean;
+  half?: boolean;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(live);
+  const [over, setOver] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const keepRef = useRef<{ top: number; bottom: boolean } | null>(null);
   // Open while it is being written, then closed once the answer is committed.
   useEffect(() => {
     setOpen(live);
   }, [live]);
+  // The body is cut at `--fold-h` while closed (see `.long-rest > .long-body` in the sheet), yet its
+  // `scrollHeight` is still the height it would take uncut — so the same measure works open or
+  // closed. It is taken again whenever the content grows or a new width re-wraps it: a streamed
+  // answer, a rotated phone, a narrowed window.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (body === null) return;
+    const measure = () => setOver(body.scrollHeight > foldHeight() / (half ? 2 : 1) + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(body);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [half]);
   // Closing takes lines out of the middle of the transcript. Left alone the browser keeps the
   // scroll position and everything under the fold jumps up by the height that went away. The line
   // the reader clicked stays where it was on screen instead, and the content below it stays put.
@@ -144,96 +148,45 @@ function RestFold({
     setOpen((value) => !value);
   };
   return (
-    <div ref={rootRef} className={open ? 'long-rest open' : 'long-rest'}>
-      {open ? children : null}
-      <button
-        type="button"
-        className="long-more"
-        aria-label={t('fold.showRest', { count })}
-        aria-expanded={open}
-        onClick={toggle}
-      >
-        {CHEVRON}
-      </button>
+    <div
+      ref={rootRef}
+      className={
+        'long-rest' + (half ? ' half' : '') + (over ? ' over' : '') + (open ? ' open' : '')
+      }
+    >
+      <div ref={bodyRef} className="long-body">
+        {children}
+      </div>
+      {over ? (
+        <button
+          type="button"
+          className="long-more"
+          aria-label={t(open ? 'fold.hideRest' : 'fold.showRest')}
+          aria-expanded={open}
+          onClick={toggle}
+        >
+          {CHEVRON}
+        </button>
+      ) : null}
     </div>
   );
 }
 
-/** A system line: literal text, folded when it runs longer than a screenful. */
+/** A system line: literal text, folded at half the height an answer folds at. */
 function SystemText({ source, live }: { source: string; live: boolean }) {
-  const cut = responseCut(source);
-  if (cut >= source.length) return <div className="plain">{source}</div>;
-  const head = source.slice(0, cut);
-  const hidden = source.slice(cut);
   return (
-    <>
-      {head.trim() === '' ? null : <div className="plain">{head}</div>}
-      <RestFold count={hidden.length} live={live}>
-        <div className="plain">{hidden}</div>
-      </RestFold>
-    </>
+    <Fold live={live} half>
+      <div className="plain">{source}</div>
+    </Fold>
   );
 }
 
-/** A reply drawn from its outline: every section at foldLevel or deeper keeps its heading on screen
- *  and folds its own prose, which unfolds again, folded the same way, when the reader opens it. */
-function OutlineView({
-  parts,
-  foldLevel,
-  live,
-}: {
-  parts: OutlinePart[];
-  foldLevel: number;
-  live: boolean;
-}) {
-  return (
-    <>
-      {parts.map((part, index) => {
-        if ('text' in part) {
-          const chunk = part.text.join('\n');
-          return chunk.trim() === '' ? null : <Markdown key={String(index)} source={chunk} />;
-        }
-        const { level, heading, parts: inner } = part.section;
-        const title = <Markdown source={'#'.repeat(level) + ' ' + heading} />;
-        if (level >= foldLevel) {
-          return (
-            <LongFold key={String(index)} head live={live} summary={title}>
-              <OutlineView parts={inner} foldLevel={foldLevel} live={false} />
-            </LongFold>
-          );
-        }
-        return (
-          <Fragment key={String(index)}>
-            {title}
-            <OutlineView parts={inner} foldLevel={foldLevel} live={live} />
-          </Fragment>
-        );
-      })}
-    </>
-  );
-}
-
-/** An assistant answer, with the long ones folded the way the page has always folded them: by its
- *  headings when it has them, otherwise after a screenful of prose. */
+/** An assistant answer, folded by its rendered height when it runs past one screenful. */
 function Response({ source, live }: { source: string; live: boolean }) {
-  const text = source ?? '';
-  const tree = useMemo(() => outline(text), [text]);
-  const sections = tree.parts.some((part) => 'section' in part);
-  const foldLevel = useMemo(() => (sections ? foldLevelFor(tree.parts) : null), [sections, tree]);
-  if (sections) {
-    if (foldLevel === null) return <Markdown source={text} />;
-    return <OutlineView parts={tree.parts} foldLevel={foldLevel} live={live} />;
-  }
-  const cut = responseCut(text);
-  if (cut >= text.length) return <Markdown source={text} />;
-  const head = text.slice(0, cut);
   return (
-    <>
-      {head.trim() === '' ? null : <Markdown source={head} />}
-      <RestFold count={text.length - cut} live={live}>
-        <Markdown source={text.slice(cut)} />
-      </RestFold>
-    </>
+    <Fold live={live}>
+      <Markdown source={source ?? ''} />
+    </Fold>
   );
 }
 
@@ -591,6 +544,10 @@ function AskCard({
   const question = questionOf(call, live);
   const [text, setText] = useState('');
   const [now, setNow] = useState(Date.now());
+
+  // The answer box opens with what is typed into it, like the composer.
+  const answerRef = useRef<HTMLTextAreaElement | null>(null);
+  useGrowText(answerRef, text);
   const outcome = askOutcome(result ?? null);
   const waiting = outcome.state === 'waiting';
   const deadline =
@@ -697,6 +654,7 @@ function AskCard({
           }}
         >
           <textarea
+            ref={answerRef}
             className="ask-text"
             rows={1}
             value={text}
@@ -834,7 +792,9 @@ export function MessageView({
       {message.role === 'assistant' ? (
         <Response source={body} live={live} />
       ) : (
-        <div className="plain">{body}</div>
+        <Fold live={live}>
+          <div className="plain">{body}</div>
+        </Fold>
       )}
       {typeof message.log === 'string' && message.log !== '' ? (
         <div className="msg-log">{message.log}</div>

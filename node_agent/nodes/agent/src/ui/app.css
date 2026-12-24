@@ -10,6 +10,10 @@
   --turn-gap: 12px;
   --foot-air: 12px;
   --rule-drop: 12px;
+  /* How tall an answer may stand before the rest folds away: the fold's one height, whichever answer
+     it is. Plain pixels, because the script reads it to measure the rendered height — 400px is the
+     eighteen lines the old budget kept — and a phone gets a shorter one. */
+  --fold-h: 400px;
   --bg: #f5f7fb;
   --surface: #ffffff;
   --surface-soft: #f8fafc;
@@ -1164,54 +1168,44 @@ main > .think {
   max-height: min(320px, 45dvh);
   overflow-y: auto;
 }
-/* An answer folds along its headings, or at its tail when it has none; either way a fold
-   reads as one ellipsised line, the same shape as the reasoning. */
-.long {
-  margin-top: 7px;
-}
-.long > summary {
-  cursor: pointer;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-/* A folded heading is drawn in heading format, so the outline still reads as an outline. */
-.long.head {
-  margin-top: 1.1em;
-}
-.long.head > summary {
-  color: var(--text);
-  font-size: 1em;
-}
-.long.head > summary .markdown,
-.long.head > summary .markdown h1,
-.long.head > summary .markdown h2,
-.long.head > summary .markdown h3,
-.long.head > summary .markdown h4,
-.long.head > summary .markdown h5,
-.long.head > summary .markdown h6 {
-  display: inline;
-  margin: 0;
-}
-.long[open] > summary {
-  margin-bottom: 7px;
-}
-/* The rest of an answer is not announced in words: while it is closed, the last lines fade under a
-   soft shadow and a downward chevron says there is more below; opened, the chevron turns up at
-   the end to put the rest away again. The fade ends in the surface it sits on: the bubble of an
-   assistant message, or the page behind a tool round or a system line. */
+/* An answer that runs taller than `--fold-h` is folded: closed, it stands exactly that height and
+   its last lines fade out — a mask, not a coat of the surface's colour, so whatever sits behind
+   the words (a flat surface, the page, the reader's own accent fill) shows through the fade
+   untouched and the fade has no colour of its own to sit wrong on any of them; a downward chevron
+   says there is more below, and opened the cap is gone and the chevron turns up to put the rest
+   away again. Whether it folds is the rendered height's question and nothing else: no count of
+   lines or characters, no headings to fold by, and a shorter answer is below the cap and is not
+   clipped at all. */
 .long-rest {
-  --fade-to: var(--bg);
   margin-top: 0;
 }
-.msg.assistant .long-rest {
-  --fade-to: var(--surface);
+/* The reader's own line sits on the accent fill, so its chevron is a light one — the colour the
+   role row above it already wears. */
+.user .long-rest > .long-more {
+  color: rgb(255 255 255 / 72%);
+}
+.user .long-rest > .long-more:hover:not(:disabled):not(.copy) {
+  color: #fff;
+}
+/* Closed, the body is cut at the fold's one height — the box is that tall whatever the answer's
+   length — and its last 3.6em (the chevron's own band) fades out to nothing. The mask spans the
+   bubble from edge to edge: the body is pulled out over the bubble's own padding and padded back,
+   so the fade covers the whole bubble's width and its edges never show inside it. `scrollHeight`
+   of this body is still the height it would take uncut, which is what the page measures. */
+.long-rest.over:not(.open) > .long-body {
+  max-height: var(--fold-h);
+  margin-inline: -14px;
+  padding-inline: 14px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.6em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.6em), transparent);
+}
+/* A system line is a note about the transcript, not an answer, so it folds at half the height. */
+.long-rest.half.over:not(.open) > .long-body {
+  max-height: calc(var(--fold-h) / 2);
 }
 .long-rest > .long-more {
-  /* Positioned, so the shadow paints over the lines it covers: an in-flow block's background goes
-     down before the inline text above it, which would leave the last lines sharp on top of it. */
+  /* Positioned, so the chevron paints over the faded lines it sits on. */
   position: relative;
   z-index: 1;
   display: flex;
@@ -1223,7 +1217,7 @@ main > .think {
   padding: 0 0 2px;
   border: 0;
   border-radius: 0;
-  background: linear-gradient(to bottom, transparent 0%, var(--fade-to) 80%);
+  background: none;
   color: var(--muted);
   font-size: inherit;
   line-height: 1;
@@ -1471,6 +1465,7 @@ button.stop {
   }
   :root {
     --gutter: 12px;
+    --fold-h: 320px;
   }
   main {
     padding: 16px var(--gutter) 20px;

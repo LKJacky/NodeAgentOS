@@ -110,7 +110,8 @@
   },
   "fold": {
     "thinking": "思考",
-    "showRest": "展开其余 · {count} 字"
+    "showRest": "展开其余",
+    "hideRest": "收起"
   },
   "call": {
     "arguments": "参数",

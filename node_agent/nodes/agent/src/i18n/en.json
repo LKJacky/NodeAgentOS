@@ -110,7 +110,8 @@
   },
   "fold": {
     "thinking": "Thinking",
-    "showRest": "Show rest · {count} chars"
+    "showRest": "Show the rest",
+    "hideRest": "Fold this up"
   },
   "call": {
     "arguments": "Arguments",
