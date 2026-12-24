@@ -336,17 +336,20 @@ function splitPushMeta(content: string): { from: string; time: string; body: str
   return { from: match[1] ?? '', time: match[2] ?? '', body: content.slice(match[0].length) };
 }
 
-/** The role row: the name of the line, who pushed it when a node did, and what it cost. */
+/** A round of tool calls carries no role label in the transcript: a short thin rule over it is what
+ *  sets one model round apart from the next, quieter than a word and the same in every language. */
+function RoleRule() {
+  return <div className="role-rule" aria-hidden="true" />;
+}
+
+/** The role row: the name of the line and, when a node pushed it, who. */
 function RoleLine({
   label,
-  message,
   from = null,
 }: {
   label: string;
-  message: Message | null;
   from?: { from: string; time: string } | null;
 }) {
-  const usage = message === null ? '' : tokenLine(message);
   return (
     <div className="role">
       {label}
@@ -355,22 +358,45 @@ function RoleLine({
           {t('msg.from', { from: from.from })}
         </span>
       )}
-      {usage === '' ? null : <div className="token-usage">{usage}</div>}
     </div>
   );
 }
 
-/** The end of a box: when it finished on the left, the way to copy it on the right. */
+/** The end of a box: the message's own facts on the left — when it finished, what it cost — and the
+ *  way to copy it on the right. */
 function Foot({ message, text, label }: { message: Message | null; text: string; label: string }) {
   const time = message === null ? '' : committedAt(message);
-  if (time === '' && text.trim() === '') return null;
+  const usage = message === null ? '' : tokenLine(message);
+  if (time === '' && usage === '' && text.trim() === '') return null;
   return (
     <div className="msg-foot">
       {time === '' ? null : <div className="msg-time">{time}</div>}
+      {usage === '' ? null : <div className="token-usage">{usage}</div>}
       {text.trim() === '' ? null : <CopyButton text={text} label={label} />}
     </div>
   );
 }
+
+/** The mark a thinking fold wears: two four-point sparks, one large and one small — the same 14px
+ *  box as a node's icon and drawn in `currentColor`, so it speaks in the fold's muted voice. */
+const THINK_MARK = (
+  <span className="fold-icon" aria-hidden="true">
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+    >
+      <path d="M10.5 4.5 12.2 9.3 17 11l-4.8 1.7L10.5 17.5 8.8 12.7 4 11l4.8-1.7Z" />
+      <path
+        d="M18 14.8 18.7 16.5 20.4 17.2 18.7 17.9 18 19.6 17.3 17.9 15.6 17.2 17.3 16.5Z"
+        fill="currentColor"
+        stroke="none"
+      />
+    </svg>
+  </span>
+);
 
 /** A reasoning model's thinking: plain text, folded to its first line, open while it is written. */
 function Thinking({ text, live }: { text: string; live: boolean }) {
@@ -388,6 +414,7 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
     >
       <summary>
         <span className="fold-label">{t('fold.thinking')}</span>
+        {THINK_MARK}
         {preview === '' ? null : <span className="fold-preview">{preview}</span>}
       </summary>
       <div className="plain">{text}</div>
@@ -396,11 +423,28 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
   );
 }
 
-/** A fold's heading: the small-caps label, then what the fold is about. */
-function FoldHeading({ label, detail }: { label: string; detail?: string }) {
+/** The icon a node's manifest carries, as far as the page will draw it: one inline `<svg>` with no
+ *  script or event handler. Anything else is not a drawing and the fold shows only its words. */
+function drawableIcon(icon: string | undefined): string {
+  const drawing = (icon ?? '').trim();
+  if (!drawing.startsWith('<svg') || /<script|on\w+\s*=|javascript:/i.test(drawing)) return '';
+  return drawing;
+}
+
+/** A fold's heading: the small-caps label, then what the fold is about. A tool call addressed to a
+ *  node puts that node's own icon between the label and the capability it names. */
+function FoldHeading({ label, detail, icon }: { label: string; detail?: string; icon?: string }) {
+  const drawing = drawableIcon(icon);
   return (
     <summary>
       <span className="fold-label">{label}</span>
+      {drawing === '' ? null : (
+        <span
+          className="fold-icon"
+          aria-hidden="true"
+          dangerouslySetInnerHTML={{ __html: drawing }}
+        />
+      )}
       {detail === undefined || detail === '' ? null : (
         <span className="fold-preview">{detail}</span>
       )}
@@ -437,6 +481,74 @@ function prettyArgs(args: string): string {
   } catch {
     return args;
   }
+}
+
+/** What a tool call reaches: `run_on_node` names the node and the capability on it; any other
+ *  tool reaches no node. While the arguments are still streaming there is nothing to read yet. */
+function callTarget(name: string, args: string): { node: string; cap: string } {
+  if (name !== 'run_on_node') return { node: '', cap: '' };
+  try {
+    const parsed: unknown = JSON.parse(args);
+    if (typeof parsed !== 'object' || parsed === null) return { node: '', cap: '' };
+    const { node, tool_name: capability } = parsed as { node?: unknown; tool_name?: unknown };
+    if (typeof node !== 'string' || node === '') return { node: '', cap: '' };
+    return { node, cap: typeof capability === 'string' ? capability : '' };
+  } catch {
+    // Not JSON yet, or never will be: the call is only its own tool name.
+    return { node: '', cap: '' };
+  }
+}
+
+/** One node as the page's directory read knows it: the drawing its manifest carries, and the words
+ *  its manifest gives each capability, per language (`{ en: 'Render', 'zh-CN': '渲染' }`). */
+export type NodeRow = {
+  readonly icon?: string;
+  readonly caps?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+};
+
+/** Each node the page may show a call to, by node name, as the directory read last returned it. */
+export type NodeDirectory = Readonly<Record<string, NodeRow>>;
+
+/** This node's own name in that directory: the tools the model calls straight on the agent
+ *  (`read_cache`, `list_tools`, …) are the agent's own capabilities, so they wear its drawing. */
+const SELF_NODE = 'agent';
+
+/** The page's own words for the tools the model calls on this node: anything else is a capability
+ *  of some node and reads as that node's word for it (or the bus name when nobody wrote one). */
+const TOOL_KEYS: Readonly<Record<string, string>> = {
+  run_on_node: 'tool.runNode',
+  list_nodes: 'tool.listNodes',
+  list_node_tools: 'tool.listTools',
+  read_cache: 'tool.readCache',
+  search_cache: 'tool.searchCache',
+  create_agent: 'tool.createAgent',
+  destroy_agent: 'tool.destroyAgent',
+  read_all_tools: 'tool.readAllTools',
+  whoami: 'tool.whoami',
+};
+
+/** The language the page is drawn in now, as the SDK's browser half resolved it. */
+function readerLocale(): string {
+  const api = (globalThis as { nodeAgentI18n?: { currentLocale?: () => unknown } }).nodeAgentI18n;
+  return typeof api?.currentLocale === 'function' ? String(api.currentLocale()) : 'en';
+}
+
+/** The word a node wrote for one label in the reader's language: the same fallbacks the SDK reads
+ *  (`zh-CN` → `cn` → `zh`, else anything written), undefined when nobody wrote one. */
+function localized(
+  text: Readonly<Record<string, string>> | undefined,
+  locale: string,
+): string | undefined {
+  if (text === undefined) return undefined;
+  const keys = locale === 'zh-CN' ? ['zh-CN', 'cn', 'zh'] : ['en'];
+  for (const key of keys) {
+    const value = text[key];
+    if (typeof value === 'string' && value !== '') return value;
+  }
+  for (const value of Object.values(text)) {
+    if (typeof value === 'string' && value !== '') return value;
+  }
+  return undefined;
 }
 
 /** What a question card needs beyond its own tool call: the question the node announced, the asks
@@ -622,17 +734,19 @@ function ToolRound({
   live,
   waiting,
   ask,
+  nodes,
 }: {
   message: Message;
   results: Map<string, string>;
   live: boolean;
   waiting: boolean;
   ask: AskContext;
+  nodes: NodeDirectory;
 }) {
   const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
   return (
     <article className="tool-round">
-      <RoleLine label={t('roles.assistant')} message={message} />
+      <RoleRule />
       {message.reasoning_content ? <Thinking text={message.reasoning_content} live={live} /> : null}
       {message.content ? <Response source={message.content} live={false} /> : null}
       {calls.map((call, index) => {
@@ -644,10 +758,24 @@ function ToolRound({
           );
         }
         const args = call.function?.arguments ?? '';
+        const name = call.function?.name ?? '';
+        const target = callTarget(name, args);
+        // A top-level tool is this node's own capability, so it wears the node-agent's drawing; a
+        // call addressed to a node wears that node's icon.
+        const row = nodes[target.node === '' ? SELF_NODE : target.node];
+        // The word the node itself gives the capability in the reader's language; a capability
+        // nobody translated keeps the name the bus knows it by. This node's own tools read in the
+        // page's words instead, and a tool nobody knows keeps its name.
+        const detail =
+          target.cap !== ''
+            ? (localized(row?.caps?.[target.cap], readerLocale()) ?? target.cap)
+            : TOOL_KEYS[name] === undefined
+              ? name
+              : t(TOOL_KEYS[name]);
         const running = result === undefined && (live || waiting);
         return (
           <details className="call" key={(call.id ?? 'call') + '-' + String(index)}>
-            <FoldHeading label={t('tool.call')} detail={call.function.name || '…'} />
+            <FoldHeading label={t('tool.call')} detail={detail || '…'} icon={row?.icon} />
             <Section
               label={t('call.arguments')}
               text={prettyArgs(args)}
@@ -674,23 +802,32 @@ export function MessageView({
   live = false,
   waiting = false,
   ask,
+  nodes = {},
 }: {
   message: Message;
   results: Map<string, string>;
   live?: boolean;
   waiting?: boolean;
   ask: AskContext;
+  nodes?: NodeDirectory;
 }) {
   if (message.role === 'assistant' && (message.tool_calls?.length ?? 0) > 0) {
     return (
-      <ToolRound message={message} results={results} live={live} waiting={waiting} ask={ask} />
+      <ToolRound
+        message={message}
+        results={results}
+        live={live}
+        waiting={waiting}
+        ask={ask}
+        nodes={nodes}
+      />
     );
   }
   if (message.role === 'tool') return <ToolResult content={message.content ?? ''} />;
   if (message.role === 'system') {
     return (
       <article className="msg system">
-        <RoleLine label={t('roles.system')} message={null} />
+        <RoleLine label={t('roles.system')} />
         <SystemText source={message.content ?? ''} live={live} />
       </article>
     );
@@ -701,11 +838,7 @@ export function MessageView({
   const body = pushed === null ? (message.content ?? '') : pushed.body;
   return (
     <article className={'msg ' + message.role}>
-      <RoleLine
-        label={message.role === 'user' ? t('roles.user') : t('roles.assistant')}
-        message={message}
-        from={pushed}
-      />
+      {message.role === 'user' ? <RoleLine label={t('roles.user')} from={pushed} /> : null}
       {message.role === 'assistant' && message.reasoning_content ? (
         <Thinking text={message.reasoning_content} live={live} />
       ) : null}
@@ -741,10 +874,12 @@ export function Transcript({
   messages,
   busy = false,
   ask,
+  nodes = {},
 }: {
   messages: Message[];
   busy?: boolean;
   ask: AskContext;
+  nodes?: NodeDirectory;
 }) {
   const results = useMemo(() => {
     const byCall = new Map<string, string>();
@@ -784,6 +919,7 @@ export function Transcript({
             results={results}
             waiting={waiting}
             ask={ask}
+            nodes={nodes}
           />
         );
       })}

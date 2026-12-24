@@ -85,7 +85,6 @@
     "restartRequired": "Restart needed for: {fields}"
   },
   "roles": {
-    "assistant": "Agent",
     "user": "You",
     "system": "System",
     "tool": "Tool result"
@@ -123,7 +122,14 @@
     "listNodes": "List nodes",
     "listTools": "List tools",
     "call": "Call",
-    "result": "Tool result"
+    "result": "Tool result",
+    "runNode": "Run node",
+    "readCache": "Read cache",
+    "searchCache": "Search cache",
+    "createAgent": "Create agent",
+    "destroyAgent": "Destroy agent",
+    "readAllTools": "Read all tools",
+    "whoami": "Who am I"
   },
   "ask": {
     "preparing": "Preparing a question",
@@ -165,6 +171,7 @@
       "provider": "Model provider",
       "settings": "Settings",
       "agents": "Agents",
+      "nodes": "Nodes",
       "destroy_agent": "Destroy an agent",
       "answer": "Answer a question",
       "ui": "Chat page",

@@ -85,7 +85,6 @@
     "restartRequired": "需要重启后才能生效：{fields}"
   },
   "roles": {
-    "assistant": "智能体",
     "user": "你",
     "system": "系统",
     "tool": "工具结果"
@@ -123,7 +122,14 @@
     "listNodes": "列出节点",
     "listTools": "列出工具",
     "call": "调用",
-    "result": "工具结果"
+    "result": "工具结果",
+    "runNode": "运行节点",
+    "readCache": "读取缓存",
+    "searchCache": "搜索缓存",
+    "createAgent": "创建智能体",
+    "destroyAgent": "销毁智能体",
+    "readAllTools": "列出全部工具",
+    "whoami": "查看身份"
   },
   "ask": {
     "preparing": "正在准备问题",
@@ -165,6 +171,7 @@
       "provider": "模型服务",
       "settings": "设置",
       "agents": "智能体列表",
+      "nodes": "节点列表",
       "destroy_agent": "销毁智能体",
       "answer": "回答问题",
       "ui": "对话页面",

@@ -7,6 +7,7 @@ import {
   type CapabilityEntry,
   type NodeContext,
   type NodeEntry,
+  type NodeLabels,
   type NodeManifest,
   type OutboundCallEnvelope,
   type OutboundEventEnvelope,
@@ -22,7 +23,13 @@ import type { Provider } from '../src/types.ts';
 
 type CallIdentity = { tenantId: string; from: string };
 type Handler = (args: ToolArgs, call: CallIdentity) => Promise<unknown> | unknown;
-type Sibling = { name: string; desc: string; caps: Record<string, Handler> };
+type Sibling = {
+  name: string;
+  desc: string;
+  caps: Record<string, Handler>;
+  icon: string;
+  labels?: NodeLabels;
+};
 
 /** One stored history unit, with the revision that makes a write conditional. */
 export type Unit = { meta: unknown; revision: number };
@@ -33,8 +40,20 @@ export class FakeNet {
   readonly events: { tenantId: string; topic: string; value: unknown }[] = [];
   #revision = 0;
 
-  node(name: string, desc: string, caps: Record<string, Handler>): this {
-    this.siblings.set(name, { name, desc, caps });
+  node(
+    name: string,
+    desc: string,
+    caps: Record<string, Handler>,
+    icon = '',
+    labels?: NodeLabels,
+  ): this {
+    this.siblings.set(name, {
+      name,
+      desc,
+      caps,
+      icon,
+      ...(labels === undefined ? {} : { labels }),
+    });
     return this;
   }
 
@@ -139,6 +158,8 @@ export class FakeSession implements BusSession {
         desc: this.#manifest.desc,
         packageId: this.#manifest.packageId,
         version: this.#manifest.version,
+        icon: this.#manifest.icon,
+        ...(this.#manifest.labels === undefined ? {} : { labels: this.#manifest.labels }),
         scope: 'shared',
       });
     }
@@ -148,6 +169,8 @@ export class FakeSession implements BusSession {
         desc: sibling.desc,
         packageId: sibling.name,
         version: '0.1.0',
+        icon: sibling.icon,
+        ...(sibling.labels === undefined ? {} : { labels: sibling.labels }),
         scope: 'shared',
       });
     }

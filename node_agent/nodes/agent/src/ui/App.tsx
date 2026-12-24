@@ -18,7 +18,7 @@ import {
   type StreamState,
 } from './model.ts';
 import { SettingsDialog } from './Settings.tsx';
-import { MessageView, Transcript } from './Transcript.tsx';
+import { MessageView, Transcript, type NodeDirectory, type NodeRow } from './Transcript.tsx';
 
 const t = translator();
 
@@ -418,6 +418,29 @@ export function App() {
     });
   }, [commitPages]);
 
+  // Each node's own drawing and its words for its capabilities, by node name: a tool call reads as
+  // the node's icon and the node's own name for the capability it reaches. Read from the directory
+  // this node keeps, so a `run-node` child started while the page is open is picked up by a later
+  // read (every 30 s, not every poll).
+  const [nodeRows, setNodeRows] = useState<NodeDirectory>({});
+  const nodeRowsAt = useRef(0);
+  const refreshNodeRows = useCallback(async () => {
+    const reply = await call<{
+      nodes: { name?: string; icon?: string; caps?: Record<string, Record<string, string>> }[];
+    }>('nodes', {});
+    if (!reply.ok) return;
+    const next: Record<string, NodeRow> = {};
+    for (const node of reply.value.nodes ?? []) {
+      if (typeof node.name !== 'string' || node.name === '') continue;
+      const caps: Record<string, Record<string, string>> = {};
+      for (const [cap, labels] of Object.entries(node.caps ?? {})) {
+        if (labels !== null && typeof labels === 'object') caps[cap] = { ...labels };
+      }
+      next[node.name] = { icon: typeof node.icon === 'string' ? node.icon : '', caps };
+    }
+    setNodeRows((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
+  }, []);
+
   const loadProviders = useCallback(
     async (name: string) => {
       const reply = await call<{ providers: { name?: string }[]; active?: string }>('provider', {
@@ -439,9 +462,17 @@ export function App() {
 
   useEffect(() => {
     void refreshAgents();
-    const timer = window.setInterval(() => void refreshAgents(), 5000);
+    void refreshNodeRows();
+    nodeRowsAt.current = Date.now();
+    const timer = window.setInterval(() => {
+      void refreshAgents();
+      if (Date.now() - nodeRowsAt.current > 30_000) {
+        nodeRowsAt.current = Date.now();
+        void refreshNodeRows();
+      }
+    }, 5000);
     return () => window.clearInterval(timer);
-  }, [refreshAgents]);
+  }, [refreshAgents, refreshNodeRows]);
 
   // The agent on screen is read on first sight: its window, its state and its providers.
   useEffect(() => {
@@ -1085,9 +1116,15 @@ export function App() {
                 <span>{t('empty.text')}</span>
               </div>
             ) : null}
-            <Transcript messages={page.messages} busy={busy} ask={askCtx} />
+            <Transcript messages={page.messages} busy={busy} ask={askCtx} nodes={nodeRows} />
             {page.writing === null ? null : (
-              <MessageView message={page.writing} results={new Map()} live ask={askCtx} />
+              <MessageView
+                message={page.writing}
+                results={new Map()}
+                live
+                ask={askCtx}
+                nodes={nodeRows}
+              />
             )}
             {page.writing !== null || !busy ? null : (
               <div className="model-status">{stateWord(phase)}</div>

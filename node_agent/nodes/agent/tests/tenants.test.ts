@@ -211,6 +211,28 @@ test('two tenants on one host keep transcripts, tools, cache, queue and streams 
 });
 
 /** One Node instance reused across two tenants: each handler follows the context it is handed. */
+test('nodes lists each reachable node with its icon and the names its manifest gives its caps', async () => {
+  const drawing =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6"/></svg>';
+  const caps = { render: { en: 'Render', 'zh-CN': '渲染' } };
+  const net = new FakeNet().withHistory();
+  net.node('reactview', 'the preview page', { render: () => 'ok' }, drawing, { caps });
+  const agent = await startAgent({ net });
+  try {
+    const answer = (await agent.call('nodes', {})) as {
+      nodes: { name: string; icon: string; caps?: Record<string, Record<string, string>> }[];
+    };
+    const listed = new Map(answer.nodes.map((node) => [node.name, node]));
+    const row = listed.get('reactview');
+    assert.equal(row?.icon, drawing, 'the sibling is listed with its own drawing');
+    assert.deepEqual(row?.caps, caps, 'and the words its manifest gives its capabilities');
+    assert.ok(listed.has('agent'), 'this node is in the directory too');
+    assert.ok(listed.has('history'));
+  } finally {
+    await agent.stop();
+  }
+});
+
 test('a reused AgentNode answers each invocation through that invocation tenant runtime', async () => {
   const host = hostContexts();
   class TenantNode extends AgentNode {

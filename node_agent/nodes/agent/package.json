@@ -282,6 +282,12 @@
         "description": "list every agent of this family: the main agent and the sub-agents it started, each with the topic and the state a page follows it by",
         "expose": true
       },
+      "nodes": {
+        "type": "object",
+        "properties": {},
+        "description": "list the nodes this agent can reach, each with the icon its manifest carries and the words it gives its capabilities, so the page can draw the node and name the capability a tool call addresses",
+        "expose": false
+      },
       "destroy_agent": {
         "type": "object",
         "required": [

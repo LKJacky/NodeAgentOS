@@ -1,5 +1,8 @@
 :root {
   color-scheme: light;
+  /* The page's one left edge: the agent tabs, the transcript, the composer and the usage row all
+     pad by this, so nothing in the column sits a few pixels off from anything else. */
+  --gutter: clamp(14px, 4vw, 36px);
   --bg: #f5f7fb;
   --surface: #ffffff;
   --surface-soft: #f8fafc;
@@ -87,7 +90,7 @@ body {
   flex-wrap: nowrap;
   align-items: center;
   gap: 2px 10px;
-  padding: 5px clamp(14px, 3vw, 26px) 7px;
+  padding: 5px var(--gutter) 7px;
   border-top: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
@@ -122,8 +125,8 @@ body {
   padding-left: 10px;
   border-left: 1px solid var(--line);
 }
-/* A message's own token usage is one more item on the label row (see .role), so it carries no
-   margin of its own and undoes the label's small caps: it is numbers a reader reads as written. */
+/* A message's token counts, beside its time on the message's last row (see .msg-foot): it carries no
+   margin of its own and undoes the label's small caps — it is numbers a reader reads as written. */
 .token-usage {
   color: var(--muted);
   font:
@@ -135,9 +138,10 @@ body {
   text-transform: none;
   white-space: normal;
 }
-/* When a message finished, at the left of its last row: the same small muted voice as the usage up
-   top, because it is the smallest fact about the message. A transcript written before the node
-   stamped its lines has no time, and then the row holds the copy button alone. */
+/* When a message finished and how long its round took, at the left of its last row: the same small
+   muted voice as the counts beside it, because these are the smallest facts about the message. A
+   transcript written before the node stamped its lines has no time, and then the row starts at the
+   counts — or holds the copy button alone. */
 .msg-time {
   color: var(--muted);
   font:
@@ -175,8 +179,12 @@ main {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 24px clamp(14px, 4vw, 36px) 30px;
+  /* One turn is tight inside — its thought, its words and the calls it made — and the air sits
+     between the turns instead: this is the distance from a model output's last row to the short
+     line that opens the next one, and `.role-rule` gives the same distance on its other side, so
+     what sits between two lines is vertically centred. */
+  gap: 22px;
+  padding: 24px var(--gutter) 30px;
   scroll-behavior: smooth;
   scrollbar-gutter: stable;
   /* The shift below is the only thing that moves a reader when boxes go in above them. */
@@ -192,7 +200,7 @@ main.following {
    has nothing to say does not push the transcript down. */
 .older-status {
   min-height: 18px;
-  padding: 0 clamp(14px, 4vw, 36px);
+  padding: 0 var(--gutter);
   font-size: 12px;
   line-height: 18px;
   color: var(--muted);
@@ -215,7 +223,7 @@ main.following {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  padding: 6px clamp(14px, 4vw, 36px);
+  padding: 6px var(--gutter);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
@@ -725,7 +733,7 @@ main.following {
 .call,
 .tool,
 .think {
-  margin-top: 7px;
+  margin-top: 6px;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.6;
@@ -763,6 +771,21 @@ main.following {
 .fold-preview {
   margin-left: 0.45em;
 }
+/* A tool call addressed to a node wears that node's own icon in front of its label, the same tiny
+   drawing a tab wears, on the label's baseline. */
+.fold-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 6px;
+  vertical-align: -2px;
+}
+.fold-icon svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
 /* A fold's body: indented under a rule, whichever fold it belongs to. */
 .think .plain,
 .call > .section,
@@ -779,13 +802,25 @@ main.following {
   margin-bottom: 3px;
 }
 .tool-round {
+  position: relative;
   align-self: flex-start;
   max-width: min(88%, 78ch);
+}
+/* A round's facts row — when it finished, what it cost — is a note about the round, not a line of
+   it: out of the flow, so the thought, the words and the calls between two short rules stay
+   centred between them whether that row is showing or resting invisible. It hangs 12px under the
+   round at the right edge, inside the gap `main` leaves for the next rule. */
+.tool-round > .msg-foot {
+  position: absolute;
+  top: 100%;
+  right: 0;
 }
 .tool-round > .call,
 .tool-round > .tool {
   max-width: 100%;
-  margin-top: 6px;
+  /* The folds of one model output sit close together: a thought, its words and the calls it made
+     are one turn, and the space between turns is `main`'s gap. */
+  margin-top: 7px;
 }
 
 /* The agent's `ask_user` tool is the one tool call that waits for the reader, so it is a real
@@ -959,9 +994,8 @@ main.following {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-/* The label row is a flex line because a message's own token usage sits on it: `AGENT`, then the
-   counts for that turn. The row wraps, so a narrow bubble puts the usage under the label instead
-   of squeezing it. A message with no usage (the reader's, a tool result) is only the label. */
+/* The label row: the role, and for a message a node pushed, who sent it. The row wraps, so a long
+   sender name goes under the label instead of pushing a narrow bubble sideways. */
 .role {
   display: flex;
   flex-wrap: wrap;
@@ -973,6 +1007,19 @@ main.following {
 }
 .user .role {
   color: rgb(255 255 255 / 72%);
+}
+/* A round of tool calls has no role label in the transcript any more: a short thin rule over each
+   one is what sets it apart from the one before it — the same left edge the label stood at, quieter
+   than a word and the same in every language. A bubble is its own box and carries none. The rule
+   sits halfway between the round above it and the round below: `main`'s gap is the distance above,
+   this margin the same distance below. */
+.role-rule {
+  width: 22px;
+  height: 1px;
+  margin-bottom: 22px;
+  border-radius: 1px;
+  background: var(--muted);
+  opacity: 0.45;
 }
 /* The sender beside the role: the row's small caps stay on the role, the name is written the way it
    was given (a node name is a name), and it wraps rather than pushing a phone's bubble sideways. */
@@ -1049,20 +1096,23 @@ main.following {
 .copy[data-state='failed'] {
   opacity: 0.9;
 }
-/* The last row of a message: when it finished and the way to take it away — the time on the left, the
-   button at the right edge, one row and so one thing to a reader. It is the button's own auto margin
-   that holds the right edge, and not `justify-content`, because a row can hold the button and nothing
-   else — a transcript written before the node kept times, or a thinking, which has no time of its own —
-   and a lone child of a `space-between` row would be pushed to the left, away from the text it copies.
-   It rests invisible and comes back when the reader reaches for the message, and `opacity` rather than
-   `display` is what keeps its place in the layout: revealing it moves nothing below it. A touch device
-   has no hover to reach it with, so there the row is simply always there — see the `hover: none` query
-   at the end of this sheet. */
+/* The last row of a message, and the one row that holds the message's own facts — when it finished,
+   what it cost, and the way to take it away. The row belongs at the right edge, the same edge the
+   reader's own bubble ends at, so it says `justify-content: flex-end`: a row with a transcript
+   written before the node kept times, or a thinking, holds the copy button alone and that button
+   sits at the same right edge either way. The row wraps, so a narrow bubble puts the button under
+   the facts. It stands well below the words it describes, with `margin-top` wide enough that the
+   counts do not read as the last line of the answer. It rests invisible and comes back when the
+   reader reaches for the message, and `opacity` rather than `display` is what keeps its place in
+   the layout: revealing it moves nothing below it. A touch device has no hover to reach it with, so
+   there the row is simply always there — see the `hover: none` query at the end of this sheet. */
 .msg-foot {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 10px;
-  margin-top: 4px;
+  gap: 2px 10px;
+  margin-top: 12px;
   opacity: 0;
   transition: opacity 0.15s;
 }
@@ -1078,11 +1128,10 @@ main.following {
   opacity: 1;
 }
 /* Inside that row the button keeps its size and colour but not the margins it uses when it stands
-   alone under a section of text: the row is what places it. `margin-left: auto` is what holds it at
-   the right edge whether or not a time came before it — which is the whole reason the row above does
-   not say `space-between`. */
+   alone under a section of text: the row is what places it, at the right edge with the facts beside
+   it. */
 .msg-foot > .copy {
-  margin: 0 0 0 auto;
+  margin: 0;
 }
 .plain {
   white-space: pre-wrap;
@@ -1276,7 +1325,7 @@ main > .think {
   border-top: 1px solid var(--line);
 }
 footer {
-  padding: 12px clamp(14px, 3vw, 26px) 16px;
+  padding: 12px var(--gutter) 16px;
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -1285,7 +1334,9 @@ footer {
   align-items: flex-end;
   gap: 9px;
   max-width: 900px;
-  margin: auto;
+  /* The box starts where the transcript and the tabs start; a centred composer sat off that edge
+     on every screen wider than its own max-width. */
+  margin: 0;
   padding: 7px 7px 7px 13px;
   border: 1px solid var(--line);
   border-radius: 15px;
@@ -1305,7 +1356,7 @@ footer {
   flex-direction: column;
   gap: 4px;
   max-width: 900px;
-  margin: 0 auto 8px;
+  margin: 0 0 8px;
 }
 .queue[hidden] {
   display: none;
@@ -1399,8 +1450,11 @@ button.stop {
     height: 100dvh; /*viewport-fit=cover lets the page under the notch, so hand its sides back*/
     padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
   }
+  :root {
+    --gutter: 12px;
+  }
   main {
-    padding: 16px 12px 20px;
+    padding: 16px var(--gutter) 20px;
   }
   /* The bubble's width is the scarce thing on a phone, so give it all of it. */
   .msg,
@@ -1439,14 +1493,15 @@ button.stop {
     min-width: 44px;
     min-height: 44px;
   }
-  /* A message's last row holds a thumb target, and it pays for that height out of the padding under
+  /* A bubble's last row holds a thumb target, and it pays for that height out of the padding under
      the bubble instead of making every message a thumb taller: it hangs6px above where the row would
-     sit and10px below, both inside the bubble's own padding. The same trick for a copy button that
-     still stands alone — under a section of text, or on a folded tool result. The thinking's copy sits
-     in the fold's body with its text, not under a bubble, so it pays for nothing. */
-  .msg > .msg-foot,
-  .tool-round > .msg-foot {
-    margin: -6px 0 -10px;
+     sit and10px below, both inside the bubble's own padding. A round's row is out of the flow
+     already (see .tool-round > .msg-foot), so it makes the round no taller. The same trick for a
+     copy button that still stands alone — under a section of text, or on a folded tool result. The
+     thinking's copy sits in the fold's body with its text, not under a bubble, so it pays for
+     nothing. */
+  .msg > .msg-foot {
+    margin: 6px 0 -10px;
   }
   .section > .copy,
   details.tool > .copy {
@@ -1534,7 +1589,7 @@ mjx-container[jax='SVG'][display='true'] {
   align-items: baseline;
   gap: 10px;
   max-width: 900px;
-  margin: 0 auto 8px;
+  margin: 0 0 8px;
   padding: 5px 10px;
   border-left: 3px solid var(--danger);
   border-radius: 0 8px 8px 0;

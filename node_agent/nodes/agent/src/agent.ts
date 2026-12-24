@@ -402,6 +402,18 @@ export class AgentNode extends Node {
       agents: async () => ({
         agents: await readAgents(this.ctx, (name) => this.family.started(name)),
       }),
+      // The directory as the page draws it: every node this agent can reach with the icon its
+      // manifest carries (inline SVG or a data URL) and the names its manifest gives its
+      // capabilities, per language, so a tool call reads as the node's own word for the capability
+      // it addresses. A node started later (a `run-node` child) joins on the next read, which is
+      // why the page asks again now and then.
+      nodes: async () => ({
+        nodes: (await this.family.scope.listNodes()).map((node) => ({
+          name: node.name,
+          icon: node.icon,
+          caps: node.labels?.caps ?? {},
+        })),
+      }),
       // Destroying a sub-agent is a capability, not only a tool the model can call: the page's tab
       // menu reaches it directly, so what a delete does is decided in one place (`AgentRuntime`)
       // rather than by whoever asks. The answer is the runtime's own sentence about what went.
