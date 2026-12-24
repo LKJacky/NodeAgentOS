@@ -231,3 +231,24 @@ test('introduce prints the proxy /bus', async (t) => {
     new RegExp(`NODE_AGENT_BUS_URL="${busUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`),
   );
 });
+
+// The runtime's startup recovery is the runtime's own call: `nodes.restore` stays `expose: false`,
+// reached on the runtime's super connection, so a stack honours it at startup and no sibling can.
+test('the startup restore reaches nodes as the runtime, not to anyone else', async (t) => {
+  const entry = tenant(t);
+  const port = portOf(await line(entry, 'bus: '));
+  await line(entry, 'user: ');
+  await delay(200);
+  assert.ok(
+    !entry.errors.join('').includes('startup recovery failed'),
+    `the startup restore was refused: ${entry.errors.join('')}`,
+  );
+
+  const probe = await connectProbe(port);
+  t.after(() => probe.close());
+  const refused = await probe.call('nodes.restore', {});
+  assert.equal(refused.ok, false, 'an ordinary caller reached the runtime hook');
+  assert.match(String(refused.error), /permission denied/);
+  const listed = await probe.call('nodes.list-nodes', {});
+  assert.equal(listed.ok, true, JSON.stringify(listed));
+});

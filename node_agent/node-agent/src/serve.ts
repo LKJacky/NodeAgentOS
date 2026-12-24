@@ -25,7 +25,6 @@ import { createServer } from 'node:net';
 import { privateNodeToken } from './bus/index.js';
 import { RuntimeClient, RuntimeServer, UsageError, busArgsOrExit, busUsage } from './index.js';
 import { LocalRuntime } from './local.js';
-import { callNode } from './call_node.js';
 import { startMultiUserProxy, type ProxyMultiUserOptions } from './proxy_multi_user.js';
 import { startProxy } from './proxy.js';
 import type { ProxyHandle, ProxyOptions } from './proxy.js';
@@ -369,10 +368,11 @@ async function main(): Promise<void> {
 
     // 5. Let `nodes` restore the project nodes it left marked running before the restart. This is
     // a request over the bus, not a runtime protocol change: the node reconciles its run registry
-    // with runtime sessions and relaunches what is gone.
+    // with runtime sessions and relaunches what is gone. `restore` stays `expose: false` for every
+    // node; the runtime reaches it on its own super connection, which the bus does not authorize.
     if (nodesName !== undefined) {
       try {
-        await callNode(bus, userTenant, nodesName, 'restore', {}, 30_000);
+        await localRuntime.serviceCall(userTenant, nodesName, 'restore', {}, 30_000);
       } catch (error) {
         console.warn(
           `nodes: startup recovery failed: ${error instanceof Error ? error.message : String(error)}`,

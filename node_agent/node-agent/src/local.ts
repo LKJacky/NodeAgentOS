@@ -23,6 +23,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { WebSocketBusSession, type NodeManifest } from '@node-agent/sdk';
 import { Bus, SERVICE_TENANT } from './bus/index.js';
 import { callNode } from './call_node.js';
 import {
@@ -74,8 +75,26 @@ interface ProcessRecord {
   exited: Promise<void>;
 }
 
+/** The manifest a super call registers under: it is not a node anyone calls, only the caller name a
+ *  capability sees on the runtime's own requests. */
+function runtimeSuperManifest(): NodeManifest {
+  return {
+    packageId: 'runtime',
+    name: `runtime-super-${randomUUID().replace(/-/g, '').slice(0, 8)}`,
+    caps: {},
+    desc: 'the runtime supervisor',
+    version: '0.0.0',
+    publisher: 'node-agent',
+    icon: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+  };
+}
+
 interface BusRecord {
   readonly bus: Bus;
+  /** The runtime's own credential: the bus's super token skips node-to-node authorization, so the
+   *  runtime reaches hooks its nodes keep `expose: false`. Minted here when the deployment did not
+   *  bring one, and never handed out with the bus handle. */
+  readonly superToken: string;
   readonly host: string;
   readonly port: number;
   readonly url: string;
@@ -437,6 +456,7 @@ export class LocalRuntime implements Runtime {
       port: bus.port,
       url: bus.url,
       token: bus.token,
+      superToken: bus.superToken,
       state: 'running',
       handle: undefined as unknown as BusHandle,
     };
@@ -644,7 +664,11 @@ export class LocalRuntime implements Runtime {
     const port =
       options.port ?? (await allocatePort(host, this.options.basePort, this.options.portSpan));
     const token = options.token ?? this.tokenFor();
-    const bus = new Bus(token, '', {}, options.superToken ?? '');
+    // The runtime's own credential. A super connection skips the node-to-node permission table, which
+    // is how the runtime calls the hooks its nodes keep `expose: false`; it stays inside this
+    // process (the handle carries the shared token only).
+    const superToken = options.superToken?.trim() || randomUUID().replace(/-/g, '');
+    const bus = new Bus(token, '', {}, superToken);
     try {
       await bus.listen(port, host);
     } catch (error) {
@@ -660,6 +684,7 @@ export class LocalRuntime implements Runtime {
       port: bus.port,
       url: bus.url,
       token,
+      superToken,
       state: 'running',
       handle: undefined as unknown as BusHandle,
     };
@@ -869,6 +894,39 @@ export class LocalRuntime implements Runtime {
     } catch (error) {
       await rm(root, { recursive: true, force: true });
       throw error;
+    }
+  }
+
+  /** Call one capability as the runtime itself. The call goes out on a super connection, which
+   *  the bus does not put through node-to-node authorization: this is how the runtime reaches its
+   *  own hooks (capabilities its nodes keep `expose: false`, such as `nodes.restore`), and why no
+   *  sibling can reach them. */
+  async serviceCall<T = unknown>(
+    tenant: string,
+    node: string,
+    cap: string,
+    args: Record<string, unknown> = {},
+    deadlineMs = 30_000,
+  ): Promise<T> {
+    const record = this.busRecord;
+    if (record === undefined || record.superToken === '')
+      throw new RuntimeError('bus_not_running', 'no bus is running with a super credential');
+    const session = new WebSocketBusSession();
+    try {
+      await session.connect(record.url, record.superToken);
+      await session.register(runtimeSuperManifest());
+      const result = await session.call({
+        id: randomUUID(),
+        type: 'call',
+        to: node,
+        tenantId: tenant,
+        deadline: Date.now() + deadlineMs,
+        payload: { cap, args },
+      });
+      if (!result.payload.ok) throw new Error(result.payload.error);
+      return result.payload.value as T;
+    } finally {
+      await session.close().catch(() => undefined);
     }
   }
 
