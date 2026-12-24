@@ -258,6 +258,10 @@ export class CachedModel {
   /** How many leading lines of the active context the provider already has. */
   sentMessages = 0;
   readonly usage: UsageSummary = emptyUsage();
+  /** The prompt tokens the provider last reported for the active context; 0 while no count is
+   *  known (a fresh model, a provider switch, a restart that saved none). A count is saved with the
+   *  transcript, so a reload does not measure it again; `#round` measures one when it is 0 and
+   *  calls have already been made. */
   cachedNumTokens = 0;
   /** Above this many prompt tokens `maybeCompress` starts letting the oldest lines go. Not readonly:
    *  a saved setting is put in force on a model that was already built (`setCompression`). */
@@ -775,6 +779,7 @@ export class StatedModel extends CachedModel {
     if (typeof state.usage === 'object' && state.usage !== null) {
       Object.assign(this.usage, state.usage as Partial<UsageSummary>);
     }
+    this.cachedNumTokens = state.cachedNumTokens ?? 0;
     this.#loaded = true;
     this.#nextIndex = this.messages.total;
     await this.appendUnclosedToolResults('unexpected exit');
@@ -796,10 +801,13 @@ export class StatedModel extends CachedModel {
       unit.meta = line;
       await unit.save();
     }
+    // The prompt count is saved with the transcript, so a reload does not send the whole context
+    // once more just to read `prompt_tokens`.
     this.#state.meta = {
       messages: this.messages.total,
       usage: this.usage as unknown as Record<string, unknown>,
       forgotten: this.messages.forgotten,
+      cachedNumTokens: this.cachedNumTokens,
     };
     await this.#state.save();
     this.#nextIndex = this.messages.total;

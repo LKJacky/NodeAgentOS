@@ -3,10 +3,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HISTORY_MAX, historyCount, historyFrom, type HistoryWindow } from '../src/history.ts';
-import { WindowMessages } from '../src/model.ts';
+import { CachedModel, WindowMessages } from '../src/model.ts';
 import { ScriptedProvider } from './scripted_model.ts';
-import type { Message } from '../src/types.ts';
+import type { ChatReply, Message, Provider, StreamEvent } from '../src/types.ts';
 import { FakeNet, startAgent } from './harness.ts';
+
+/** A provider that reports a prompt count on every answer and counts what it was asked. */
+class CountedProvider implements Provider {
+  chats = 0;
+
+  async chat(): Promise<ChatReply> {
+    this.chats += 1;
+    return {
+      content: 'measured',
+      usage: { prompt_tokens: 40, completion_tokens: 0, total_tokens: 40 },
+    };
+  }
+
+  async *stream(): AsyncGenerator<StreamEvent> {
+    yield { type: 'content', text: 'ok' };
+    yield { type: 'usage', usage: { prompt_tokens: 40, completion_tokens: 5, total_tokens: 45 } };
+    yield { type: 'end', previous_response_id: null };
+  }
+}
 
 test('a WindowMessages round-trips its content and refuses a broken window', () => {
   const window = new WindowMessages(
@@ -227,4 +246,47 @@ test('a turn that ends with an unanswered tool call is closed on the next start'
   } finally {
     await agent.stop();
   }
+});
+
+test('a saved prompt count is reused after a restart, with no measuring call', async () => {
+  const net = new FakeNet().withHistory();
+  const tenant = 'prompt-count';
+  const provider = new CountedProvider();
+  const first = await startAgent({ net, provider, tenantId: tenant });
+  try {
+    await first.call('chat', { msg: { content: 'hello' } });
+  } finally {
+    await first.stop();
+  }
+  const state = net.unit('conversation', tenant) as { cachedNumTokens?: number };
+  assert.equal(state.cachedNumTokens, 45, 'the count the provider reported is saved');
+  assert.equal(provider.chats, 0, 'a fresh transcript has nothing to measure');
+
+  const second = await startAgent({ net, provider, tenantId: tenant });
+  try {
+    assert.equal(
+      second.runtime.model?.cachedNumTokens,
+      45,
+      'the saved count is read back with the transcript',
+    );
+    await second.call('chat', { msg: { content: 'again' } });
+  } finally {
+    await second.stop();
+  }
+  assert.equal(provider.chats, 0, 'the saved count is reused, not measured again');
+});
+
+test('a provider switch drops the prompt count, so the next round measures again', async () => {
+  const first = new CountedProvider();
+  const next = new CountedProvider();
+  const model = new CachedModel(first);
+  await model.pushMessages([{ role: 'user', content: 'hello' }]);
+  model.usage.model_calls = 1;
+  model.cachedNumTokens = 45;
+  model.setProvider(next);
+  assert.equal(model.cachedNumTokens, 0, 'a size belongs to the provider that measured it');
+
+  await model.chatStream([], {});
+  assert.equal(next.chats, 1, 'the new provider measures the transcript once');
+  assert.equal(first.chats, 0, 'the old provider is not asked');
 });

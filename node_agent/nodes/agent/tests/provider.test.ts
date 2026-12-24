@@ -120,6 +120,19 @@ test('a selection stored in history is the one the next process uses', async () 
   }
 });
 
+test('selecting another provider drops the prompt count saved with the transcript', async () => {
+  const net = providerNode().withHistory();
+  net.putUnit('conversation', { messages: 0, cachedNumTokens: 45 }, 't1');
+  const agent = await startAgent({ net, tenantId: 't1' });
+  try {
+    await agent.call('provider', { action: 'select', name: 'provider.deep' });
+  } finally {
+    await agent.stop();
+  }
+  const state = net.unit('conversation', 't1') as { cachedNumTokens?: number };
+  assert.equal(state.cachedNumTokens, 0, 'a count of one row is not kept for another');
+});
+
 test('a stream is asked for by id, subscribed by id, and started only after that', async () => {
   const id = 'a'.repeat(32);
   const net = providerNode();

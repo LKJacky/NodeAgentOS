@@ -2,7 +2,7 @@
 // ask about a stored sub-agent without starting it, just as it reads its history.
 import type { UnitContext } from '@node-agent/sdk';
 import { ProviderNodes } from './model.js';
-import { ActiveProviderUnit, SubagentsUnit } from './storage.js';
+import { ActiveProviderUnit, ConversationStateUnit, SubagentsUnit } from './storage.js';
 
 export type ProviderRow = { name: string; active: boolean };
 export type ProviderState = {
@@ -19,6 +19,16 @@ async function readActive(ctx: UnitContext, prefix: string): Promise<string> {
   const unit = activeUnit(ctx, prefix);
   await unit.load();
   return typeof unit.meta.name === 'string' ? unit.meta.name : '';
+}
+
+/** Clear the prompt count saved with the transcript: it belongs to the provider that measured it,
+ *  and the next start answers on another row. A 0 count is simply measured again. */
+async function clearPromptCount(ctx: UnitContext, prefix: string): Promise<void> {
+  const state = new ConversationStateUnit(ctx, `${prefix}conversation`);
+  await state.load();
+  if (state.revision === 0 || state.meta.cachedNumTokens === undefined) return;
+  state.meta.cachedNumTokens = 0;
+  await state.save();
 }
 
 /** Record a sub-agent's own choice beside its name in the parent's list. */
@@ -69,6 +79,7 @@ export async function providerState(
   await unit.load();
   unit.meta = { name: row };
   await unit.save();
+  await clearPromptCount(ctx, prefix);
   await noteSubagent(ctx, prefix, row);
   return {
     providers: rows.map((entry) => ({ name: entry, active: entry === row })),

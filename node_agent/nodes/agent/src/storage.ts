@@ -18,6 +18,9 @@ export type StoredConversation = {
   messages: number;
   forgotten?: number;
   usage?: Record<string, unknown>;
+  /** The prompt tokens the provider last reported for the active context: saved with the transcript
+   *  so a reload does not send the whole context once more just to measure it. */
+  cachedNumTokens?: number;
 };
 /** The plain form of WindowMessages: the active window, written under the old cache key. */
 export type StoredWindowMessages = {
