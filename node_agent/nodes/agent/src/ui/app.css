@@ -137,7 +137,9 @@ body {
   border-left: 1px solid var(--line);
 }
 /* A message's token counts, beside its time on the message's last row (see .msg-foot): it carries no
-   margin of its own and undoes the label's small caps — it is numbers a reader reads as written. */
+   margin of its own and undoes the label's small caps — it is numbers a reader reads as written.
+   One unbroken phrase: the row places it whole and wraps between its items, never between the
+   words and numbers of this one. */
 .token-usage {
   color: var(--muted);
   font:
@@ -147,7 +149,8 @@ body {
   font-variant-numeric: tabular-nums;
   letter-spacing: normal;
   text-transform: none;
-  white-space: normal;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 /* When a message finished and how long its round took, at the left of its last row: the same small
    muted voice as the counts beside it, because these are the smallest facts about the message. A
@@ -818,18 +821,21 @@ main.following {
   max-width: min(88%, 78ch);
 }
 /* A round's facts row — when it finished, what it cost — is a note about the round, not a line of
-   it: out of the flow and squeezed into the `--turn-gap` between the round's last call and the
-   block below (the next short rule, or the answer), centred on that gap. It is taller than the
-   gap, so its edges reach a few pixels into the lines either side; only a hover brings it back, so
-   that overlap is seen only while the reader is reaching for the row. A touch device has no hover
-   to reach it with, and there the row stands in the flow instead — see the `hover: none` query at
-   the end of this sheet. */
+   it: it keeps no height of its own, so the thought, the words and the calls between two short
+   rules stay centred between them, and the row shifted half the `--turn-gap` down sits centred in
+   the gap the next block leaves. It stays in the flow, though, and that is the point: as a child
+   of the round it counts towards the round's width, so the round widens to hold the row whole
+   instead of a narrow round squeezing the row into a wrap (which is what an absolutely positioned
+   row did). It is taller than the gap, so its edges reach a few pixels into the lines either
+   side; only a hover brings it back, so that overlap is seen only while the reader is reaching
+   for the row. A touch device has no hover to reach it with, and there the row pays for its own
+   height with `--foot-air` instead — see the `hover: none` query at the end of this sheet. */
 .tool-round > .msg-foot {
-  position: absolute;
-  top: calc(100% + var(--turn-gap) / 2);
-  right: 0;
+  position: relative;
+  top: calc(var(--turn-gap) / 2);
+  height: 0;
   margin-top: 0;
-  transform: translateY(-50%);
+  align-content: center;
 }
 .tool-round > .call,
 .tool-round > .tool {
@@ -1449,8 +1455,8 @@ button.stop {
      with `--foot-air`: a thumb target that covers nothing around it. */
   .tool-round > .msg-foot {
     position: static;
+    height: auto;
     margin-top: var(--foot-air);
-    transform: none;
   }
 }
 /* --- Mobile: a phone is one column read with a thumb, and the bottom of the screen belongs to
