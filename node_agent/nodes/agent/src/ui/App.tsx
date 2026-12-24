@@ -18,6 +18,7 @@ import {
   type StreamState,
 } from './model.ts';
 import { SettingsDialog } from './Settings.tsx';
+import { iconUrl } from './icon.ts';
 import { MessageView, Transcript, type NodeDirectory, type NodeRow } from './Transcript.tsx';
 
 const t = translator();
@@ -76,17 +77,15 @@ function stateWord(state: string | undefined): string {
   return t(STATE_WORDS[state ?? ''] ?? 'state.idle');
 }
 
-/** The SVG one row draws, or '' when it has none. */
-function svgOf(row: AgentRow | undefined): string {
-  return row !== undefined && typeof row.icon === 'string' && row.icon.trim().startsWith('<svg')
-    ? row.icon
-    : '';
+/** The drawing one row's tab wears, as an `<img src>` value, or '' when it has none. */
+function tabIconOf(row: AgentRow | undefined): string {
+  return iconUrl(row?.icon);
 }
 
 /** The tab's icon: the agent's own, or the main agent's for a sub-agent the model started without
  *  one - every tab has a drawing for the running ring to sit around, and none is a blank square. */
 function tabIcon(row: AgentRow, rows: readonly AgentRow[]): string {
-  return svgOf(row) || svgOf(rows[0]);
+  return tabIconOf(row) || tabIconOf(rows[0]);
 }
 
 /** The `agent` argument of a call: the main agent is addressed by naming no agent at all, a
@@ -974,11 +973,9 @@ export function App() {
                 onClick={() => setCurrent(row.name)}
               >
                 {icon === '' ? null : (
-                  <span
-                    className="agent-icon"
-                    aria-hidden="true"
-                    dangerouslySetInnerHTML={{ __html: icon }}
-                  />
+                  <span className="agent-icon" aria-hidden="true">
+                    <img alt="" src={icon} />
+                  </span>
                 )}
                 <span className="agent-name">{row.name}</span>
               </button>

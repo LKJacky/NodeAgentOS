@@ -14,7 +14,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { copyText, hasMarkdown, renderMarkdown, translator } from './client.ts';
+import { NODE, copyText, hasMarkdown, renderMarkdown, translator } from './client.ts';
+import { iconUrl } from './icon.ts';
 import {
   askOutcome,
   compactTokens,
@@ -423,27 +424,17 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
   );
 }
 
-/** The icon a node's manifest carries, as far as the page will draw it: one inline `<svg>` with no
- *  script or event handler. Anything else is not a drawing and the fold shows only its words. */
-function drawableIcon(icon: string | undefined): string {
-  const drawing = (icon ?? '').trim();
-  if (!drawing.startsWith('<svg') || /<script|on\w+\s*=|javascript:/i.test(drawing)) return '';
-  return drawing;
-}
-
 /** A fold's heading: the small-caps label, then what the fold is about. A tool call addressed to a
  *  node puts that node's own icon between the label and the capability it names. */
 function FoldHeading({ label, detail, icon }: { label: string; detail?: string; icon?: string }) {
-  const drawing = drawableIcon(icon);
+  const drawing = iconUrl(icon);
   return (
     <summary>
       <span className="fold-label">{label}</span>
       {drawing === '' ? null : (
-        <span
-          className="fold-icon"
-          aria-hidden="true"
-          dangerouslySetInnerHTML={{ __html: drawing }}
-        />
+        <span className="fold-icon" aria-hidden="true">
+          <img alt="" src={drawing} />
+        </span>
       )}
       {detail === undefined || detail === '' ? null : (
         <span className="fold-preview">{detail}</span>
@@ -509,10 +500,6 @@ export type NodeRow = {
 /** Each node the page may show a call to, by node name, as the directory read last returned it. */
 export type NodeDirectory = Readonly<Record<string, NodeRow>>;
 
-/** This node's own name in that directory: the tools the model calls straight on the agent
- *  (`read_cache`, `list_tools`, …) are the agent's own capabilities, so they wear its drawing. */
-const SELF_NODE = 'agent';
-
 /** The page's own words for the tools the model calls on this node: anything else is a capability
  *  of some node and reads as that node's word for it (or the bus name when nobody wrote one). */
 const TOOL_KEYS: Readonly<Record<string, string>> = {
@@ -530,7 +517,8 @@ const TOOL_KEYS: Readonly<Record<string, string>> = {
 /** The language the page is drawn in now, as the SDK's browser half resolved it. */
 function readerLocale(): string {
   const api = (globalThis as { nodeAgentI18n?: { currentLocale?: () => unknown } }).nodeAgentI18n;
-  return typeof api?.currentLocale === 'function' ? String(api.currentLocale()) : 'en';
+  const locale = typeof api?.currentLocale === 'function' ? api.currentLocale() : undefined;
+  return typeof locale === 'string' && locale !== '' ? locale : 'en';
 }
 
 /** The word a node wrote for one label in the reader's language: the same fallbacks the SDK reads
@@ -760,9 +748,10 @@ function ToolRound({
         const args = call.function?.arguments ?? '';
         const name = call.function?.name ?? '';
         const target = callTarget(name, args);
-        // A top-level tool is this node's own capability, so it wears the node-agent's drawing; a
-        // call addressed to a node wears that node's icon.
-        const row = nodes[target.node === '' ? SELF_NODE : target.node];
+        // A top-level tool is this node's own capability, so it wears this node's drawing — the name
+        // the page was handed, never a name assumed here; a call addressed to a node wears that
+        // node's icon.
+        const row = nodes[target.node === '' ? NODE : target.node];
         // The word the node itself gives the capability in the reader's language; a capability
         // nobody translated keeps the name the bus knows it by. This node's own tools read in the
         // page's words instead, and a tool nobody knows keeps its name.

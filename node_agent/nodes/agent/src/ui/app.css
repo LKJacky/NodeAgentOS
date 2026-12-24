@@ -337,7 +337,7 @@ main.following {
   width: 18px;
   height: 18px;
 }
-.agent-icon svg {
+.agent-icon img {
   display: block;
   width: 14px;
   height: 14px;
@@ -781,7 +781,7 @@ main.following {
   margin-left: 6px;
   vertical-align: -2px;
 }
-.fold-icon svg {
+.fold-icon img {
   display: block;
   width: 14px;
   height: 14px;
