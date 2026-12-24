@@ -3,6 +3,13 @@
   /* The page's one left edge: the agent tabs, the transcript, the composer and the usage row all
      pad by this, so nothing in the column sits a few pixels off from anything else. */
   --gutter: clamp(14px, 4vw, 36px);
+  /* The transcript's vertical rhythm: `--turn-gap` between two blocks of the conversation,
+     `--rule-drop` from the short rule that opens a round down to its first line, and `--foot-air`
+     the air a round's facts row keeps when it stands in the flow (a touch device, which has no
+     hover to bring it back: on a pointer device the row is squeezed into `--turn-gap` instead). */
+  --turn-gap: 12px;
+  --foot-air: 12px;
+  --rule-drop: 12px;
   --bg: #f5f7fb;
   --surface: #ffffff;
   --surface-soft: #f8fafc;
@@ -180,10 +187,10 @@ main {
   display: flex;
   flex-direction: column;
   /* One turn is tight inside — its thought, its words and the calls it made — and the air sits
-     between the turns instead: this is the distance from a model output's last row to the short
-     line that opens the next one, and `.role-rule` gives the same distance on its other side, so
-     what sits between two lines is vertically centred. */
-  gap: 22px;
+     between the turns instead: this is the distance from a model output's last row to the block
+     that follows it. A round gives part of it back under its facts row, which sits centred between
+     the last call and the next short rule — see `.tool-round` below. */
+  gap: var(--turn-gap);
   padding: 24px var(--gutter) 30px;
   scroll-behavior: smooth;
   scrollbar-gutter: stable;
@@ -807,13 +814,18 @@ main.following {
   max-width: min(88%, 78ch);
 }
 /* A round's facts row — when it finished, what it cost — is a note about the round, not a line of
-   it: out of the flow, so the thought, the words and the calls between two short rules stay
-   centred between them whether that row is showing or resting invisible. It hangs 12px under the
-   round at the right edge, inside the gap `main` leaves for the next rule. */
+   it: out of the flow and squeezed into the `--turn-gap` between the round's last call and the
+   block below (the next short rule, or the answer), centred on that gap. It is taller than the
+   gap, so its edges reach a few pixels into the lines either side; only a hover brings it back, so
+   that overlap is seen only while the reader is reaching for the row. A touch device has no hover
+   to reach it with, and there the row stands in the flow instead — see the `hover: none` query at
+   the end of this sheet. */
 .tool-round > .msg-foot {
   position: absolute;
-  top: 100%;
+  top: calc(100% + var(--turn-gap) / 2);
   right: 0;
+  margin-top: 0;
+  transform: translateY(-50%);
 }
 .tool-round > .call,
 .tool-round > .tool {
@@ -1011,12 +1023,11 @@ main.following {
 /* A round of tool calls has no role label in the transcript any more: a short thin rule over each
    one is what sets it apart from the one before it — the same left edge the label stood at, quieter
    than a word and the same in every language. A bubble is its own box and carries none. The rule
-   sits halfway between the round above it and the round below: `main`'s gap is the distance above,
-   this margin the same distance below. */
+   drops `--rule-drop` onto the round's first line — close, like the label it replaced. */
 .role-rule {
   width: 22px;
   height: 1px;
-  margin-bottom: 22px;
+  margin-bottom: var(--rule-drop);
   border-radius: 1px;
   background: var(--muted);
   opacity: 0.45;
@@ -1101,8 +1112,9 @@ main.following {
    reader's own bubble ends at, so it says `justify-content: flex-end`: a row with a transcript
    written before the node kept times, or a thinking, holds the copy button alone and that button
    sits at the same right edge either way. The row wraps, so a narrow bubble puts the button under
-   the facts. It stands well below the words it describes, with `margin-top` wide enough that the
-   counts do not read as the last line of the answer. It rests invisible and comes back when the
+   the facts. In a bubble it stands well below the words it describes, with `margin-top` wide enough
+   that the counts do not read as the last line of the answer; a round's row keeps `--foot-air`
+   instead, so it sits centred between the last call and the next rule. It rests invisible and comes back when the
    reader reaches for the message, and `opacity` rather than `display` is what keeps its place in
    the layout: revealing it moves nothing below it. A touch device has no hover to reach it with, so
    there the row is simply always there — see the `hover: none` query at the end of this sheet. */
@@ -1439,6 +1451,13 @@ button.stop {
   .msg-foot {
     opacity: 1;
   }
+  /* No hover to bring a round's row back, so it stands in the flow and pays for its own height
+     with `--foot-air`: a thumb target that covers nothing around it. */
+  .tool-round > .msg-foot {
+    position: static;
+    margin-top: var(--foot-air);
+    transform: none;
+  }
 }
 /* --- Mobile: a phone is one column read with a thumb, and the bottom of the screen belongs to
    the home indicator. The same block, with the same comment, is on every page of the web UI
@@ -1495,8 +1514,9 @@ button.stop {
   }
   /* A bubble's last row holds a thumb target, and it pays for that height out of the padding under
      the bubble instead of making every message a thumb taller: it hangs6px above where the row would
-     sit and10px below, both inside the bubble's own padding. A round's row is out of the flow
-     already (see .tool-round > .msg-foot), so it makes the round no taller. The same trick for a
+     sit and10px below, both inside the bubble's own padding. A round's row is in the flow and is a
+     thumb target tall here; the air it keeps is `--foot-air` and the rule above the round does not
+     depend on it (`--rule-drop`). The same trick for a
      copy button that still stands alone — under a section of text, or on a folded tool result. The
      thinking's copy sits in the fold's body with its text, not under a bubble, so it pays for
      nothing. */
