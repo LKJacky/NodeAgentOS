@@ -965,7 +965,11 @@ export function App() {
           const sub = row.parent !== null && row.parent !== '';
           const busy = deleting === row.name;
           return (
-            <div key={row.name} className="agent-tab-wrap">
+            <div
+              key={row.name}
+              className="agent-tab-wrap"
+              data-current={row.name === current ? 'true' : 'false'}
+            >
               <button
                 type="button"
                 className={'agent-tab' + (row.name === current ? ' current' : '')}

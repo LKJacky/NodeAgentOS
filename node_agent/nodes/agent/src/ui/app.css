@@ -386,12 +386,18 @@ main.following {
 .agent-tab-delete svg {
   display: block;
 }
-.agent-tab-delete:hover,
+/* The cross is offered on the selected tab only: on any other tab the drawing stays a drawing, and
+   the cross takes no pointer there, so a press on that spot selects the tab instead of asking to
+   delete it. */
+.agent-tab-wrap:not([data-current='true']) .agent-tab-delete {
+  pointer-events: none;
+}
+.agent-tab-wrap[data-current='true'] .agent-tab-delete:hover,
 .agent-tab-delete:focus-visible,
 .agent-tab-delete[data-deleting='true'] {
   opacity: 1;
 }
-.agent-tab-wrap:has(.agent-tab-delete:hover) .agent-icon,
+.agent-tab-wrap[data-current='true']:has(.agent-tab-delete:hover) .agent-icon,
 .agent-tab-wrap:has(.agent-tab-delete:focus-visible) .agent-icon,
 .agent-tab-wrap:has(.agent-tab-delete[data-deleting='true']) .agent-icon {
   opacity: 0;
