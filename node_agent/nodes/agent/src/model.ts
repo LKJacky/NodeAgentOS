@@ -679,6 +679,9 @@ export class CachedModel {
 // never read as a whole one.
 export const CONVERSATION_KEY = 'conversation';
 
+/** What a history node says when the unit moved under the writer: the same words settings.ts keeps. */
+const UNIT_CONFLICT = /changed concurrently|revision conflict/;
+
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
@@ -767,7 +770,20 @@ export class StatedModel extends CachedModel {
       if (line === undefined) continue;
       const unit = conversationMessage(this.#scope, this.#prefix, index);
       unit.meta = line;
-      await unit.save();
+      try {
+        await unit.save();
+      } catch (error) {
+        // A line whose write was cut short sits at this index under a revision of its own: the
+        // count never named it (this loop writes the line before the count), so the index is ours
+        // now. Overwrite that leftover instead of conflicting with it on every turn - which is
+        // what left an agent unable to run again after its transcript was interrupted mid-write.
+        const message = error instanceof Error ? error.message : String(error ?? '');
+        if (!UNIT_CONFLICT.test(message)) throw error;
+        await unit.load();
+        if (unit.revision === 0) throw error;
+        unit.meta = line;
+        await unit.save();
+      }
     }
     // The prompt count is saved with the transcript, so a reload does not send the whole context
     // once more just to read `prompt_tokens`.
@@ -793,7 +809,7 @@ export class StatedModel extends CachedModel {
       // The window is an optimization. If another writer won the race, its copy is as valid as
       // ours and the conversation units remain the source of truth; do not turn that into a warning.
       const message = error instanceof Error ? error.message : String(error);
-      if (!/changed concurrently|revision conflict/.test(message)) throw error;
+      if (!UNIT_CONFLICT.test(message)) throw error;
     }
   }
 

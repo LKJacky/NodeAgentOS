@@ -577,12 +577,32 @@ test('destroying a sub-agent takes its units and its name with it', async () => 
       agent.net.unitIds(TENANT).some((unitId) => unitId.startsWith('sub.helper.')),
       'the sub-agent wrote units',
     );
-    // The destroy constructs these keys from the counter/state; they are not found by a list.
     agent.net.putUnit('sub.helper.cache', { total: 1 }, TENANT);
     agent.net.putUnit('sub.helper.cache.1', { text: 'kept', length: 4 }, TENANT);
     agent.net.putUnit('sub.helper.agent.settings', { version: 1, values: {} }, TENANT);
+    // A line written past the count that would name it: an interrupted write leaves exactly one,
+    // right after the last counted line, and a destroy that trusted the count left it behind for
+    // the next agent of that name.
+    const state = agent.net.unit('sub.helper.conversation', TENANT) as { messages: number };
+    agent.net.putUnit(
+      `sub.helper.conversation.${state.messages}`,
+      { role: 'assistant', content: 'stray line' },
+      TENANT,
+    );
+    // The check after the delete walks on from the count: it does not list the node's units, which
+    // would answer every agent's transcript on this node only to drop most of it.
+    const history = agent.net.siblings.get('history');
+    assert.ok(history !== undefined, 'the fake bus carries a history node');
+    const list = history.caps.list!;
+    let listed = 0;
+    history.caps.list = (args, callIdentity) => {
+      listed += 1;
+      return list(args, callIdentity);
+    };
 
     await agent.call('chat', { msg: { content: 'destroy the helper' } }, 'alice');
+
+    assert.equal(listed, 0, 'a destroy does not list what history holds');
 
     const rows = ((await agent.call('agents', {})) as { agents: { name: string }[] }).agents;
     assert.deepEqual(
@@ -601,6 +621,90 @@ test('destroying a sub-agent takes its units and its name with it', async () => 
     );
     const gone = (await agent.call('status', { agent: 'helper' })) as { state: string };
     assert.equal(gone.state, 'idle', 'a destroyed name reads as idle');
+  } finally {
+    await agent.stop();
+  }
+});
+
+// A destroy that lands while the turn is still writing its transcript: the write in flight is
+// awaited, and every unit the agent wrote goes -- including the line the count never named.
+test('destroying a sub-agent mid-write leaves nothing for the next agent of that name', async () => {
+  const script = new Script(
+    { call: call('create_agent', { name: 'helper', icon: ICON }) },
+    { text: 'ready' },
+    { text: 'the child speaking' },
+    { text: 'still alive' },
+  );
+  const agent = await start(script);
+  let release: () => void = () => undefined;
+  try {
+    await agent.call('chat', { msg: { content: 'start a helper' } }, 'alice');
+
+    // Hold the first line the sub-agent writes, so the destroy arrives inside persist().
+    const history = agent.net.siblings.get('history');
+    assert.ok(history !== undefined, 'the fake bus carries a history node');
+    const save = history.caps.save!;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let blocked = false;
+    history.caps.save = async (args, callIdentity) => {
+      if (!blocked && String(args.unitId).startsWith('sub.helper.conversation.')) {
+        blocked = true;
+        await held;
+      }
+      return await save(args, callIdentity);
+    };
+
+    const childTurn = agent.call(
+      'chat_no_wait',
+      { agent: 'helper', msg: { content: 'say something' } },
+      'alice',
+    );
+    await until(async () => blocked);
+
+    const destroying = agent.call('destroy_agent', { name: 'helper' }, 'alice');
+    release();
+    assert.match(String(await destroying), /destroyed agent "helper"/);
+    await childTurn;
+    assert.deepEqual(
+      agent.net.unitIds(TENANT).filter((unitId) => unitId.startsWith('sub.helper.')),
+      [],
+      'the line the interrupted turn was writing went with the agent',
+    );
+
+    // The same name starts again clean: no leftover unit at the index it used to hold.
+    await agent.family.spawnAgent('helper', ICON);
+    await agent.call('chat', { agent: 'helper', msg: { content: 'hello again' } }, 'alice');
+    const historyWindow = (await agent.call('history', { agent: 'helper' })) as HistoryWindow;
+    assert.ok(historyWindow.total > 0, 'the new helper runs and its transcript is written');
+  } finally {
+    release();
+    await agent.stop();
+  }
+});
+
+// A transcript whose count lags a line that was already written (the process died mid-write, or an
+// older destroy left it): the next write takes the index rather than conflicting with it forever.
+test('a line left ahead of the count is overwritten, not conflicted with', async () => {
+  const script = new Script({ text: 'the answer' });
+  const agent = await start(script);
+  try {
+    await agent.family.spawnAgent('helper', ICON);
+    // The count says the transcript is empty; a line sits where the next one has to go.
+    agent.net.putUnit(
+      'sub.helper.conversation.0',
+      { role: 'assistant', content: 'stale line' },
+      TENANT,
+    );
+
+    await agent.call('chat', { agent: 'helper', msg: { content: 'say something' } }, 'alice');
+    const historyWindow = (await agent.call('history', { agent: 'helper' })) as HistoryWindow;
+    assert.equal(historyWindow.total, 2, 'the user line and the answer are both filed');
+    assert.ok(
+      historyWindow.messages.some((line) => line.content?.includes('the answer')),
+      'and the turn ran to its end',
+    );
   } finally {
     await agent.stop();
   }

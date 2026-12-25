@@ -329,6 +329,8 @@ export class AgentRuntime {
   #wake: (() => void) | null = null;
   #idleWaiters: (() => void)[] = [];
   #pumping = false;
+  /** The turn pump in flight, so close() can wait for a line it is still writing. */
+  #pumpDone: Promise<void> | null = null;
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #seq = 0;
   /** The answer this runtime is writing right now, or null between rounds. One per runtime: a
@@ -992,7 +994,7 @@ export class AgentRuntime {
       bytes: bytesOf(messages),
     });
     this.#enqueue(messages, priority, settle);
-    void this.#pump();
+    this.#startPump();
     return await answered;
   }
 
@@ -1013,7 +1015,7 @@ export class AgentRuntime {
       bytes: bytesOf(messages),
     });
     this.#enqueue(messages, priority);
-    void this.#pump();
+    this.#startPump();
     return priority === 'interpret' ? 'interpreted' : 'queued';
   }
 
@@ -1088,6 +1090,12 @@ export class AgentRuntime {
       taken.push(this.#queue.shift() as Round);
     }
     return taken;
+  }
+
+  /** Start the turn pump and keep its promise; nothing else calls it. */
+  #startPump(): void {
+    if (this.#pumping) return;
+    this.#pumpDone = this.#pump();
   }
 
   async #pump(): Promise<void> {
@@ -1546,6 +1554,14 @@ export class AgentRuntime {
       ask.settle(null);
     }
     this.#asks.clear();
+    // A turn cut short may still be saving a transcript line: wait for the pump to end before
+    // close() answers. A destroy deletes the units right after this and would otherwise read a
+    // count that line has not advanced yet, leaving it behind for the next agent of that name.
+    try {
+      await this.#pumpDone;
+    } catch {
+      // A pump that failed has already answered its callers; close is not a second error.
+    }
     const model = this.model;
     this.model = null;
     if (model !== null) {

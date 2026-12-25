@@ -274,7 +274,9 @@ export class AgentFamily {
     return `destroyed agent "${name}" (its transcript is deleted)`;
   }
 
-  /** Delete one agent's units by the names its runtime would have used. No history-wide list. */
+  /** Delete one agent's units by the names its counters give, then the lines that sit right after
+   *  the counted ones: a turn cut short writes `conversation.<n>` before the count that names it
+   *  (model.persist), so that line has no counter to find it. */
   async #deleteAgentUnits(name: string): Promise<string[]> {
     const prefix = `sub.${name}.`;
     const left: string[] = [];
@@ -339,7 +341,36 @@ export class AgentFamily {
         }
       })(),
     ]);
+
+    // A turn cut short writes its lines before the count that names them (model.persist), so what
+    // the counters never named sits right after the last counted one: walk on from there. Probing
+    // costs one read when there is nothing, where a list answers every agent's units on this node
+    // only to throw most of them away.
+    await this.#removeBeyond(prefix, 'conversation', messages, left);
+    await this.#removeBeyond(prefix, 'cache', entries + 1, left);
     return left;
+  }
+
+  /** Delete the units of one kind that sit past the count's end, and stop at the first index that is
+   *  not there: `conversation.<messages>` on, or `cache.<total + 1>` on. */
+  async #removeBeyond(
+    prefix: string,
+    kind: 'conversation' | 'cache',
+    start: number,
+    left: string[],
+  ): Promise<void> {
+    for (let index = start; ; index += 1) {
+      const localId = `${kind}.${index}`;
+      try {
+        const unit = storedUnit(this.scope, prefix, localId);
+        await unit.load();
+        if (unit.revision === 0) return;
+        await unit.delete();
+      } catch (error) {
+        left.push(`${prefix}${localId}: ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+    }
   }
 
   /** Remove unit ids in parallel, with a small cap so one destroy cannot flood the history node. */
