@@ -14,6 +14,10 @@ function browser(parent?: object, cryptoValue?: object) {
     location: { href: ORIGIN + '/', origin: ORIGIN },
     URL,
     URLSearchParams,
+    EventTarget,
+    Event,
+    MessageEvent,
+    queueMicrotask,
     crypto: cryptoValue ?? {
       randomUUID: () => `00000000-0000-0000-0000-${String(++seq).padStart(12, '0')}`,
     },
@@ -23,13 +27,19 @@ function browser(parent?: object, cryptoValue?: object) {
     clearInterval,
     Math,
     addEventListener: (type: string, handler: (event: any) => void) => listeners.set(type, handler),
-    EventSource: class {
+    EventSource: class extends EventTarget {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSED = 2;
+      withCredentials: boolean;
       closed = false;
       onopen?: (event: object) => void;
       onmessage?: (event: object) => void;
       onerror?: (event: object) => void;
       url: string;
-      constructor(url: string) {
+      constructor(url: string, init?: { withCredentials?: boolean }) {
+        super();
+        this.withCredentials = !!init?.withCredentials;
         this.url = url;
         sources.push(this);
       }
@@ -287,4 +297,61 @@ test('node UIs leave internal EventSource connections to the shared transport', 
     }
   }
   assert.deepEqual(violations, [], 'Use @node-agent/sdk/browser for internal events');
+});
+
+test('the legacy constructor routes only same-origin /events through the local broker', async () => {
+  const { sandbox, context, sources, listeners } = browser();
+  sandbox.document = { baseURI: ORIGIN + '/panel/notes/', getElementById: () => null };
+  const updates: string[][] = [];
+  sandbox.fetch = async (_url: string, options: any) => {
+    updates.push(JSON.parse(options.body).feeds);
+    return { ok: true };
+  };
+  vm.runInContext(BROKER, context);
+  const Source = sandbox.EventSource;
+  vm.runInContext(CLIENT, context);
+  vm.runInContext(BROKER, context);
+  assert.equal(sandbox.EventSource, Source);
+  const first = new Source(new URL('/events?node=notes&topic=a&topic=b', ORIGIN));
+  const other = new Source('../../events?feed=notes:b');
+  assert.equal(other.url, ORIGIN + '/events?feed=notes:b');
+  assert.equal(other.withCredentials, false);
+  sources[0].onopen({});
+  await settle();
+  assert.equal(first.readyState, Source.OPEN);
+  assert.equal(sources.length, 1);
+  assert.deepEqual(updates.at(-1), ['bus:nodes', 'notes:a', 'notes:b']);
+  first.close();
+  await settle();
+  assert.deepEqual(updates.at(-1), ['bus:nodes', 'notes:b']);
+  other.close();
+  await settle();
+  assert.deepEqual(updates.at(-1), ['bus:nodes']);
+  for (const url of [
+    'https://elsewhere.invalid/events?topic=a',
+    '/events/other',
+    '/stream',
+    'events?topic=a',
+  ]) {
+    const direct = new Source(url, { withCredentials: true });
+    assert.equal(sources.at(-1), direct);
+    assert.equal(direct.withCredentials, true);
+    direct.close();
+  }
+  listeners.get('pagehide')!({});
+});
+
+test('invalid feeds and mismatched tenant pins report a terminal error without a native request', async () => {
+  const { sandbox, context, sources, listeners } = browser();
+  sandbox.document = { baseURI: ORIGIN, querySelector: () => ({ content: 'alice' }) };
+  vm.runInContext(BROKER, context);
+  const errors: number[] = [];
+  for (const path of ['/events?feed=bad', '/events?topic=notes&tenant=bob']) {
+    const feed = new sandbox.EventSource(path);
+    feed.onerror = () => errors.push(feed.readyState);
+  }
+  await settle();
+  assert.deepEqual(errors, [2, 2]);
+  assert.equal(sources.length, 1);
+  listeners.get('pagehide')!({});
 });

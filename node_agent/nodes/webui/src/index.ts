@@ -870,14 +870,19 @@ export class WebuiNode {
 
     html = panelHtml(html, node);
 
-    // Pages without a custom event watcher still have SDK i18n. Give every panel the same
-    // transport before its scripts run; inside our frames the broker stays in the parent.
-    if (!html.includes('/webui/events-client.js')) {
+    // Older panels may load just the client, or load it after their first EventSource.
+    // Both scripts are idempotent. Leave any later tags and embedded templates intact.
+    const firstScript = html.search(/<script\b/i);
+    const hasTransport =
+      /^<script src="\/webui\/events-client\.js"><\/script>\s*<script src="\/webui\/events-broker\.js"><\/script>/i;
+    if (firstScript < 0 || !hasTransport.test(html.slice(firstScript))) {
       const scripts =
         '<script src="/webui/events-client.js"></script><script src="/webui/events-broker.js"></script>';
-      html = /<head\b[^>]*>/i.test(html)
-        ? html.replace(/<head\b[^>]*>/i, (head) => head + scripts)
-        : scripts + html;
+      const head = html.search(/<head\b[^>]*>/i);
+      html =
+        head >= 0 && (firstScript < 0 || head < firstScript)
+          ? html.replace(/<head\b[^>]*>/i, (tag) => tag + scripts)
+          : scripts + html;
     }
     this.send(res, 200, 'text/html; charset=utf-8', eventTenant(html, tenantId), 'no-store');
   }

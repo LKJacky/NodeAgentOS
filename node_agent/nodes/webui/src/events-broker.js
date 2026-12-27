@@ -3,6 +3,7 @@
 // physical transport to a tenant-scoped SharedWorker when available, or keep a per-tab fallback.
 (() => {
   'use strict';
+  if (window.NodeAgentEventBroker) return;
   // The same file can be loaded by a standalone panel. Inside the shell's iframe,
   // keep ownership in the parent instead of starting a second broker.
   try { if (parent !== window && parent.location.origin === location.origin && parent.NodeAgentEventBroker) return; }

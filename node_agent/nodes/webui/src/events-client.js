@@ -2,6 +2,8 @@
 // Top-level pages prefer a tenant-scoped SharedWorker; unsupported browsers keep one stream per tab.
 (() => {
   'use strict';
+  if (window.NodeAgentEvents?.documentId) return;
+  const NativeSource = window.EventSource;
   const KIND = 'node-agent:events';
   // crypto.randomUUID() is secure-context only. On a non-localhost HTTP page it is absent, and the
   // top-level throw here kept every event handle from existing. randomUUID has no security role for
@@ -38,7 +40,7 @@
     let source, timer, stable, stopped = false, delay = 1000;
     function open() {
       if (stopped) return;
-      const owned = new EventSource(url);
+      const owned = new NativeSource(url);
       source = owned;
       source.onmessage = (event) => handle.onmessage?.(event);
       source.onopen = (event) => {
@@ -178,5 +180,79 @@
     if (event.persisted) for (const [id, handle] of handles)
       parent.postMessage({ kind: KIND, op: 'subscribe', id, documentId, feeds: handle.feeds }, location.origin);
   });
+  // Legacy panels use the browser API. Only the shared transport above creates native
+  // /events streams. Keep a real EventTarget so listeners, once, signal and dispatch work.
+  function legacySource(url, withCredentials) {
+    const source = new EventTarget();
+    Object.setPrototypeOf(source, NativeSource.prototype);
+    let state = NativeSource.CONNECTING;
+    let handle;
+    Object.defineProperties(source, {
+      url: { get: () => url.href },
+      withCredentials: { get: () => withCredentials },
+      readyState: { get: () => state },
+      close: { value() {
+        if (state === NativeSource.CLOSED) return;
+        state = NativeSource.CLOSED;
+        handle?.close();
+      } },
+    });
+    for (const type of ['open', 'message', 'error']) {
+      let callback = null;
+      const invoke = (event) => callback?.call(source, event);
+      Object.defineProperty(source, `on${type}`, {
+        get: () => callback,
+        set(value) {
+          callback = typeof value === 'function' ? value : null;
+          if (callback) source.addEventListener(type, invoke);
+          else source.removeEventListener(type, invoke);
+        },
+      });
+    }
+    try {
+      const tenant = url.searchParams.get('tenant');
+      if (tenant !== null && tenant !== document.querySelector('meta[name="node-agent-event-tenant"]')?.content)
+        throw new Error('event tenant mismatch');
+      handle = connect(url.href);
+    } catch {
+      // Match an HTTP refusal: allow the caller to install onerror before notification.
+      queueMicrotask(() => {
+        if (state === NativeSource.CLOSED) return;
+        state = NativeSource.CLOSED;
+        source.dispatchEvent(new Event('error'));
+      });
+      return source;
+    }
+    handle.onopen = () => {
+      if (state === NativeSource.CLOSED) return;
+      state = NativeSource.OPEN;
+      source.dispatchEvent(new Event('open'));
+    };
+    handle.onerror = () => {
+      if (state === NativeSource.CLOSED) return;
+      state = NativeSource.CONNECTING;
+      source.dispatchEvent(new Event('error'));
+    };
+    handle.onmessage = ({ data }) => {
+      if (state !== NativeSource.CLOSED)
+        source.dispatchEvent(new MessageEvent('message', { data, origin: url.origin }));
+    };
+    return source;
+  }
+
+  if (typeof NativeSource === 'function') {
+    // Preserve the native prototype, constants and constructor for unrelated endpoints.
+    window.EventSource = new Proxy(NativeSource, {
+      construct(target, args, newTarget) {
+        if (!args.length) return Reflect.construct(target, args, newTarget);
+        let url;
+        try { url = new URL(args[0], document.baseURI); }
+        catch { return Reflect.construct(target, args, newTarget); }
+        if (url.origin !== location.origin || url.pathname !== '/events')
+          return Reflect.construct(target, args, newTarget);
+        return legacySource(url, Boolean(args[1]?.withCredentials));
+      },
+    });
+  }
   window.NodeAgentEvents = { connect, physical, transport, pairs, documentId };
 })();

@@ -13,7 +13,7 @@ async function until(check: () => Promise<any> | any, description: string) {
   }
   throw new Error(`timeout: ${description}`);
 }
-async function fixture() {
+async function fixture(legacy = false) {
   const webui = new WebuiNode({ async subscribe() {} } as never) as any;
   const cookie = (req: any) =>
     req.headers.cookie?.match(/(?:^|;\s*)session=(alice|bob)(?:;|$)/)?.[1] ?? null;
@@ -21,6 +21,25 @@ async function fixture() {
   webui.languageOf = async () => 'en';
   webui.panels = async () => ['agent', 'notes'].map((node) => ({ node, desc: node, icon: '' }));
   webui.panel = async (_tenant: string, node: string) => `<!doctype html><html><head>
+    ${
+      legacy
+        ? `<script>
+      window.legacy = new EventSource('/events?topic=${node}', {withCredentials:true});
+      window.initial = legacy.readyState;
+      window.states = [];
+      window.receipts = [];
+      legacy.onopen = () => states.push(legacy.readyState);
+      legacy.onerror = () => states.push(legacy.readyState);
+      legacy.onmessage = function(e) {
+        receipts.push([this === legacy, e.target === legacy, e instanceof MessageEvent, e.origin, JSON.parse(e.data).value]);
+      };
+      legacy.addEventListener('message', () => receipts.push('once'), {once:true});
+      const removed = () => receipts.push('removed');
+      legacy.addEventListener('message', removed);
+      legacy.removeEventListener('message', removed);
+    </script><script src="/webui/events-client.js"></script>`
+        : ''
+    }
     <script type="module" src="/sdk/i18n-client.js"></script></head><body>${node}
     <script type="module">
       import { subscribe, watchNodes } from '/sdk/browser.js';
@@ -253,7 +272,7 @@ test(
   'without SharedWorker, real browser tabs retain one SSE each, not one per iframe',
   { skip: !chrome, timeout: 30000 },
   async () => {
-    const server = await fixture();
+    const server = await fixture(true);
     let browser: any;
     try {
       browser = await browsers(server.origin, true);
@@ -309,6 +328,57 @@ test(
         bob.cdp,
         'rogueWorker.port.postMessage({type:"close"});rogueWorker.port.close()',
       );
+    } finally {
+      await browser?.close();
+      await server.close();
+    }
+  },
+);
+
+test(
+  'legacy EventSource panels share the SDK stream through reconnect and close independently',
+  { skip: !chrome, timeout: 40000 },
+  async () => {
+    const server = await fixture(true);
+    let browser: any;
+    try {
+      browser = await browsers(server.origin);
+      const panel = (code: string) =>
+        evaluate(
+          browser.first,
+          `document.getElementById('pinned-view').contentWindow.eval(${JSON.stringify(code)})`,
+        );
+      await until(() => panel('legacy.readyState === EventSource.OPEN'), 'legacy feed open');
+      assert.deepEqual(
+        await panel(`[initial, legacy.OPEN, EventSource.CLOSED, legacy.url,
+        legacy.withCredentials, legacy instanceof EventSource, legacy instanceof EventTarget]`),
+        [0, 1, 2, `${server.origin}/events?topic=agent`, true, true, true],
+      );
+      assert.equal(server.streams.size, 1);
+      server.emit('alice', 'agent', 'agent', 'before');
+      await until(
+        () => panel('received.length === 1 && receipts.length >= 2'),
+        'both clients receive',
+      );
+      for (const response of server.streams.keys()) response.destroy();
+      await until(() => panel('states.length >= 3 && opened >= 2'), 'reconnected clients');
+      assert.deepEqual(await panel('states'), [1, 0, 1]);
+      server.emit('alice', 'agent', 'agent', 'after');
+      await until(
+        () => panel('received.length === 2 && receipts.length >= 3'),
+        'both clients resume',
+      );
+      await panel('legacy.close(); legacy.close()');
+      assert.equal(await panel('legacy.readyState'), 2);
+      server.emit('alice', 'agent', 'agent', 'sdk only');
+      await until(() => panel('received.length === 3'), 'SDK survives legacy close');
+      assert.deepEqual(await panel('receipts'), [
+        [true, true, true, server.origin, 'before'],
+        'once',
+        [true, true, true, server.origin, 'after'],
+      ]);
+      assert.equal(server.streams.size, 1);
+      assert.equal(server.cookies.length, 2);
     } finally {
       await browser?.close();
       await server.close();
