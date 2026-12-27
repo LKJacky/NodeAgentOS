@@ -147,6 +147,10 @@
     catch { return false; }
   }
   function connect(url) {
+    if (window.NodeAgentPanel) {
+      pairs(url);
+      return window.NodeAgentPanel.connect(url);
+    }
     if (window.NodeAgentEventBroker) return window.NodeAgentEventBroker.connect(url);
     if (!embedded()) return physical(url);
     const id = randomId();

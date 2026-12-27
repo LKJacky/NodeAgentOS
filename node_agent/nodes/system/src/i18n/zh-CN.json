@@ -51,6 +51,7 @@
       "cancel_timer": "取消计时器",
       "ui": "设置页面",
       "locale": "区域设置",
+      "setup_language": "设置初始语言",
       "ensure_language": "确保语言",
       "authorize": "授权一次调用",
       "permissions": "节点权限",
@@ -72,6 +73,7 @@
       "cancel_timer": {
         "id": "计时器 id"
       },
+      "setup_language": { "language": "语言" },
       "ensure_language": {
         "browser": "浏览器语言"
       },

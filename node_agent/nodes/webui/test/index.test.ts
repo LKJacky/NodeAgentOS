@@ -5,14 +5,16 @@ import { WebuiNode } from '../src/index.ts';
 
 class Response {
   status = 0;
+  headers: Record<string, string> = {};
   body = '';
   writableLength = 0;
   writableEnded = false;
   destroyed = false;
   close?: () => void;
 
-  writeHead(status: number): this {
+  writeHead(status: number, headers: Record<string, string> = {}): this {
     this.status = status;
+    this.headers = headers;
     return this;
   }
 
@@ -202,46 +204,50 @@ test('events rejects malformed topics before subscribing', async () => {
   }
 });
 
-function callRequest(tool: string, referer?: string): IncomingMessage {
+function callRequest(tool: string, panel?: string): IncomingMessage {
   const body = JSON.stringify({ tool, args: {} });
   return {
-    headers: referer === undefined ? {} : { referer },
+    headers: panel === undefined ? {} : { 'x-node-agent-panel': panel },
     async *[Symbol.asyncIterator]() {
       yield Buffer.from(body);
     },
   } as unknown as IncomingMessage;
 }
 
-test('a page may call any node: the referer it sends is not a boundary', async () => {
+async function scope(server: WebuiNode, tenant: string, node: string) {
+  server.panels = async () => [{ node, desc: '', icon: '' }];
+  server.panel = async () => '<html></html>';
+  const [page, res] = response();
+  await server.onPanel(tenant, node, res, 'en', false, true);
+  const token = /data-ticket="([^"]+)"/.exec(page.body)?.[1];
+  assert.ok(token);
+  return `${node}:${token}`;
+}
+
+test('a panel ticket authorizes only its exact backend and tenant, including private nodes', async () => {
   const calls: string[] = [];
   const node = new WebuiNode({
     async call(frame: { to: string; payload: { cap: string } }) {
       calls.push(`${frame.to}.${frame.payload.cap}`);
-      return { payload: { ok: true, value: 'yes' } };
+      return { payload: { ok: true } };
     },
   } as never);
-
-  // A page at `/panel/<node>` calling another node: this is what the agent page does to list the
-  // providers it can use (`local-provider.providers`, `provider.providers`). A referer rule used to
-  // refuse it, and could not be a rule: the same page can send `fetch('/call', { referrer: '' })`
-  // and arrive with no referer at all — exactly what the shell's own page sends. What a browser may
-  // reach is the bus's answer to the webui's own session, not a header the page writes.
-  const [elsewhere, elsewhereRes] = response();
-  await node.onCall('tenant', callRequest('store.list', 'http://webui/panel/shell'), elsewhereRes);
-  assert.equal(elsewhere.status, 200);
-  assert.deepEqual(JSON.parse(elsewhere.body), { ok: true, value: 'yes' });
-  assert.deepEqual(calls, ['store.list']);
-
-  // Its own node, and the shell's own page (no panel referer), reach the same proxy.
-  const [own, ownRes] = response();
-  await node.onCall('tenant', callRequest('shell.exec', 'http://webui/panel/shell'), ownRes);
-  assert.equal(own.status, 200);
-  assert.deepEqual(calls, ['store.list', 'shell.exec']);
-
-  const [shell, shellRes] = response();
-  await node.onCall('tenant', callRequest('store.list', 'http://webui/'), shellRes);
-  assert.equal(shell.status, 200);
-  assert.deepEqual(calls, ['store.list', 'shell.exec', 'store.list']);
+  const panel = await scope(node, 'tenant', 'private.notes');
+  for (const [tenant, tool, token, status] of [
+    ['tenant', 'private.notes.list', panel, 200],
+    ['tenant', 'private.notes.extra.list', panel, 403],
+    ['tenant', 'notes.list', panel, 403],
+    ['tenant', 'store.list', panel, 403],
+    ['tenant', 'private.notes.list', undefined, 403],
+    ['tenant', 'private.notes.list', panel + 'x', 403],
+    ['other', 'private.notes.list', panel, 403],
+    ['tenant', 'introduce.status', undefined, 403],
+  ] as const) {
+    const [result, res] = response();
+    await node.onCall(tenant, callRequest(tool, token), res);
+    assert.equal(result.status, status);
+  }
+  assert.deepEqual(calls, ['private.notes.list']);
 });
 /** A call as the webui hands it to the bus, so a test can read the envelope it built. */
 type SentCall = {
@@ -280,7 +286,11 @@ test('a page call is given the proxy\u2019s budget, not a round trip\u2019s 30 s
   const [fake, res] = response();
 
   const now = Date.now();
-  await node.onCall('tenant', callRequest('agent.status'), res);
+  await node.onCall(
+    'tenant',
+    callRequest('agent.status', await scope(node, 'tenant', 'agent')),
+    res,
+  );
 
   assert.equal(fake.status, 200);
   assert.deepEqual(JSON.parse(fake.body), { ok: true, value: 'answered' });
@@ -302,7 +312,7 @@ test('the allowance is the page call budget, and a short one cuts a slow answer'
   const [fake, res] = response();
 
   const now = Date.now();
-  await node.onCall('tenant', callRequest('agent.chat'), res);
+  await node.onCall('tenant', callRequest('agent.chat', await scope(node, 'tenant', 'agent')), res);
 
   // The page is told what the bus said, verbatim: nothing here rewrites an expired wait into a
   // different story (that is what made `something went wrong: bus request timeout` so hard to place).
@@ -529,4 +539,48 @@ test('worker tenant pin is checked before subscribing or changing an authenticat
   const [update, updateRes] = response();
   await webui.onSubscriptions('bob', request, updateRes);
   assert.equal(update.status, 401);
+});
+
+test('node pages are sandboxed and delivered to the frame as data, never as shell markup', async () => {
+  const webui = new WebuiNode({} as never) as any;
+  const original = '<!doctype html><html><body><script>alert(1)</script></body></html>';
+  webui.panels = async () => [{ node: 'provider', desc: '', icon: '' }];
+  webui.panel = async () => original;
+  const [fake, res] = response();
+  await webui.onPanel('t', 'provider', res, 'en', false, true);
+  assert.equal(fake.status, 200);
+  assert.match(fake.headers['content-security-policy'], /^sandbox /);
+  assert.doesNotMatch(fake.headers['content-security-policy'], /allow-same-origin/);
+  assert.equal(fake.headers['x-content-type-options'], 'nosniff');
+  assert.doesNotMatch(fake.body, /<script>alert\(1\)<\/script>/);
+  const encoded =
+    /<script type="text\/plain" id="panel-data" data-ticket="[^"]+">([^<]+)<\/script>/.exec(
+      fake.body,
+    )?.[1];
+  assert.ok(encoded);
+  const decoded = Buffer.from(encoded, 'base64').toString();
+  assert.match(decoded, /alert\(1\)/);
+  assert.match(decoded, /\/webui\/events-client\.js/);
+  assert.match(fake.body, /window\.NodeAgentPanel/);
+});
+
+test('the shell gets only status projections and cannot choose a destination', async () => {
+  const calls: string[] = [];
+  const node = new WebuiNode({
+    async call({ to, payload }: any) {
+      calls.push(`${to}.${payload.cap}`);
+      return { payload: { ok: true, value: { initialized: true, online: true, extra: 'unused' } } };
+    },
+  } as never) as any;
+  node.tenantOf = () => 'tenant';
+  node.panels = async () => [{ node: 'notes', presence: 'state' }, { node: 'agent' }];
+  for (const [path, expected] of [
+    ['onboarding', { initialized: true }],
+    ['presence', { notes: true }],
+  ]) {
+    const [fake, res] = response();
+    await node.onRequest({ method: 'GET', url: `/webui/${path}?tool=other.run`, headers: {} }, res);
+    assert.deepEqual(JSON.parse(fake.body), expected);
+  }
+  assert.deepEqual(calls, ['introduce.status', 'notes.state']);
 });

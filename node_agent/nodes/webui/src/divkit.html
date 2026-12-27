@@ -114,6 +114,7 @@
         }
 
         async function call(tool, args) {
+          if (tool.slice(0, tool.lastIndexOf('.')) !== boot.node) throw new Error('Action must target this panel');
           const response = await fetch('/call', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -160,6 +161,10 @@
           const payload = action && action.payload;
           if (!payload || typeof payload !== 'object') {
             showError('DivKit custom action has no payload');
+            return;
+          }
+          if (payload.node !== undefined && payload.node !== boot.node) {
+            showError('Action must target this panel');
             return;
           }
           let tool = typeof payload.tool === 'string' ? payload.tool : null;

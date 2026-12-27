@@ -521,10 +521,15 @@ export class IntroduceNode extends Node {
   }
 
   readonly handlers: NodeHandlers = {
-    // The page calls this, after the reader chose a language and wrote it to the profile. It is
-    // idempotent: a stack that is already set up answers `skipped` instead of filing twice.
-    // `ctx.call` is the host's own bus identity, so setup needs no scope of its own.
-    setup: () => runSetup(this.ctx, { log: (line) => console.log(line) }),
+    // The UI calls only introduce. A language choice is a narrow backend-to-backend operation.
+    setup: async ({ language }: ToolArgs = {}) => {
+      if (language !== undefined) {
+        if (language !== 'en' && language !== 'zh-CN')
+          throw new Error('Unsupported setup language');
+        await this.ctx.call('system', 'setup_language', { language });
+      }
+      return runSetup(this.ctx, { log: (line) => console.log(line) });
+    },
     // The page asks this on load, to decide between the language gate and the introduction.
     status: () => readStatus(this.ctx),
     // The page is rendered from `ui.html` with the bus this worker joined. No other node is asked

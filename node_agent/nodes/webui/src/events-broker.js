@@ -3,7 +3,7 @@
 // physical transport to a tenant-scoped SharedWorker when available, or keep a per-tab fallback.
 (() => {
   'use strict';
-  if (window.NodeAgentEventBroker) return;
+  if (window.NodeAgentEventBroker || window.NodeAgentPanel) return;
   // The same file can be loaded by a standalone panel. Inside the shell's iframe,
   // keep ownership in the parent instead of starting a second broker.
   try { if (parent !== window && parent.location.origin === location.origin && parent.NodeAgentEventBroker) return; }
@@ -127,9 +127,7 @@
       const query = new URLSearchParams();
       for (const feed of data.feeds) query.append('feed', feed);
       feeds = window.NodeAgentEvents.pairs(`/events?${query}`);
-      // SDK i18n historically watches this one system feed in every page. Nothing else
-      // lets a panel subscribe to a different publishing node.
-      if (feeds.some((feed) => feed.split(':')[0] !== node && feed !== 'system:language')) return;
+      if (feeds.some((feed) => feed.split(':')[0] !== node)) return;
       // Keep total subscriptions bounded just like the server protocol.
       const union = new Set(['bus:nodes', ...feeds, ...[...subscribers.values()].flatMap((sub) => sub.feeds)]);
       if (union.size > 128) return;
@@ -141,7 +139,10 @@
   function connect(url) {
     const id = randomId();
     const handle = { onopen: null, onmessage: null, onerror: null, close() { subscribers.delete(id); changed(); } };
-    subscribers.set(id, { id, handle, feeds: window.NodeAgentEvents.pairs(url), opened: false });
+    const feeds = window.NodeAgentEvents.pairs(url);
+    const union = new Set(['bus:nodes', ...feeds, ...[...subscribers.values()].flatMap(sub => sub.feeds)]);
+    if (union.size > 128) throw Error('too many event feeds');
+    subscribers.set(id, { id, handle, feeds, opened: false });
     changed();
     return handle;
   }

@@ -259,9 +259,15 @@ asset: async ({ path }) => {
 
 ### 在面板中订阅事件
 
-节点 UI 优先通过 SDK 的 `subscribe()` 订阅。需要在节点上线或离线时刷新列表，可以调用 `const stop = watchNodes(refresh)`，卸载时调用 `stop()`。`watchNodes` 与 `subscribe` 的导入路径相同。嵌入面板只接收外壳发出的刷新通知。页面自行加载初始数据。
+面板只调用本节点后端，只订阅本节点发布的主题。例如 `notes` 页面可以调用 `notes.list`，用 `subscribe('changed', refresh)` 监听本节点的变化。需要访问其他节点时，由 `notes` 后端以自身权限通过 Bus 调用。需要接收其他节点的更新时，由后端订阅 Bus，再将页面需要的数据发布为本节点的事件。`watchNodes()` 和 `subscribeSystem()` 仅供外壳使用。SDK 从外壳接收显示语言。
 
 允许现有代码使用 `NodeAgentEvents.connect()`。节点 UI 禁止使用 `new EventSource()` 连接内部 `/events`，由 WebUI 公共传输层统一建立物理连接。
+
+节点 UI 在隔离的 sandbox iframe 中运行，没有 shell 的同源权限：不能读取父页面或兄弟节点的 DOM、Cookie、原生 Web Storage，也不能直接请求 `/panels` 或其他节点的资源。
+
+- 通过 `fetch('/call', ...)` 调用工具；SDK 资源（`/sdk/...`）和本节点的 `/panel/<node>/...` 资源由宿主代为加载，其他路径会被拒绝。
+- `localStorage` 由宿主按租户和节点隔离保存，只保留同步读写接口；`sessionStorage`、`indexedDB`、`document.cookie` 不可用。
+- 页面脚本的模块依赖应由节点自行打包；直接写的 `/sdk/browser.js`、`/sdk/i18n-client.js` 和相对入口由宿主改写为可加载的资源。不要在页面中访问 `parent.document` 或自行创建内部 SSE 连接。
 
 打包的页面从 `@node-agent/sdk/browser` 导入 `subscribe`。原生 HTML 页面的 `<script type="module">` 可以从 `/sdk/browser.js` 导入同一函数。
 
@@ -281,19 +287,13 @@ const unsubscribe = subscribe(
 
 ### Action 和变量
 
-每次点击都是 DivKit custom action，回到一个能力。shell 认识两种 payload：
+每次点击都是 DivKit custom action，回到一个能力。payload 指定当前节点的能力。
 
 ```ts
 // 本 node 上的能力（shell 会补 boot.node）：
 {
   url: 'node-agent://custom',
   payload: { cap: 'ui', args: { action: 'save', name: '@{name}' } },
-}
-
-// 另一个 node 的绝对地址：
-{
-  url: 'node-agent://custom',
-  payload: { node: 'todo', cap: 'add', args: { text: '@{text}' } },
 }
 ```
 

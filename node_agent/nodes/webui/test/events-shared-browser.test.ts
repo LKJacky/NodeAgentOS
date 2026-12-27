@@ -42,8 +42,7 @@ async function fixture(legacy = false) {
     }
     <script type="module" src="/sdk/i18n-client.js"></script></head><body>${node}
     <script type="module">
-      import { subscribe, watchNodes } from '/sdk/browser.js';
-      window.changes=0;window.stopWatching=watchNodes(()=>window.changes++);
+      import { subscribe } from '/sdk/browser.js';
       window.received=[];window.opened=0;
       window.stopFeed=subscribe('${node}', (value, event)=>window.received.push(event),
         {onOpen:()=>window.opened++});
@@ -121,10 +120,7 @@ async function browsers(origin: string, fallback = false) {
     await cdp.send('Page.navigate', { url });
     await until(async () => {
       try {
-        return await evaluate(
-          cdp,
-          '!!window.NodeAgentEventBroker && !!document.getElementById("pinned-view")?.contentWindow?.opened',
-        );
+        return await cdp.inFrame('pinned-view', '!!window.opened');
       } catch {
         return false;
       }
@@ -206,15 +202,7 @@ test(
           server.subscriptions.at(-1)?.feeds.includes('b:y'),
         'union contains both tab feeds',
       );
-      const panel = 'document.getElementById("pinned-view").contentWindow';
-      await evaluate(browser.first, `${panel}.stopWatching(); ${panel}.changes=0`);
-      await evaluate(second.cdp, `${panel}.changes=0`);
-      server.emit('alice', 'bus', 'nodes', []);
-      await until(
-        () => evaluate(second.cdp, `${panel}.changes > 0`),
-        'panel receives node changes',
-      );
-      assert.equal(await evaluate(browser.first, `${panel}.changes`), 0);
+      const panel = (cdp: any, expression: string) => cdp.inFrame('pinned-view', expression);
       assert.equal(server.streams.size, 1);
       server.emit('alice', 'a', 'x', 'only first');
       server.emit('alice', 'b', 'y', 'only second');
@@ -233,17 +221,14 @@ test(
       );
       await until(() => evaluate(browser.first, 'opens>1'), 'first tab open after reconnect');
       await until(() => evaluate(second.cdp, 'opens>1'), 'second tab open after reconnect');
-      await until(
-        () => evaluate(browser.first, `${panel}.opened > 1`),
-        'SDK reopens after reconnect',
-      );
-      await evaluate(browser.first, `${panel}.stopFeed()`);
+      await until(() => panel(browser.first, `opened > 1`), 'SDK reopens after reconnect');
+      await panel(browser.first, `stopFeed()`);
       server.emit('alice', 'agent', 'agent', 'only second panel');
       await until(
-        () => evaluate(second.cdp, `${panel}.received.some(e=>e.value==="only second panel")`),
+        () => panel(second.cdp, `received.some(e=>e.value==="only second panel")`),
         'other SDK subscriber still receives the shared topic',
       );
-      assert.deepEqual(await evaluate(browser.first, `${panel}.received`), []);
+      assert.deepEqual(await panel(browser.first, `received`), []);
       // Closing the second tab must release b:y, keep shared:z for the surviving first tab, and not reconnect.
       await browser.closeTarget(second.id);
       await until(
@@ -343,11 +328,7 @@ test(
     let browser: any;
     try {
       browser = await browsers(server.origin);
-      const panel = (code: string) =>
-        evaluate(
-          browser.first,
-          `document.getElementById('pinned-view').contentWindow.eval(${JSON.stringify(code)})`,
-        );
+      const panel = (code: string) => browser.first.inFrame('pinned-view', code);
       await until(() => panel('legacy.readyState === EventSource.OPEN'), 'legacy feed open');
       assert.deepEqual(
         await panel(`[initial, legacy.OPEN, EventSource.CLOSED, legacy.url,

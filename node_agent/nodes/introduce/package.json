@@ -45,7 +45,9 @@
       },
       "setup": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "language": { "type": "string", "enum": ["en", "zh-CN"] }
+        },
         "description": "Runtime-only one-time setup: seed the instruction, notes, heartbeat and system line",
         "callers": [
           "runtime-control"

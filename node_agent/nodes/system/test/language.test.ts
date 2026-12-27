@@ -79,6 +79,7 @@ interface Harness {
 async function withSystem(
   run: (harness: Harness) => Promise<void>,
   seed?: Record<string, unknown>,
+  from = 'webui',
 ): Promise<void> {
   const history = new FakeHistory();
   if (seed !== undefined) history.units.set(PROFILE_UNIT, { meta: seed, revision: 1 });
@@ -87,7 +88,7 @@ async function withSystem(
   const published: Array<{ topic: string; value: unknown }> = [];
   const ctx = {
     tenantId: 'language-test',
-    from: 'webui',
+    from,
     nodeId: 'system',
     deadline: Date.now() + 10_000,
     signal: new AbortController().signal,
@@ -350,5 +351,23 @@ test('an old profile with no usable language is decided by the next visit', asyn
       assert.equal(harness.history.profile().timezone, 'Asia/Shanghai');
     },
     { language: 'fr-FR', timezone: 'Asia/Shanghai' },
+  );
+});
+
+test('only Introduce can apply a setup language and cannot change the timezone', async () => {
+  await withSystem(async ({ call }) => {
+    await assert.rejects(call('setup_language', { language: 'en' }), /introduce/);
+  });
+  await withSystem(
+    async (harness) => {
+      const before = await settings(harness, {});
+      await assert.rejects(harness.call('setup_language', { language: 'bad' }), /language/);
+      await harness.call('setup_language', { language: 'zh-CN', timezone: 'invalid' });
+      const after = await settings(harness, {});
+      assert.equal(after.language, 'zh-CN');
+      assert.equal(after.timezone, before.timezone);
+    },
+    undefined,
+    'introduce',
   );
 });

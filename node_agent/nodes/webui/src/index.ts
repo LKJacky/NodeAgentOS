@@ -1,11 +1,10 @@
-// webui: the general browser front end. It is deliberately ignorant — it knows no node by name,
-// and exactly one capability name.
+// WebUI owns the browser transport. Node panels can call only their own backend.
 //
 //   GET  /            the shell page (webui.html): a list of pages, plus a frame to show one in
 //   GET  /panels      who has a page, straight out of the bus directory
 //   GET  /panel/<id>  that node's page — HTML or a DivKit card, the node rendered it itself
 //   GET  /panel/<id>/<path>  one page asset, from that node's optional `asset` capability
-//   POST /call        {tool, args} -> the bus call, verbatim: how a page talks back
+//   POST /call        {tool, args} -> a call scoped to this panel and tenant
 //   GET  /events      ?feed=<node>:<topic> (repeated); legacy node/topic URLs still work
 //   POST /events/subscriptions {client, feeds} -> update a shell's stream in place
 //
@@ -51,6 +50,13 @@ import {
 } from '@node-agent/sdk';
 
 const PANEL = 'ui';
+// Panel call tickets are scoped to this server process, the tenant and one exact node.
+const panelKey = randomUUID();
+function ticket(tenant: string, node: string): string {
+  return createHmac('sha256', panelKey)
+    .update(JSON.stringify([tenant, node]))
+    .digest('base64url');
+}
 
 type DirEntry = {
   tool: string;
@@ -66,11 +72,25 @@ type LegacyReply = { ok: true; value?: unknown } | { ok: false; error: string };
 
 /** Browser event transport shared by the shell, node pages, and the SDK's language watcher. */
 const EVENT_ASSETS: Record<string, string> = Object.fromEntries(
-  ['events-client.js', 'events-broker.js', 'events-shared-worker.js'].map((name) => [
-    `/webui/${name}`,
-    readFileSync(new URL(`./${name}`, import.meta.url), 'utf8'),
-  ]),
+  ['events-client.js', 'events-broker.js', 'events-shared-worker.js', 'panel-host.js'].map(
+    (name) => [`/webui/${name}`, readFileSync(new URL(`./${name}`, import.meta.url), 'utf8')],
+  ),
 );
+
+const FRAME_BOOT = readFileSync(new URL('../dist/panel-frame.js', import.meta.url), 'utf8');
+const SANDBOX = 'allow-scripts allow-downloads';
+const PANEL_HEADERS = {
+  'content-security-policy': `sandbox ${SANDBOX}; connect-src 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'`,
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+};
+
+// A direct visit also needs a trusted owner for the port. No node content in this shell.
+const STANDALONE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{margin:0}iframe{display:block;border:0;width:100%;height:100dvh}</style>
+<iframe id="panel-view" data-standalone sandbox="${SANDBOX}" title="Node panel"></iframe>
+<script src="/webui/events-client.js"></script><script src="/webui/events-broker.js"></script>
+<script src="/webui/panel-host.js"></script>`;
 
 /** The shell page is content, not code, so it lives in its own file; read once, at import time. */
 const SHELL = readFileSync(new URL('./webui.html', import.meta.url), 'utf8');
@@ -795,6 +815,16 @@ export class WebuiNode {
       const slash = rest.indexOf('/');
       if (slash >= 0 && slash < rest.length - 1)
         return this.onAsset(tenant, rest.slice(0, slash), rest.slice(slash + 1), search, res);
+      const query = new URLSearchParams(search);
+      if (req.headers['sec-fetch-dest'] === 'document' && !query.has('__frame')) {
+        return this.send(
+          res,
+          200,
+          'text/html; charset=utf-8',
+          eventTenant(STANDALONE, tenant),
+          'no-store',
+        );
+      }
       // The same decision the shell made: a page is drawn in the language of this visit.
       const language = await this.languageOf(tenant, acceptLanguageOf(req));
       return this.onPanel(
@@ -802,8 +832,41 @@ export class WebuiNode {
         slash >= 0 ? rest.slice(0, slash) : rest,
         res,
         language ?? undefined,
-        new URLSearchParams(search).get('onboarding') === '1',
+        query.get('onboarding') === '1',
+        query.get('__frame') === '1',
       );
+    }
+
+    // The sandbox uses a MessagePort. Only the trusted same-origin host may use
+    // the network transport. Fetch Metadata and Origin are browser-supplied.
+    if (url === '/call' || url === '/events' || url.startsWith('/events/')) {
+      const site = req.headers['sec-fetch-site'];
+      if (req.headers.origin === 'null' || (site && site !== 'same-origin' && site !== 'none'))
+        return this.send(res, 403, 'text/plain', 'host transport only');
+    }
+
+    // The shell reads fixed projections. It never supplies a tool name or arguments.
+    if (req.method === 'GET' && (url === '/webui/onboarding' || url === '/webui/presence')) {
+      const tenant = this.tenantOf(req);
+      if (tenant === null) return this.unauthorized(res);
+      if (url === '/webui/onboarding') {
+        const reply = await this.call(tenant, 'introduce.status', {});
+        const value = reply.ok ? (reply.value as { initialized?: unknown }) : undefined;
+        return this.send(
+          res,
+          200,
+          'application/json',
+          JSON.stringify({ initialized: value?.initialized }),
+          'no-store',
+        );
+      }
+      const presence: Record<string, boolean> = Object.create(null);
+      for (const row of await this.panels(tenant)) {
+        if (!row.presence) continue;
+        const reply = await this.call(tenant, `${row.node}.${row.presence}`, {});
+        presence[row.node] = reply.ok && (reply.value as { online?: unknown })?.online === true;
+      }
+      return this.send(res, 200, 'application/json', JSON.stringify(presence), 'no-store');
     }
 
     if (req.method === 'GET' && url === '/events/identity') {
@@ -847,6 +910,7 @@ export class WebuiNode {
     res: ServerResponse,
     language?: string,
     onboarding = false,
+    isolatedFrame = false,
   ): Promise<void> {
     const known = (await this.panels(tenantId)).some((p) => p.node === node);
     if (!PAGE_ID.test(node) || !known) {
@@ -884,7 +948,12 @@ export class WebuiNode {
           ? html.replace(/<head\b[^>]*>/i, (tag) => tag + scripts)
           : scripts + html;
     }
-    this.send(res, 200, 'text/html; charset=utf-8', eventTenant(html, tenantId), 'no-store');
+    html = eventTenant(html, tenantId);
+    if (isolatedFrame) {
+      const payload = Buffer.from(html).toString('base64');
+      html = `<!doctype html><meta charset="utf-8"><body><script type="text/plain" id="panel-data" data-ticket="${ticket(tenantId, node)}">${payload}</script><script>${FRAME_BOOT}</script></body>`;
+    }
+    this.send(res, 200, 'text/html; charset=utf-8', html, 'no-store', PANEL_HEADERS);
   }
 
   /** GET /panel/<node>/<path> or /assets/<path> → one file from the node's `asset` capability.
@@ -930,7 +999,7 @@ export class WebuiNode {
     );
     const cache = headerValue(record?.cache, 'no-cache');
     const body = binary ? Buffer.from(content, 'base64') : content;
-    return this.send(res, 200, type, body, cache);
+    return this.send(res, 200, type, body, cache, PANEL_HEADERS);
   }
 
   /** GET /events?feed=<node>:<topic> → multiplexed SSE (repeated feed allowed).
@@ -1096,8 +1165,7 @@ export class WebuiNode {
     res.write(line);
   }
 
-  /** POST /call {"tool":"<node>.<capability>","args":{…}} → the bus call, and the answer as it came back.
-   *  This is the whole API a page gets: the webui does not know what `tool` means. A tool that
+  /** POST /call checks the tenant-bound panel scope before routing to its backend. A tool that
    *  fails still answers 200 with `{ok:false,error}` — the call itself went through, and how to
    *  show a failure is the page's business. */
   async onCall(tenantId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -1121,7 +1189,7 @@ export class WebuiNode {
       return this.send(res, 400, 'text/plain; charset=utf-8', 'request body is not valid JSON\n');
     }
 
-    const tool = body.tool;
+    const tool = body?.tool;
     if (typeof tool !== 'string' || tool === '') {
       return this.send(
         res,
@@ -1131,6 +1199,30 @@ export class WebuiNode {
       );
     }
 
+    const panel = req.headers['x-node-agent-panel'];
+    let allowed = false;
+    if (typeof panel === 'string') {
+      const [name, signature, ...rest] = panel.split(':');
+      if (
+        name &&
+        PAGE_ID.test(name) &&
+        signature &&
+        !rest.length &&
+        tool.startsWith(`${name}.`) &&
+        /^[a-zA-Z0-9_-]+$/.test(tool.slice(name.length + 1))
+      ) {
+        const actual = Buffer.from(signature);
+        const expected = Buffer.from(ticket(tenantId, name));
+        allowed = actual.length === expected.length && timingSafeEqual(actual, expected);
+      }
+    }
+    if (!allowed)
+      return this.send(
+        res,
+        403,
+        'application/json',
+        JSON.stringify({ ok: false, error: 'panel scope required' }),
+      );
     const reply = await this.call(tenantId, tool, (body.args ?? {}) as ToolArgs);
 
     // Only the two fields a page cares about: the bus frame around them (op, id) is not its
@@ -1169,11 +1261,13 @@ export class WebuiNode {
     type: string,
     body: string | Buffer,
     cache?: string,
+    headers: Record<string, string> = {},
   ): void {
-    res.writeHead(
-      status,
-      cache ? { 'content-type': type, 'cache-control': cache } : { 'content-type': type },
-    );
+    res.writeHead(status, {
+      'content-type': type,
+      ...(cache ? { 'cache-control': cache } : {}),
+      ...headers,
+    });
     res.end(body);
   }
 }

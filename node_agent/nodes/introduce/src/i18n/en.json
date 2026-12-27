@@ -45,7 +45,7 @@
       "setup": "Run the setup",
       "status": "Stack status"
     },
-    "args": {}
+    "args": { "setup": { "language": "Language" } }
   },
   "setup.title": "Choose the language of your NodeAgent",
   "setup.lead": "NodeAgent will speak it everywhere: this page, the guide it writes into your notes, and the messages it sends you. You can change it later in the system page.",

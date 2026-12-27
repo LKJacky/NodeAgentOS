@@ -45,7 +45,7 @@
       "setup": "执行初始化",
       "status": "栈状态"
     },
-    "args": {}
+    "args": { "setup": { "language": "语言" } }
   },
   "setup.title": "选择你的 NodeAgent 使用的语言",
   "setup.lead": "NodeAgent 会在所有地方使用它：这个页面、它写进 notes 的指南，以及它发给你的消息。之后可以在 system 页面里改。",

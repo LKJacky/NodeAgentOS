@@ -15,7 +15,7 @@
 // worker that replaces this one deletes the shell it left behind instead of piling up copies; bump it
 // when the SHELL list changes (the shell's own bytes do not need it: every online load refreshes the
 // cached copy).
-const VERSION = '3';
+const VERSION = '4';
 
 /** Every cache this worker has ever made starts with this, and only those are ever deleted. */
 const PREFIX = 'node-agent-webui-';
@@ -38,6 +38,7 @@ const SHELL = [
   '/icon-192.png',
   '/icon-512.png',
   '/webui/webui.js',
+  '/webui/panel-host.js',
 ];
 
 /** The cache key of a shell path. */

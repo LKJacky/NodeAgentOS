@@ -523,8 +523,8 @@ test('the first visit is a separate onboarding page with one language choice', (
   assert.match(html, /node-agent:intro-language/);
   assert.match(html, /Online in the cloud, across every device/);
   assert.match(html, /云端在线，多端融合/);
-  for (const call of ['system.settings', 'introduce.setup'])
-    assert.ok(html.includes(`callNode('${call}'`), `${call} is never called`);
+  assert.ok(html.includes("callNode('introduce.setup', { language: picker.value })"));
+  assert.ok(!html.includes("callNode('system."));
   assert.match(html, /postMessage\(done, location\.origin\)/);
   assert.match(html, /kind: 'node-agent:setup-complete'/);
   assert.match(html, /location\.assign\('\/'\)/);
@@ -653,4 +653,21 @@ test('a stack with no join token says so, in the reader language', () => {
 test('an unreadable agent status does not block a new setup', async () => {
   const { caller } = wired({ refuse: 'agent.status' });
   assert.equal(await runSetup(caller), 'ran');
+});
+
+test('setup delegates only the validated language to System via its own context', async () => {
+  const calls: unknown[] = [];
+  const node = new IntroduceNode({
+    call: async (...args: unknown[]) => {
+      calls.push(args);
+      throw new Error('stop before seeding');
+    },
+  } as never);
+  await assert.rejects(async () => node.handlers.setup!({ language: 'other' }), /Unsupported/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(
+    async () => node.handlers.setup!({ language: 'en', timezone: 'UTC' }),
+    /stop before seeding/,
+  );
+  assert.deepEqual(calls, [['system', 'setup_language', { language: 'en' }]]);
 });

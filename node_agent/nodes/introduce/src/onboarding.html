@@ -3,8 +3,8 @@
   <!-- The first visit, as its own page: one decision, made before the stack has any state.
 
        The webui asks `introduce.status`; when the answer is false it puts this page in a
-       full-screen frame instead of the shell. The page writes the chosen language into the
-       system profile, then calls `introduce.setup`, then tells the shell to reload. Every
+       full-screen frame instead of the shell. The page passes the chosen language to
+       `introduce.setup`, then tells the shell to reload. Every
        sentence is painted by the node from `i18n/`, like the introduction page. -->
   <head>
     <meta charset="utf-8" />
@@ -264,8 +264,7 @@
         error.hidden = true;
         start.textContent = t('setup.starting');
         try {
-          await callNode('system.settings', { language: picker.value });
-          await callNode('introduce.setup');
+          await callNode('introduce.setup', { language: picker.value });
           // A failed setup answers `failed`, not an error. Read the status before telling
           // the shell to reload, or the reader lands back on this page with no explanation.
           const state = await callNode('introduce.status');
