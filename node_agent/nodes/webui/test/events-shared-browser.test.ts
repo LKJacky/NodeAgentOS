@@ -22,10 +22,11 @@ async function fixture() {
   webui.panels = async () => ['agent', 'notes'].map((node) => ({ node, desc: node, icon: '' }));
   webui.panel = async (_tenant: string, node: string) => `<!doctype html><html><head>
     <script type="module" src="/sdk/i18n-client.js"></script></head><body>${node}
-    <script>window.received=[];window.opened=0;
-      const handle=window.NodeAgentEvents.connect('/events?feed=${node}:${node}');
-      handle.onopen=()=>window.opened++;
-      handle.onmessage=event=>window.received.push(JSON.parse(event.data));
+    <script type="module">
+      import { subscribe } from '/sdk/browser.js';
+      window.received=[];window.opened=0;
+      window.stopFeed=subscribe('${node}', (value, event)=>window.received.push(event),
+        {onOpen:()=>window.opened++});
     </script></body></html>`;
   const streams = new Map<ServerResponse, string>();
   const subscriptions: { tenant: string; feeds: string[] }[] = [];
@@ -202,6 +203,18 @@ test(
       );
       await until(() => evaluate(browser.first, 'opens>1'), 'first tab open after reconnect');
       await until(() => evaluate(second.cdp, 'opens>1'), 'second tab open after reconnect');
+      const panel = 'document.getElementById("pinned-view").contentWindow';
+      await until(
+        () => evaluate(browser.first, `${panel}.opened > 1`),
+        'SDK reopens after reconnect',
+      );
+      await evaluate(browser.first, `${panel}.stopFeed()`);
+      server.emit('alice', 'agent', 'agent', 'only second panel');
+      await until(
+        () => evaluate(second.cdp, `${panel}.received.some(e=>e.value==="only second panel")`),
+        'other SDK subscriber still receives the shared topic',
+      );
+      assert.deepEqual(await evaluate(browser.first, `${panel}.received`), []);
       // Closing the second tab must release b:y, keep shared:z for the surviving first tab, and not reconnect.
       await browser.closeTarget(second.id);
       await until(

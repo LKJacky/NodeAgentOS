@@ -384,7 +384,7 @@ test('a hand-off carries a language tag or nothing at all', async () => {
   });
 });
 
-test('the SDK\u2019s i18n is served to the page, and nothing else under /sdk', async () => {
+test('the SDK serves only approved browser modules under /sdk', async () => {
   const webui = new WebuiNode(busDouble().bus as never);
 
   const textModule = await visit(webui, '/sdk/i18n.js');

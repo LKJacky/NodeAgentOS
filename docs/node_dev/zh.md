@@ -257,6 +257,24 @@ asset: async ({ path }) => {
 - 没有 `asset` 能力、路径非法（`..`、绝对路径）或文件不存在，只让这个资源 404；panel 本身仍然渲染。
 - 二进制文件用 `Buffer` / `encoding: 'base64'`；不提供的路径返回 `null`。
 
+### 在面板中订阅事件
+
+打包的页面从 `@node-agent/sdk/browser` 导入 `subscribe`。原生 HTML 页面的 `<script type="module">` 可以从 `/sdk/browser.js` 导入同一函数。
+
+```js
+import { subscribe } from '@node-agent/sdk/browser';
+
+const unsubscribe = subscribe(
+  ['agent', 'agent.helper'],
+  (value, event) => render(event.topic, value),
+  { onOpen: refresh, onError: showDisconnected },
+);
+```
+
+只订阅一个主题时可以写 `subscribe('notes', renderNotes)`。SDK 从面板地址识别当前节点，复用 WebUI 的 SSE。回调收到事件值和完整的 `{ node, topic, from, value }`。TypeScript 支持 `subscribe<MyValue>(...)`。
+
+第三个参数可省略。首次订阅成功和断线重连后都会调用 `onOpen`，可在这里重新读取当前状态，补上断线期间的变化。`onError` 用于提示连接中断，共享客户端会自动重试。组件卸载时调用 `unsubscribe()`，其他订阅仍然有效。
+
 ### Action 和变量
 
 每次点击都是 DivKit custom action，回到一个能力。shell 认识两种 payload：

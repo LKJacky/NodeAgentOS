@@ -104,10 +104,9 @@ const RESOURCE: Resource = loadResource(new URL('./i18n/', import.meta.url));
 /** The language a visit gets when none can be resolved: the resource's own default. */
 const DEFAULT_LANGUAGE = 'en';
 
-/** The two files that let a page speak: the SDK's catalog, and the browser half that applies it. Both
- *  are served from the `@node-agent/sdk` package this node already depends on, and this map is the
- *  whole of what /sdk exposes — a route per file, never a directory. */
+/** Only expose the SDK modules intended for browsers. */
 const SDK_FILES = {
+  '/sdk/browser.js': './browser.js',
   '/sdk/i18n.js': './i18n.js',
   '/sdk/i18n-resource.js': './i18n-resource.js',
   '/sdk/i18n-client.js': './i18n-client.js',
@@ -374,7 +373,7 @@ export interface WebuiOptions {
 }
 
 /** Where the SDK's compiled files are, resolved through the dependency rather than guessed: `dist/` is
- *  the package's business. `null` when the package cannot be resolved, which costs the two i18n routes
+ *  the package's business. `null` when the package cannot be resolved, which costs the browser module routes
  *  and nothing else. */
 const SDK_DIR = ((): URL | null => {
   try {
@@ -384,7 +383,7 @@ const SDK_DIR = ((): URL | null => {
   }
 })();
 
-/** One file of the SDK's i18n, read per request: a build that has not compiled it is a 404, not a node
+/** One SDK browser module, read per request: a build that has not compiled it is a 404, not a node
  *  that will not start. */
 function readSdkFile(path: string): string | null {
   if (SDK_DIR === null) return null;
@@ -730,9 +729,7 @@ export class WebuiNode {
       return this.send(res, 200, 'text/javascript; charset=utf-8', WEBUI_BUNDLE, 'no-cache');
     }
 
-    // The SDK's own i18n, for a page that wants to translate itself: the catalog a node uses on the
-    // server, and the browser half that applies it. Read per request, so a build that has not
-    // compiled them is a 404 on these two paths rather than a node that will not start.
+    // Read on demand so a missing SDK build only affects the requested module.
     const asset = req.method === 'GET' ? SDK_FILES[url as keyof typeof SDK_FILES] : undefined;
     if (asset !== undefined) {
       const file = readSdkFile(asset);

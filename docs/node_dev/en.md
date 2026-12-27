@@ -377,6 +377,24 @@ for `GET /panel/<node>/<path>`; it never reads the node's filesystem itself.
 - Use `Buffer` / `encoding: 'base64'` for binary files. Return `null` for a path the node does not
   serve.
 
+### Subscribe to events in a panel
+
+Bundled pages import `subscribe` from `@node-agent/sdk/browser`. In plain HTML, import the same function from `/sdk/browser.js` in a `<script type="module">`.
+
+```js
+import { subscribe } from '@node-agent/sdk/browser';
+
+const unsubscribe = subscribe(
+  ['agent', 'agent.helper'],
+  (value, event) => render(event.topic, value),
+  { onOpen: refresh, onError: showDisconnected },
+);
+```
+
+For a single topic, use `subscribe('notes', renderNotes)`. The SDK resolves the node from the panel URL and uses WebUI's shared SSE stream. The callback receives the value and the full `{ node, topic, from, value }` event. TypeScript callers can use `subscribe<MyValue>(...)`.
+
+The third argument is optional. `onOpen` runs after the initial subscription and each reconnect. Refresh current state here to pick up changes missed while disconnected. `onError` signals a connection interruption. The shared client retries automatically. Call `unsubscribe()` when the component unmounts. Other subscriptions stay active.
+
 ### Actions and variables
 
 Every click is a DivKit custom action back to a capability. The shell understands two payload shapes:
