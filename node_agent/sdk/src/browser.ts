@@ -32,6 +32,33 @@ export function subscribe<T = unknown>(
   return listen(node, topics, listener, options);
 }
 
+/** Follow changes to the node list. Panels receive only the shell's invalidation signal. */
+export function watchNodes(refresh: () => void): () => void {
+  if (window.parent !== window && !('NodeAgentEventBroker' in window)) {
+    const changed = (event: MessageEvent) => {
+      if (
+        event.source === window.parent &&
+        event.origin === window.location.origin &&
+        event.data?.topic === 'nodes'
+      )
+        refresh();
+    };
+    window.addEventListener('message', changed);
+    return () => window.removeEventListener('message', changed);
+  }
+  // A standalone panel loads its initial snapshot itself. Catch up after interruptions.
+  let interrupted = false;
+  return subscribeSystem('nodes', refresh, {
+    onError() {
+      interrupted = true;
+    },
+    onOpen() {
+      if (interrupted) refresh();
+      interrupted = false;
+    },
+  });
+}
+
 /** WebUI infrastructure feeds. Embedded panels can only follow language changes. */
 export function subscribeSystem(
   topic: 'language' | 'nodes',

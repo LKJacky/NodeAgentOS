@@ -379,6 +379,10 @@ for `GET /panel/<node>/<path>`; it never reads the node's filesystem itself.
 
 ### Subscribe to events in a panel
 
+Prefer the SDK’s `subscribe()` in node UIs. To refresh a list when nodes join or leave, import `watchNodes` from the same module, call `const stop = watchNodes(refresh)` and call `stop()` on unmount. Embedded panels receive a refresh signal from the shell. Load the initial snapshot in the page.
+
+Existing clients may use `NodeAgentEvents.connect()`. Node UIs must never open an internal `/events` stream with `new EventSource()`. Only the shared WebUI transport opens physical streams.
+
 Bundled pages import `subscribe` from `@node-agent/sdk/browser`. In plain HTML, import the same function from `/sdk/browser.js` in a `<script type="module">`.
 
 ```js

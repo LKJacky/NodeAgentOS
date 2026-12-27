@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { globSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
@@ -269,4 +269,22 @@ test('SharedWorker constructor failure falls back to a pinned per-tab stream', a
   assert.equal(JSON.parse(requests[0].body).tenant, 'alice');
   transport.close();
   assert.equal(sources[0].closed, true);
+});
+
+test('node UIs leave internal EventSource connections to the shared transport', () => {
+  const nodes = new URL('../../', import.meta.url);
+  const direct = /\bnew\s+(?:(?:window|globalThis)\s*\.\s*)?EventSource\s*\(\s*['"`]\/events\b/g;
+  const transport = new Set(['webui/src/events-client.js', 'webui/src/events-shared-worker.js']);
+  const violations: string[] = [];
+  const paths = globSync('*/src/**/*.{html,js,ts,mjs,jsx,tsx}', { cwd: nodes });
+  assert.ok(paths.includes('agent/src/ui/App.tsx'));
+  for (const path of paths) {
+    if (transport.has(path)) continue;
+    const source = readFileSync(new URL(path, nodes), 'utf8');
+    for (const match of source.matchAll(direct)) {
+      const line = source.slice(0, match.index).split('\n').length;
+      violations.push(`${path}:${line}`);
+    }
+  }
+  assert.deepEqual(violations, [], 'Use @node-agent/sdk/browser for internal events');
 });

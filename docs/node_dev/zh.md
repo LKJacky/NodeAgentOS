@@ -259,6 +259,10 @@ asset: async ({ path }) => {
 
 ### 在面板中订阅事件
 
+节点 UI 优先通过 SDK 的 `subscribe()` 订阅。需要在节点上线或离线时刷新列表，可以调用 `const stop = watchNodes(refresh)`，卸载时调用 `stop()`。`watchNodes` 与 `subscribe` 的导入路径相同。嵌入面板只接收外壳发出的刷新通知。页面自行加载初始数据。
+
+允许现有代码使用 `NodeAgentEvents.connect()`。节点 UI 禁止使用 `new EventSource()` 连接内部 `/events`，由 WebUI 公共传输层统一建立物理连接。
+
 打包的页面从 `@node-agent/sdk/browser` 导入 `subscribe`。原生 HTML 页面的 `<script type="module">` 可以从 `/sdk/browser.js` 导入同一函数。
 
 ```js

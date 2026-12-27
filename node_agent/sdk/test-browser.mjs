@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { subscribe, subscribeSystem } from '@node-agent/sdk/browser';
+import { subscribe, subscribeSystem, watchNodes } from '@node-agent/sdk/browser';
 
 test('panel subscription deduplicates topics, filters messages and closes once', (t) => {
   const feed = { close: t.mock.fn() };
@@ -65,4 +65,25 @@ test('shell subscriptions select the two infrastructure feeds without a panel pa
   assert.equal(feeds[0].close.mock.callCount(), 1);
   assert.equal(feeds[1].close.mock.callCount(), 0);
   stopLanguage();
+});
+
+test('standalone node watchers refresh on changes and after a connection interruption', (t) => {
+  const feed = { close: t.mock.fn() };
+  globalThis.window = { NodeAgentEventBroker: {} };
+  globalThis.window.parent = globalThis.window;
+  globalThis.NodeAgentEvents = { connect: () => feed };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.NodeAgentEvents;
+  });
+  const refresh = t.mock.fn();
+  const stop = watchNodes(refresh);
+  feed.onopen();
+  assert.equal(refresh.mock.callCount(), 0);
+  feed.onmessage({ data: JSON.stringify({ node: 'bus', topic: 'nodes', from: 'bus', value: [] }) });
+  feed.onerror();
+  feed.onopen();
+  assert.equal(refresh.mock.callCount(), 2);
+  stop();
+  assert.equal(feed.close.mock.callCount(), 1);
 });

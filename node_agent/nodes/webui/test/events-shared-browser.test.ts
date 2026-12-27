@@ -23,7 +23,8 @@ async function fixture() {
   webui.panel = async (_tenant: string, node: string) => `<!doctype html><html><head>
     <script type="module" src="/sdk/i18n-client.js"></script></head><body>${node}
     <script type="module">
-      import { subscribe } from '/sdk/browser.js';
+      import { subscribe, watchNodes } from '/sdk/browser.js';
+      window.changes=0;window.stopWatching=watchNodes(()=>window.changes++);
       window.received=[];window.opened=0;
       window.stopFeed=subscribe('${node}', (value, event)=>window.received.push(event),
         {onOpen:()=>window.opened++});
@@ -186,6 +187,16 @@ test(
           server.subscriptions.at(-1)?.feeds.includes('b:y'),
         'union contains both tab feeds',
       );
+      const panel = 'document.getElementById("pinned-view").contentWindow';
+      await evaluate(browser.first, `${panel}.stopWatching(); ${panel}.changes=0`);
+      await evaluate(second.cdp, `${panel}.changes=0`);
+      server.emit('alice', 'bus', 'nodes', []);
+      await until(
+        () => evaluate(second.cdp, `${panel}.changes > 0`),
+        'panel receives node changes',
+      );
+      assert.equal(await evaluate(browser.first, `${panel}.changes`), 0);
+      assert.equal(server.streams.size, 1);
       server.emit('alice', 'a', 'x', 'only first');
       server.emit('alice', 'b', 'y', 'only second');
       server.emit('alice', 'shared', 'z', 'both');
@@ -203,7 +214,6 @@ test(
       );
       await until(() => evaluate(browser.first, 'opens>1'), 'first tab open after reconnect');
       await until(() => evaluate(second.cdp, 'opens>1'), 'second tab open after reconnect');
-      const panel = 'document.getElementById("pinned-view").contentWindow';
       await until(
         () => evaluate(browser.first, `${panel}.opened > 1`),
         'SDK reopens after reconnect',
