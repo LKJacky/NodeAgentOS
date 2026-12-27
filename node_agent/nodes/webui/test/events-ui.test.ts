@@ -105,14 +105,16 @@ test('standalone panel falls back to one stream, and all embedded page sources u
     const html = readFileSync(new URL(`../../${node}/src/ui.html`, import.meta.url), 'utf8');
     assert.doesNotMatch(html, /new EventSource\(/);
     assert.match(html, /\/webui\/events-client\.js/);
-    // Agent's React page subscribes from its bundled TypeScript client.
-    if (node === 'agent') {
-      const client = readFileSync(new URL('../../agent/src/ui/client.ts', import.meta.url), 'utf8');
-      assert.doesNotMatch(client, /new EventSource\(/);
-      assert.match(client, /\.NodeAgentEvents\s*\?\.connect/);
-    } else {
-      assert.match(html, /window\.NodeAgentEvents\.connect\(/);
-    }
+    const source =
+      node === 'agent'
+        ? readFileSync(new URL('../../agent/src/ui/App.tsx', import.meta.url), 'utf8')
+        : html;
+    assert.match(
+      source,
+      /import \{ subscribe \} from '(?:@node-agent\/sdk\/browser|\/sdk\/browser\.js)'/,
+    );
+    assert.match(source, /subscribe\(/);
+    assert.doesNotMatch(source, /NodeAgentEvents|new EventSource\(/);
   }
 });
 

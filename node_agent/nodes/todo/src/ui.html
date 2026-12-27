@@ -1161,7 +1161,9 @@
     </div>
     <div class="toast" id="toast" role="status"></div>
 
-    <script>
+    <script type="module">
+      import { subscribe } from '/sdk/browser.js';
+
       // This node's name — whoever started this node chose it (`--name`, NODE_AGENT_*), so nothing
       // here may assume it is called "todo". The node fills its own name in where it hands the page
       // out (index.ts); a page opened unfilled falls back to the path, which is where a panel is
@@ -2226,24 +2228,24 @@
         openSort(false);
       });
 
-      const feed = window.NodeAgentEvents.connect('/events?topic=' + encodeURIComponent(NODE));
-      feed.onmessage = () => void refresh();
-      feed.onopen = () => {
-        $('sync').classList.add('live');
-        syncState = 'live';
-        paintSync();
-        void refresh();
-      };
-      feed.onerror = () => {
-        $('sync').classList.remove('live');
-        syncState = 'reconnecting';
-        paintSync();
-      };
+      subscribe(NODE, () => void refresh(), {
+        onOpen() {
+          $('sync').classList.add('live');
+          syncState = 'live';
+          paintSync();
+          void refresh();
+        },
+        onError() {
+          $('sync').classList.remove('live');
+          syncState = 'reconnecting';
+          paintSync();
+        },
+      });
       paintSync();
 
       // The sentences this script writes itself - the sync light, the sort button's tooltip, a row's
       // labels - come from the page's resource like the marked ones, which the SDK's browser half
-      // repaints on its own. Its module runs after this script but before DOMContentLoaded, so by then
+      // repaints on its own. By DOMContentLoaded
       // the words are there: the sort control and the light are drawn again, and a list that answered
       // during the parse (its rows carry sentences built here, one per todo) is drawn again too. A
       // later language change is the same road, and always has a list to redraw.

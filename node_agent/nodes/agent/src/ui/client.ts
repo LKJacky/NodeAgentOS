@@ -45,58 +45,6 @@ export function translator(): Translate {
   };
 }
 
-/** An event feed: the shape `NodeAgentEvents.connect` answers, narrowed to what this page uses. */
-type Feed = {
-  onmessage: ((event: { data: string }) => void) | null;
-  onopen?: ((event?: unknown) => void) | null;
-  close(): void;
-};
-
-type FeedFactory = (url: string) => Feed;
-
-/** One SSE stream for every topic this page follows: HTTP/1.1 browsers allow only a handful of
- *  connections per origin, and a hidden agent's page must stay live without starving /call. */
-export function connectFeed(
-  topics: readonly string[],
-  onEvent: (topic: string, value: unknown) => void,
-  onOpen?: () => void,
-): (() => void) | null {
-  const unique = [...new Set(topics.filter((topic) => topic !== ''))].sort();
-  if (unique.length === 0) return null;
-  const factory = (globalThis as { NodeAgentEvents?: { connect?: FeedFactory } }).NodeAgentEvents
-    ?.connect;
-  if (typeof factory !== 'function') return null;
-  const url =
-    '/events?node=' +
-    encodeURIComponent(NODE) +
-    unique.map((topic) => '&topic=' + encodeURIComponent(topic)).join('');
-  let feed: Feed | null = null;
-  try {
-    feed = factory(url);
-  } catch {
-    return null;
-  }
-  if (feed === null) return null;
-  feed.onmessage = (event) => {
-    try {
-      const envelope = JSON.parse(event.data) as { topic?: unknown; value?: unknown };
-      const topic = typeof envelope?.topic === 'string' ? envelope.topic : '';
-      if (topic !== '') onEvent(topic, envelope.value);
-    } catch {
-      // A frame this page cannot read is not a reason to stop reading the rest.
-    }
-  };
-  // Fires on the first open and on every reconnect: a feed that was away may have missed commits.
-  if (onOpen !== undefined) feed.onopen = () => onOpen();
-  return () => {
-    try {
-      feed?.close();
-    } catch {
-      // An already closed feed is closed.
-    }
-  };
-}
-
 /** Markdown, with the page's own formulas: markdown-it and the math plugin are inlined into the
  *  page's head, so the renderer is made once and handed to every message. */
 type Markdown = { render(source: string): string };

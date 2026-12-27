@@ -34,10 +34,10 @@ async function page(mode: string) {
   ) => `<!doctype html><html><head></head><body><h1>${node}</h1>
     ${
       node === 'introduce'
-        ? `<select id="language"><option>English</option></select><script>
+        ? `<select id="language"><option>English</option></select><script type="module">
+      import { subscribeSystem } from '/sdk/browser.js';
       window.onboardingMode=new URLSearchParams(location.search).get('onboarding');
-      const feed=window.NodeAgentEvents.connect('/events?feed=system:language');
-      feed.onopen=()=>window.feedOpened=true;
+      subscribeSystem('language', () => {}, {onOpen:()=>window.feedOpened=true});
     </script>`
         : ''
     }</body></html>`;

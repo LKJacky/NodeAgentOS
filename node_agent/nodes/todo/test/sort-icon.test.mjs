@@ -42,6 +42,11 @@ async function serve() {
   const feeds = new Set();
   const server = createServer((req, res) => {
     const url = req.url ?? '/';
+    if (url === '/sdk/browser.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' });
+      res.end(readFileSync(new URL(import.meta.resolve('@node-agent/sdk/browser')), 'utf8'));
+      return;
+    }
     if (url === '/webui/events-client.js' || url === '/webui/events-broker.js') {
       res.writeHead(200, { 'content-type': 'text/javascript' });
       res.end(readFileSync(new URL('../../webui/src/' + url.slice('/webui/'.length), import.meta.url), 'utf8'));
@@ -159,7 +164,7 @@ async function withPage(t, width, run) {
       deviceScaleFactor: 1,
       mobile: true,
     });
-    await page.send('Page.navigate', { url: `http://127.0.0.1:${served.port}/` });
+    await page.send('Page.navigate', { url: `http://127.0.0.1:${served.port}/panel/todo` });
     await until(page, "document.querySelectorAll('#list .row').length === 3", 'the stubbed list');
     await run(page);
   } finally {

@@ -1221,7 +1221,9 @@
          travels in this page, so the preview needs no network, no CDN and no second route. A page
          saved by hand keeps this placeholder and draws notes as plain text instead of not at all. -->
     <script>/*__MARKDOWN_IT__*/</script>
-    <script>
+    <script type="module">
+      import { subscribe } from '/sdk/browser.js';
+
       // This node's name — whoever started this node chose it (`--name`, NODE_AGENT_*), so nothing
       // here may assume it is called "notes". The node fills its own name in where it hands the page
       // out (index.ts / ui.py); a page opened unfilled falls back to the path, which is where a panel
@@ -2208,33 +2210,27 @@
         void flush();
       });
 
-      const feed = window.NodeAgentEvents.connect('/events?topic=' + encodeURIComponent(NODE));
-      feed.onmessage = (event) => {
+      function onNotes(value) {
         void refresh();
-        let data = null;
-        try {
-          data = JSON.parse(event.data);
-        } catch {
-          data = null;
-        }
-        // The event is a doorbell with the summaries on it: the list is asked again either way, but
-        // the revisions it carries say at once whether the open memo moved on.
-        void follow(data === null ? undefined : data.value);
-      };
-      feed.onopen = () => {
-        reaching = 'live';
-        drawSync();
-        void refresh();
-        // Back from a drop: save what could not be saved, and catch up on the open memo in case its
-        // events went by while this page was not listening.
-        tries = 0;
-        void flush();
-        void resync();
-      };
-      feed.onerror = () => {
-        reaching = 'reconnecting';
-        drawSync();
-      };
+        // Summaries tell us whether the open memo changed before the list refresh returns.
+        void follow(value);
+      }
+      subscribe(NODE, onNotes, {
+        onOpen() {
+          reaching = 'live';
+          drawSync();
+          void refresh();
+          // Back from a drop: save what could not be saved, and catch up on the open memo in case its
+          // events went by while this page was not listening.
+          tries = 0;
+          void flush();
+          void resync();
+        },
+        onError() {
+          reaching = 'reconnecting';
+          drawSync();
+        },
+      });
 
       // The select is empty until loadTags() fills it, and an empty value means "No tag" — a real
       // scope, not "no filter". So the page starts on All tags on purpose, before the first refresh.
@@ -2264,7 +2260,7 @@
         void refresh();
       });
 
-      // That module arrives after this script, and until it is there `t(…)` says the English written
+      // If the language module is delayed, `t(…)` says the English written
       // beside each key: the page says everything it has once more, now in the reader's language.
       if (globalThis.nodeAgentI18n === undefined)
         document.addEventListener('DOMContentLoaded', relabel, { once: true });

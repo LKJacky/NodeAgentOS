@@ -886,6 +886,8 @@
     <div class="toast" id="toast" role="status"></div>
 
     <script type="module">
+      import { subscribe } from '/sdk/browser.js';
+
       // This page's words live in its own files — src/i18n/en.json and src/i18n/zh-CN.json. The node
       // that draws the page writes them in before it leaves the node, embeds the same files as one
       // JSON script tag, and the SDK draws every `data-text-key` element from them. This script asks
@@ -1460,19 +1462,8 @@
         if (view !== 'list' && Date.now() - agentsAt >= AGENTS_TTL_MS) void refreshAgents();
       }
 
-      const feed = window.NodeAgentEvents.connect('/events?topic=' + encodeURIComponent(NODE));
-      feed.onopen = () => {
-        link = 'live';
-        $('sync').classList.add('live');
-        $('syncText').textContent = t(`sync.${link}`);
-      };
-      feed.onerror = () => {
-        link = 'reconnecting';
-        $('sync').classList.remove('live');
-        $('syncText').textContent = t(`sync.${link}`);
-      };
-      feed.onmessage = async (frame) => {
-        const event = JSON.parse(frame.data).value ?? {};
+      async function onTimer(value) {
+        const event = value ?? {};
         // The family can change between two timers (an agent that woke is one more running agent),
         // and every event below is a moment worth asking again on.
         void refreshAgents();
@@ -1517,7 +1508,19 @@
           }
           return await refresh();
         }
-      };
+      }
+      subscribe(NODE, onTimer, {
+        onOpen() {
+          link = 'live';
+          $('sync').classList.add('live');
+          $('syncText').textContent = t(`sync.${link}`);
+        },
+        onError() {
+          link = 'reconnecting';
+          $('sync').classList.remove('live');
+          $('syncText').textContent = t(`sync.${link}`);
+        },
+      });
 
       $('newAlarm').addEventListener('click', () => go('alarm'));
       $('newCountdown').addEventListener('click', () => go('countdown'));

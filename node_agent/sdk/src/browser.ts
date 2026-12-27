@@ -26,15 +26,36 @@ export function subscribe<T = unknown>(
   listener: (value: T, event: PanelEvent<T>) => void,
   options: SubscribeOptions = {},
 ): () => void {
-  const page = globalThis as typeof globalThis & {
-    location?: { pathname: string };
-    __NODE_AGENT_NAME__?: string;
-    NodeAgentEvents?: { connect(url: string): Feed };
-  };
   const path = page.location?.pathname.match(/^\/panel\/([^/]+)/);
   const node = path ? decodeURIComponent(path[1]!) : page.__NODE_AGENT_NAME__;
-  if (!node || !page.NodeAgentEvents) throw new Error('subscribe requires a NodeAgent WebUI panel');
+  if (!node) throw new Error('subscribe requires a NodeAgent WebUI panel');
+  return listen(node, topics, listener, options);
+}
 
+/** WebUI infrastructure feeds. Embedded panels can only follow language changes. */
+export function subscribeSystem(
+  topic: 'language' | 'nodes',
+  listener: (value: unknown, event: PanelEvent) => void,
+  options: SubscribeOptions = {},
+): () => void {
+  if (topic === 'language') return listen('system', topic, listener, options);
+  if (topic === 'nodes') return listen('bus', topic, listener, options);
+  throw new TypeError('Unknown WebUI infrastructure topic');
+}
+
+const page = globalThis as typeof globalThis & {
+  location?: { pathname: string };
+  __NODE_AGENT_NAME__?: string;
+  NodeAgentEvents?: { connect(url: string): Feed };
+};
+
+function listen<T>(
+  node: string,
+  topics: string | readonly string[],
+  listener: (value: T, event: PanelEvent<T>) => void,
+  options: SubscribeOptions,
+): () => void {
+  if (!page.NodeAgentEvents) throw new Error('WebUI event client is unavailable');
   const requested = new Set(typeof topics === 'string' ? [topics] : topics);
   if (!requested.size) throw new TypeError('subscribe requires at least one topic');
   const query = new URLSearchParams({ node });

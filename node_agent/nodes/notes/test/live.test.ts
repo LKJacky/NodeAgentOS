@@ -12,9 +12,9 @@ import { pageOf } from './support.ts';
 
 const HTML = await pageOf();
 const SCRIPT = HTML.slice(
-  HTML.lastIndexOf('<script>') + '<script>'.length,
+  HTML.lastIndexOf('<script type="module">') + '<script type="module">'.length,
   HTML.lastIndexOf('</script>'),
-);
+).replace("import { subscribe } from '/sdk/browser.js';", '');
 
 /** Every id the page looks up: a stand-in box is made for each, so the page's own `$()` works. */
 const IDS = [
@@ -277,16 +277,9 @@ async function openPage(
         : { ok: true, value: JSON.parse(JSON.stringify(value ?? null)) };
       return { ok: true, json: async () => body };
     },
-    EventSource: class {
-      onmessage: (event: { data: string }) => void = () => {};
-      onopen: () => void = () => {};
-      onerror: () => void = () => {};
-      constructor() {
-        feeds.push({
-          send: (value: unknown) => this.onmessage({ data: JSON.stringify({ value }) }),
-          open: () => this.onopen(),
-        });
-      }
+    subscribe(topic: string, send: (value: unknown) => void, options: { onOpen: () => void }) {
+      assert.equal(topic, 'notes');
+      feeds.push({ send, open: options.onOpen });
     },
     // The clock is the test's, and so are the timers: fired by hand, never left to a real second
     // passing. `advance` runs whatever is due, in order, and lets the page's promises settle.
@@ -301,9 +294,6 @@ async function openPage(
     },
   };
 
-  (sandbox.window as typeof sandbox.window & { NodeAgentEvents: unknown }).NodeAgentEvents = {
-    connect: (url: string) => new sandbox.EventSource(url),
-  };
   vm.runInContext(SCRIPT, vm.createContext(sandbox), { filename: 'notes-ui.js' });
 
   //: One macrotask: every promise the page chained off the last answer has run by then.

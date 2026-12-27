@@ -1,3 +1,4 @@
+import { subscribeSystem } from '@node-agent/sdk/browser';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Glyph } from './glyph.tsx';
 
@@ -442,28 +443,11 @@ export function App() {
   }, [load]);
 
   useEffect(() => {
-    const broker = (
-      window as typeof window & {
-        NodeAgentEventBroker?: {
-          connect?: (url: string) => {
-            onmessage: (() => void) | null;
-            onopen: (() => void) | null;
-            close?: () => void;
-          };
-        };
-      }
-    ).NodeAgentEventBroker;
-    const feed = broker?.connect?.('/events?node=bus&topic=nodes');
-    if (!feed) return;
     const refresh = () => {
       void load();
       tellPanels();
     };
-    feed.onmessage = refresh;
-    feed.onopen = refresh;
-    return () => {
-      feed.close?.();
-    };
+    return subscribeSystem('nodes', refresh, { onOpen: refresh });
   }, [load, tellPanels]);
 
   const callCap = useCallback(async (tool: string) => {

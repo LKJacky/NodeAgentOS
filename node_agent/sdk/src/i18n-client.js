@@ -17,6 +17,7 @@
 // `node-agent:language` event so a page can do more than swap strings. A script that needs a
 // sentence of its own builds one with the same resource: `resourceTexts(resource).save.get(locale)`.
 // The whole surface is also on `window.nodeAgentI18n`, for scripts that cannot import.
+import { subscribeSystem } from './browser.js';
 import { DEFAULT_LOCALE, Text, resolveLocale } from './i18n.js';
 import { RESOURCE_ATTRIBUTE, flattenResource, resourceTexts } from './i18n-resource.js';
 
@@ -254,23 +255,7 @@ function announce(value) {
  * Both halves are injectable so the module can be exercised without a browser or a bus.
  */
 export function watchLanguage(options = {}) {
-  const url = options.url ?? LANGUAGE_URL;
-  const Source = options.source ?? globalThis.EventSource;
-  const shared = options.source === undefined ? globalThis.NodeAgentEvents : undefined;
-  if (typeof Source !== 'function' && !shared) return () => {};
-
-  // The webui shell and its panels share the same physical SSE, including language updates.
-  // Other SDK consumers (and injectable test sources) keep the standalone behavior.
-  const stream = shared ? shared.connect(url) : new Source(url);
-  stream.onmessage = (message) => {
-    let frame;
-    try {
-      frame = JSON.parse(message.data);
-    } catch {
-      return; // a keep-alive comment or something that is not ours
-    }
-    // The webui wraps a bus event as { node, topic, from, value }; a bare payload is accepted too.
-    const value = frame !== null && typeof frame === 'object' ? (frame.value ?? frame) : null;
+  const update = (value) => {
     if (value === null || typeof value !== 'object') return;
     const next = resolveLocale(value.resolved ?? value.language ?? value.locale);
     if (next === locale) return;
@@ -278,6 +263,24 @@ export function watchLanguage(options = {}) {
     announce(value);
   };
 
+  const url = options.url ?? LANGUAGE_URL;
+  if (options.source === undefined && url === LANGUAGE_URL && globalThis.NodeAgentEvents) {
+    return subscribeSystem('language', update);
+  }
+
+  // Standalone consumers and tests may supply their own endpoint or event source.
+  const Source = options.source ?? globalThis.EventSource;
+  if (typeof Source !== 'function') return () => {};
+  const stream = new Source(url);
+  stream.onmessage = (message) => {
+    let frame;
+    try {
+      frame = JSON.parse(message.data);
+    } catch {
+      return;
+    }
+    update(frame?.value ?? frame);
+  };
   return () => {
     stream.close?.();
   };

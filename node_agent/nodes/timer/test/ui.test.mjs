@@ -22,10 +22,10 @@ const SCRIPT = (() => {
   return HTML.slice(start, HTML.indexOf('</script>', start));
 })();
 
-//: The same script without its one import. `/sdk/i18n-client.js` is the SDK's browser half, and this
+//: The same script without its imports. `/sdk/i18n-client.js` is the SDK's browser half, and this
 //: harness hands the sandbox the three bindings it exports — the way a visit that loaded that file
 //: would have them — so the page's own code is what runs here, unchanged.
-const BODY = SCRIPT.replace(/\bimport\s*\{[^}]*\}\s*from\s*'[^']*';/, '');
+const BODY = SCRIPT.replace(/\bimport\s*\{[^}]*\}\s*from\s*'[^']*';/g, '');
 
 //: The page's words, as a real visit has them: the node embeds `dist/i18n` in the page and the SDK's
 //: browser half hands the page `t`. This stand-in supplies the same catalog in English, so the
@@ -200,9 +200,10 @@ async function open({ rows = [MAIN], error = null } = {}) {
       addEventListener(name, handler) {
         (windowListeners[name] ??= []).push(handler);
       },
-      NodeAgentEvents: {
-        connect: (url) => ({ url, readyState: 0 }),
-      },
+    },
+    subscribe(topic) {
+      assert.equal(topic, 'timer');
+      return () => {};
     },
     fetch: async (_url, options) => {
       const { tool, args } = JSON.parse(options.body);

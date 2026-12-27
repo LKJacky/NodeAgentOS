@@ -4,7 +4,8 @@
 // keeps the state, so a repaint is a diff and not a rebuild of the log.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { NODE, call, connectFeed, renderMarkdown, translator, whenMathReady } from './client.ts';
+import { subscribe } from '@node-agent/sdk/browser';
+import { NODE, call, renderMarkdown, translator, whenMathReady } from './client.ts';
 import {
   accept,
   applyDelta,
@@ -496,10 +497,11 @@ export function App() {
     [rows],
   );
   useEffect(() => {
-    const topics = topicsKey === '' ? [] : topicsKey.split('\n');
-    const close = connectFeed(
+    const topics = topicsKey.split('\n').filter(Boolean);
+    if (!topics.length) return;
+    return subscribe(
       topics,
-      (topic, value) => {
+      (value, { topic }) => {
         const event = (value ?? {}) as Record<string, unknown>;
         const name = rowsRef.current.find((row) => row.topic === topic)?.name ?? '';
         if (name === '') return;
@@ -600,24 +602,23 @@ export function App() {
         refreshStatus(name);
         void refreshAgents();
       },
-      () => {
-        // A feed that just opened (or opened again after an outage) may have missed commits: reload
-        // every page someone has opened, drop a draft assembled from the old feed, and read the
-        // status again so the state word ends on the node's own.
-        for (const [name, page] of Object.entries(pagesRef.current)) {
-          if (!page.loaded) continue;
-          if (page.stream !== null || page.writing !== null) {
-            patch(name, (one) => ({ ...one, stream: null, writing: null }));
-            refreshStatus(name);
+      {
+        onOpen: () => {
+          // A feed that just opened (or opened again after an outage) may have missed commits: reload
+          // every page someone has opened, drop a draft assembled from the old feed, and read the
+          // status again so the state word ends on the node's own.
+          for (const [name, page] of Object.entries(pagesRef.current)) {
+            if (!page.loaded) continue;
+            if (page.stream !== null || page.writing !== null) {
+              patch(name, (one) => ({ ...one, stream: null, writing: null }));
+              refreshStatus(name);
+            }
+            void loadHistory(name);
           }
-          void loadHistory(name);
-        }
-        void refreshAgents();
+          void refreshAgents();
+        },
       },
     );
-    return () => {
-      close?.();
-    };
   }, [topicsKey, patch, refreshAgents, refreshStatus, loadHistory, argsFor]);
 
   // The page opens ready to be typed into: the composer takes the caret, as it always has.

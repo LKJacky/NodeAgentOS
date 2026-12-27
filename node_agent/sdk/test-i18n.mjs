@@ -267,7 +267,7 @@ const sharedStream = { close() { this.closed = true; } };
 globalThis.NodeAgentEvents = { connect(url) { sharedCalls.push(url); return sharedStream; } };
 const stopShared = client.watchLanguage();
 assert.deepEqual(sharedCalls, ['/events?node=system&topic=language']);
-sharedStream.onmessage({ data: JSON.stringify({ node: 'system', topic: 'language', value: { language: 'zh-CN' } }) });
+sharedStream.onmessage({ data: JSON.stringify({ node: 'system', topic: 'language', from: 'system', value: { language: 'zh-CN' } }) });
 assert.equal(client.currentLocale(), 'zh-CN');
 stopShared();
 assert.equal(sharedStream.closed, true);

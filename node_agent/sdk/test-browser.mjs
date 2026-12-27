@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { subscribe } from '@node-agent/sdk/browser';
+import { subscribe, subscribeSystem } from '@node-agent/sdk/browser';
 
 test('panel subscription deduplicates topics, filters messages and closes once', (t) => {
   const feed = { close: t.mock.fn() };
@@ -39,4 +39,30 @@ test('panel subscription deduplicates topics, filters messages and closes once',
 
 test('a missing shared client fails explicitly without opening an independent stream', () => {
   assert.throws(() => subscribe('notes', () => {}), /WebUI panel/);
+});
+
+test('shell subscriptions select the two infrastructure feeds without a panel path', (t) => {
+  const feeds = [];
+  globalThis.NodeAgentEvents = {
+    connect(url) {
+      const feed = { url, close: t.mock.fn() };
+      feeds.push(feed);
+      return feed;
+    },
+  };
+  t.after(() => { delete globalThis.NodeAgentEvents; });
+  const refresh = t.mock.fn();
+  const stopNodes = subscribeSystem('nodes', refresh, { onOpen: refresh });
+  const stopLanguage = subscribeSystem('language', () => {});
+  assert.deepEqual(feeds.map((feed) => feed.url), [
+    '/events?node=bus&topic=nodes',
+    '/events?node=system&topic=language',
+  ]);
+  feeds[0].onopen();
+  feeds[0].onmessage({ data: JSON.stringify({ node: 'bus', topic: 'nodes', from: 'bus', value: [] }) });
+  assert.equal(refresh.mock.callCount(), 2);
+  stopNodes();
+  assert.equal(feeds[0].close.mock.callCount(), 1);
+  assert.equal(feeds[1].close.mock.callCount(), 0);
+  stopLanguage();
 });

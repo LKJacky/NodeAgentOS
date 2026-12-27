@@ -8,10 +8,7 @@ test('notes page listens only to its injected node topic', async () => {
   assert.equal(typeof page, 'string');
   assert.match(page as string, /const INJECTED = "notes";/);
   assert.equal((page as string).includes('__NODE__'), false);
-  assert.match(
-    page as string,
-    /window\.NodeAgentEvents\.connect\('\/events\?topic=' \+ encodeURIComponent\(NODE\)\)/,
-  );
+  assert.match(page as string, /subscribe\(NODE,/);
   assert.doesNotMatch(page as string, /events\?topic=notes/);
 });
 

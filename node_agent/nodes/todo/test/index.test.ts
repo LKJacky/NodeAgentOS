@@ -731,10 +731,7 @@ test('the page is handed out with the node name filled in', async () => {
     const page = accepted<string>(await caller.call('todo.ui', {}));
     assert.match(page, /const INJECTED = "todo";/);
     assert.equal(page.includes('__NODE__'), false);
-    assert.match(
-      page,
-      /window\.NodeAgentEvents\.connect\('\/events\?topic=' \+ encodeURIComponent\(NODE\)\)/,
-    );
+    assert.match(page, /subscribe\(NODE,/);
   } finally {
     await caller.close();
     await todo.stop();
