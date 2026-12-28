@@ -61,7 +61,8 @@
     "@ai-sdk/zai": "^3.0.69",
     "@node-agent/sdk": "^0.1.2",
     "ai": "^7.1.5",
-    "google-auth-library": "^11.4.0"
+    "google-auth-library": "^11.4.0",
+    "undici": "^8.12.4"
   },
   "node": {
     "id": "provider",

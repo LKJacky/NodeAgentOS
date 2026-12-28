@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Agent, fetch as undiciFetch } from 'undici';
 import {
   pruneMessages,
   validateModelMessages,
@@ -32,6 +33,27 @@ import {
 } from './base.js';
 import { scrubSurrogates } from './wellformed.js';
 import { resolveUpstream, upstreamModel } from './ai-upstream.js';
+
+const timeoutDispatchers = new Map<number, Agent>();
+
+/** Node's built-in fetch inherits undici's 300s headers/body timeout, so a long
+ * non-streaming generation (or a slow first stream chunk) dies before the provider's
+ * own timeout can fire. Keep the configured timeout on our dispatcher; injected
+ * fetchers (tests/embedders) are left untouched. */
+function providerFetcher(fetcher: Fetcher, timeout: number | null): Fetcher {
+  if (fetcher !== globalThis.fetch) return fetcher;
+  const timeoutMs = timeout == null ? 0 : Math.max(1, Math.round(timeout * 1000));
+  let dispatcher = timeoutDispatchers.get(timeoutMs);
+  if (!dispatcher) {
+    dispatcher = new Agent({ headersTimeout: timeoutMs, bodyTimeout: timeoutMs });
+    timeoutDispatchers.set(timeoutMs, dispatcher);
+  }
+  return ((input, init) =>
+    undiciFetch(input as never, {
+      ...(init as unknown as Record<string, unknown>),
+      dispatcher,
+    } as never) as unknown as Promise<Response>) as Fetcher;
+}
 
 function reasoningOf(data: JsonObject) {
   const effort = thinkingEffort(data);
@@ -468,9 +490,10 @@ export class AiSdkProvider extends Provider {
       ) &&
       new URL(this.upstream.baseURL).origin === 'https://api.openai.com' &&
       organization;
+    const modelFetcher = providerFetcher(fetcher, this.config.timeout);
     this.fetcher =
       !extra && !sendOrganization
-        ? fetcher
+        ? modelFetcher
         : (input, init) => {
             const headers = new Headers(init?.headers);
             if (sendOrganization) headers.set('OpenAI-Organization', sendOrganization);
@@ -478,7 +501,7 @@ export class AiSdkProvider extends Provider {
               extra && typeof init?.body === 'string'
                 ? JSON.stringify(mergeExtraBody(JSON.parse(init.body), extra))
                 : init?.body;
-            return fetcher(input, { ...init, headers, body });
+            return modelFetcher(input, { ...init, headers, body });
           };
     this.host = new URL(this.upstream.baseURL).host;
   }
