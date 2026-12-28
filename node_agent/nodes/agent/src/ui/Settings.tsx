@@ -31,6 +31,7 @@ const FIELDS: Field[] = [
   { name: 'maxAgents', kind: 'number', min: 1, max: 64, step: 1 },
   { name: 'maxInputLengthPerTurn', kind: 'number', min: 256, max: 1_000_000, step: 1 },
   { name: 'compressionThreshold', kind: 'number', min: 0, max: 1_000_000, step: 1 },
+  { name: 'compressionOverflow', kind: 'number', min: 0, max: 262_144, step: 1 },
   { name: 'compressionTokens', kind: 'number', min: 256, max: 262_144, step: 1 },
   { name: 'cacheSize', kind: 'number', min: 1, max: 10_000, step: 1 },
   { name: 'cachePageSize', kind: 'number', min: 256, max: 1_000_000, step: 1 },

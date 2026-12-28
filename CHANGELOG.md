@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `compressionOverflow`, a new agent setting (0-262,144, default 32K) that splits what
+  `compressionTokens` used to mean: the overflow is how far past `compressionThreshold` the
+  prompt may grow before the oldest lines are cut, while `compressionTokens` is now only how
+  many tokens that cut lets go of. An overflow nobody names runs on `maxCompletionTokens` (the
+  most one round may add to the prompt), or on the package 32K when that cap is 0; a save that
+  names the cap and no overflow writes the cap into the overflow as well.
 - `files`, a node for shared file management: `list` / `read` / `write` / `delete` / `rename` over
   any bytes (`base64` or `utf8`, with `expectedRevision`, `createdBy` and `updatedBy`), stored in
   the history node as one index unit plus one unit per file, callers `["*"]`, and a page that

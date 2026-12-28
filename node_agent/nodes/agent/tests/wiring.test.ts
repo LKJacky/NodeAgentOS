@@ -7,6 +7,7 @@ import { memoryScope } from './memory-scope.ts';
 import { Cache, DEFAULT_CACHE_SIZE } from '../src/cache.ts';
 import {
   CachedModel,
+  COMPRESSION_OVERFLOW,
   COMPRESSION_THRESHOLD,
   COMPRESSION_TOKENS,
   CONTINUE_TEXT,
@@ -74,17 +75,22 @@ test('a model keeps the compression numbers it was built with, and takes new one
   assert.equal(model.compressionThreshold, 128 * 1024);
   assert.equal(model.compressionTokens, COMPRESSION_TOKENS);
   assert.equal(model.compressionTokens, 32 * 1024);
+  assert.equal(model.compressionOverflow, COMPRESSION_OVERFLOW);
+  assert.equal(model.compressionOverflow, 32 * 1024);
 
   const given = new CachedModel(new QuietProvider(), {
     compressionThreshold: 4_096,
     compressionTokens: 1_024,
+    compressionOverflow: 2_048,
   });
   assert.equal(given.compressionThreshold, 4_096, 'an option is what a model starts on');
   assert.equal(given.compressionTokens, 1_024);
+  assert.equal(given.compressionOverflow, 2_048);
 
-  given.setCompression(8_192, 2_048);
-  assert.equal(given.compressionThreshold, 8_192, 'and a saved pair reaches it afterwards');
+  given.setCompression(8_192, 2_048, 4_096);
+  assert.equal(given.compressionThreshold, 8_192, 'and a saved set reaches it afterwards');
   assert.equal(given.compressionTokens, 2_048);
+  assert.equal(given.compressionOverflow, 4_096, 'the overflow it was told to use');
 });
 
 test('the compression pair is what decides when the transcript is cut', async () => {
@@ -100,7 +106,7 @@ test('the compression pair is what decides when the transcript is cut', async ()
   await model.maybeCompress([]);
   assert.equal(model.messages.length, 2, 'under the threshold nothing is written');
 
-  model.setCompression(1_000, 500);
+  model.setCompression(1_000, 500, 500);
   await model.maybeCompress([]);
   assert.equal(
     model.messages.length,
@@ -199,6 +205,7 @@ test('a cache refuses a cap it could not run on', async () => {
 test('the settings defaults are the numbers the model and the cache were already built with', () => {
   assert.equal(DEFAULT_SETTINGS.compressionThreshold, COMPRESSION_THRESHOLD);
   assert.equal(DEFAULT_SETTINGS.compressionTokens, COMPRESSION_TOKENS);
+  assert.equal(DEFAULT_SETTINGS.compressionOverflow, COMPRESSION_OVERFLOW);
   assert.equal(DEFAULT_SETTINGS.cacheSize, DEFAULT_CACHE_SIZE);
   assert.equal(DEFAULT_CACHE_SIZE, 500);
   assert.equal(DEFAULT_SETTINGS.allowSpawn, true, 'a root agent starts allowed to spawn');
@@ -215,6 +222,7 @@ test('the settings defaults are the numbers the model and the cache were already
       'cachePageSize',
       'cacheSize',
       'compressionNotice',
+      'compressionOverflow',
       'compressionThreshold',
       'compressionTokens',
       'continueNotice',

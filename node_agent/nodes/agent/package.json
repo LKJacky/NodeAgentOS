@@ -215,6 +215,12 @@
             "maximum": 1000000,
             "description": "above this many prompt tokens the transcript starts to be compressed away (the oldest lines are summed up and forgotten)"
           },
+          "compressionOverflow": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 262144,
+            "description": "how far past compressionThreshold the prompt may grow before the oldest lines are actually let go; left out it is maxCompletionTokens, or 32K when that is 0"
+          },
           "compressionTokens": {
             "type": "integer",
             "minimum": 256,
