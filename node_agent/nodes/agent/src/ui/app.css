@@ -551,7 +551,9 @@ main.following {
    drawn the way a delete's second question is. The rows are a label, the field and the range the
    node accepts under them, so a reader knows what a refusal is about before pressing Save. */
 /* Agent settings are owner-level controls: keep the entry point out of the ordinary
-   user-facing page. The panel stays in the markup for the owner tooling and tests. */
+   user-facing page. Five quick taps on an agent tab -- the whole gesture within
+   `SETTINGS_GESTURE_MS` -- open the panel, and the button stays in the markup for the owner
+   tooling and tests. */
 .usage-settings {
   display: none;
   flex: 0 0 auto;

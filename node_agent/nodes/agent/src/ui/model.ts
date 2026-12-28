@@ -223,3 +223,25 @@ export function railOrder(rows: readonly AgentRow[]): AgentRow[] {
   const rest = rows.filter((row) => !(row.parent === null || row.parent === ''));
   return [...main, ...rest];
 }
+
+/** How many quick taps on an agent tab open the settings panel. Settings are owner-level controls,
+ *  so the page has no button for them: the way in is this gesture. */
+export const SETTINGS_TAPS = 10;
+/** How long a gesture may take, from its first tap to the one that opens the panel: it is the one
+ *  clock the count runs on, so a tap that lands after it starts a gesture of its own, and taps
+ *  minutes apart cannot add up to a panel nobody asked for. */
+export const SETTINGS_GESTURE_MS = 3_000;
+
+/** What one gesture has counted so far: its taps and when its first one landed (0 for none yet). */
+export type Taps = { readonly count: number; readonly since: number };
+
+/** One tap at `now`: the taps it makes in a row, and whether that tap is the one that opens the
+ *  settings. A tap more than `SETTINGS_GESTURE_MS` after the first of the gesture starts a count
+ *  of its own; the tap that opens the panel leaves nothing behind, so the next gesture starts
+ *  from one again. */
+export function tap(taps: Taps, now: number): { taps: Taps; open: boolean } {
+  const live = taps.count > 0 && now - taps.since <= SETTINGS_GESTURE_MS;
+  const count = live ? taps.count + 1 : 1;
+  if (count >= SETTINGS_TAPS) return { taps: { count: 0, since: 0 }, open: true };
+  return { taps: { count, since: live ? taps.since : now }, open: false };
+}
