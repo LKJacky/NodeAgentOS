@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- `compressionTokens` now defaults to 96K (was 32K): one compression lets go of more lines at
+  once, while `compressionOverflow` keeps the 32K it always had.
 - the history node prints its storage target when it starts, so a local SQLite path or a remote
   history URL is visible in the node log. A runtime-generated bus token is kept at
   `<node-agent-home>/runtime/bus-token` (0600) and reused. User bus identities are a fixed namespace
