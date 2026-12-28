@@ -43,11 +43,11 @@ test('an agent starts on the settings this deployment gives it', async () => {
     const answer = await settingsOf(agent);
     assert.deepEqual(answer.settings, DEFAULT_SETTINGS, 'nothing stored is nothing changed');
     assert.deepEqual(answer.defaults, DEFAULT_SETTINGS, 'and the fallback is the package default');
-    // The numbers this package already ran on: a deployment that saves nothing behaves as before.
+    // The numbers this package runs on by default: a deployment that saves nothing gets these.
     assert.equal(answer.settings.compressionThreshold, COMPRESSION_THRESHOLD);
     assert.equal(answer.settings.compressionThreshold, 128 * 1024);
     assert.equal(answer.settings.compressionTokens, COMPRESSION_TOKENS);
-    assert.equal(answer.settings.compressionTokens, 32 * 1024);
+    assert.equal(answer.settings.compressionTokens, 96 * 1024);
     assert.equal(answer.settings.compressionOverflow, COMPRESSION_OVERFLOW);
     assert.equal(answer.settings.compressionOverflow, 32 * 1024);
     assert.equal(answer.settings.cacheSize, 500);

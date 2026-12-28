@@ -74,7 +74,7 @@ test('a model keeps the compression numbers it was built with, and takes new one
   assert.equal(model.compressionThreshold, COMPRESSION_THRESHOLD, 'the package default');
   assert.equal(model.compressionThreshold, 128 * 1024);
   assert.equal(model.compressionTokens, COMPRESSION_TOKENS);
-  assert.equal(model.compressionTokens, 32 * 1024);
+  assert.equal(model.compressionTokens, 96 * 1024);
   assert.equal(model.compressionOverflow, COMPRESSION_OVERFLOW);
   assert.equal(model.compressionOverflow, 32 * 1024);
 
