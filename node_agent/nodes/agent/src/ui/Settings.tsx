@@ -72,8 +72,7 @@ export function SettingsDialog({ agent, onClose }: { agent: string; onClose: () 
     })();
   }, [agent]);
 
-  const save = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const save = async () => {
     setSaving(true);
     setNote('');
     setNoteKind('');
@@ -128,7 +127,18 @@ export function SettingsDialog({ agent, onClose }: { agent: string; onClose: () 
 
   return (
     <div className="settings" role="dialog" aria-modal="true" aria-label={t('settings.title')}>
-      <form className="settings-card" onSubmit={(event) => void save(event)}>
+      {/* A div and a plain button, not a form: the webui shell runs a panel in an iframe sandboxed
+          without `allow-forms`, where a submit button is a click that does nothing at all. Enter in
+          a number box still saves, the way it did inside a form. */}
+      <div
+        className="settings-card"
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return;
+          if ((event.target as HTMLElement).tagName !== 'INPUT') return;
+          event.preventDefault();
+          void save();
+        }}
+      >
         <h2>{t('settings.title')}</h2>
         <p className="settings-hint">{t('settings.hint')}</p>
         {FIELDS.map((field) =>
@@ -184,11 +194,11 @@ export function SettingsDialog({ agent, onClose }: { agent: string; onClose: () 
           <button type="button" id="settings-cancel" onClick={onClose}>
             {t('settings.close')}
           </button>
-          <button type="submit" className="primary" disabled={saving}>
+          <button type="button" className="primary" disabled={saving} onClick={() => void save()}>
             {t('settings.save')}
           </button>
         </div>
-      </form>
+      </div>
     </div>
   );
 }
