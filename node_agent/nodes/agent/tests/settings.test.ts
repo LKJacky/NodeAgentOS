@@ -13,6 +13,7 @@ import {
   SETTINGS_UNIT,
 } from '../src/settings.ts';
 import { COMPRESSION_OVERFLOW, COMPRESSION_THRESHOLD, COMPRESSION_TOKENS } from '../src/model.ts';
+import { SETTING_FIELDS } from '../src/ui/model.ts';
 import { FakeNet, startAgent } from './harness.ts';
 import { ScriptedProvider } from './scripted_model.ts';
 
@@ -701,5 +702,21 @@ test('a saved compression pair is what a model that was already built compresses
     assert.equal(agent.runtime.model?.compressionOverflow, 256);
   } finally {
     await agent.stop();
+  }
+});
+
+test('the settings panel draws every setting the node takes, as the sort of value the node holds', () => {
+  const drawn = SETTING_FIELDS.map((field) => field.name);
+  assert.deepEqual(
+    [...drawn].sort(),
+    [...SETTINGS_NAMES].sort(),
+    'the panel and SETTINGS_NAMES name the same fields',
+  );
+  assert.equal(new Set(drawn).size, drawn.length, 'no field is drawn twice');
+  for (const field of SETTING_FIELDS) {
+    const value = DEFAULT_SETTINGS[field.name as keyof typeof DEFAULT_SETTINGS];
+    const kind =
+      typeof value === 'boolean' ? 'switch' : typeof value === 'string' ? 'text' : 'number';
+    assert.equal(field.kind, kind, `${field.name} is drawn as the sort of value it holds`);
   }
 });

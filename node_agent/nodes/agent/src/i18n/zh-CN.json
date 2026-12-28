@@ -84,7 +84,28 @@
     "resetDone": "设置已恢复为部署默认值。",
     "readFailed": "无法读取设置：{error}",
     "saveFailed": "无法保存设置：{error}",
-    "restartRequired": "需要重启后才能生效：{fields}"
+    "restartRequired": "需要重启后才能生效：{fields}",
+    "maxCompletionTokens": "单轮回答上限（token）",
+    "maxCompletionTokensHint": "0–1,000,000：一轮最多能回答多少 token；0 表示用模型服务自己的默认值。",
+    "compressionNotice": "压缩提示语",
+    "compressionNoticeHint": "最多 4,000 字符，且必须包含 {count}（被丢掉的消息数）：最早的消息被丢掉时模型读到的就是这句话。",
+    "continueNotice": "续写提示语",
+    "continueNoticeHint": "最多 4,000 字符，不能为空：一轮撞到输出上限时告诉模型接着写的话。",
+    "allowSearchCache": "允许模型搜索缓存",
+    "allowSearchCacheHint": "关闭后不再提供 search_cache，调用也会被拒绝。",
+    "radicalForget": "分两步展开工具定义",
+    "radicalForgetHint": "开启后先只提供 read_all_tools，由模型自己去要剩下的；关闭则第一轮就把全部工具定义发出去。",
+    "addMetaInfo": "给收到的行加来源与时间",
+    "addMetaInfoHint": "开启后其他节点递进来的行会以 FROM: … TIME: … 开头。",
+    "allow_node": "允许模型使用节点工具",
+    "allow_nodeHint": "关闭后不再提供 list_nodes、list_node_tools、run_on_node，调用也会被拒绝。",
+    "section": {
+      "limits": "限制",
+      "compression": "压缩",
+      "cache": "缓存",
+      "notices": "提示语",
+      "tools": "工具"
+    }
   },
   "roles": {
     "user": "你",
@@ -224,7 +245,13 @@
         "allowAskUser": "允许提问",
         "allow_node": "允许使用节点工具",
         "reset": "恢复默认",
-        "agent": "智能体"
+        "agent": "智能体",
+        "maxCompletionTokens": "单轮回答上限",
+        "compressionNotice": "压缩提示语",
+        "continueNotice": "续写提示语",
+        "allowSearchCache": "允许搜索缓存",
+        "radicalForget": "分两步展开工具",
+        "addMetaInfo": "来源与时间"
       },
       "destroy_agent": {
         "name": "名称"
