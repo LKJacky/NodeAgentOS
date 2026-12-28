@@ -78,7 +78,10 @@ const EVENT_ASSETS: Record<string, string> = Object.fromEntries(
 );
 
 const FRAME_BOOT = readFileSync(new URL('../dist/panel-frame.js', import.meta.url), 'utf8');
-const SANDBOX = 'allow-scripts allow-downloads';
+// `allow-forms` lets a page's own submit listener run. `form-action 'none'` in PANEL_HEADERS still
+// stops a form from navigating anywhere, so built-in pages can keep their forms without gaining a
+// way out of the frame.
+const SANDBOX = 'allow-scripts allow-forms allow-downloads';
 const PANEL_HEADERS = {
   'content-security-policy': `sandbox ${SANDBOX}; connect-src 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'`,
   'x-content-type-options': 'nosniff',

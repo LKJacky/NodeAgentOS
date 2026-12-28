@@ -551,6 +551,7 @@ test('node pages are sandboxed and delivered to the frame as data, never as shel
   assert.equal(fake.status, 200);
   assert.match(fake.headers['content-security-policy'], /^sandbox /);
   assert.doesNotMatch(fake.headers['content-security-policy'], /allow-same-origin/);
+  assert.match(fake.headers['content-security-policy'], /form-action 'none'/);
   assert.equal(fake.headers['x-content-type-options'], 'nosniff');
   assert.doesNotMatch(fake.body, /<script>alert\(1\)<\/script>/);
   const encoded =

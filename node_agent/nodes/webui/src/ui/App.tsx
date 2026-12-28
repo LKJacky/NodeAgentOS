@@ -31,7 +31,14 @@ function PanelFrame({
   }, [frameRef, src]);
   // src is attached by the trusted host after setting the one-use frame nonce.
   // Passing it here as well would briefly load the unwrapped panel document.
-  return <iframe {...props} key={src} ref={frameRef} sandbox="allow-scripts allow-downloads" />;
+  return (
+    <iframe
+      {...props}
+      key={src}
+      ref={frameRef}
+      sandbox="allow-scripts allow-forms allow-downloads"
+    />
+  );
 }
 
 /** The shell knows exactly ONE node name, and this is it: the resident node. */
