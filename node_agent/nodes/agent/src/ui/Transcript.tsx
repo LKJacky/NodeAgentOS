@@ -645,14 +645,9 @@ function AskCard({
           ))}
         </div>
       ) : (
-        <form
-          className="ask-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (text.trim() === '') return;
-            ctx.onAnswer(id, text);
-          }}
-        >
+        // A div and a plain button, not a form: the webui shell runs a panel in an iframe sandboxed
+        // without `allow-forms`, where a submit button is a click that does nothing at all.
+        <div className="ask-form">
           <textarea
             ref={answerRef}
             className="ask-text"
@@ -662,10 +657,18 @@ function AskCard({
             aria-label={t('ask.placeholder')}
             onChange={(event) => setText(event.target.value)}
           />
-          <button type="submit" className="ask-send" disabled={text.trim() === ''}>
+          <button
+            type="button"
+            className="ask-send"
+            disabled={text.trim() === ''}
+            onClick={() => {
+              if (text.trim() === '') return;
+              ctx.onAnswer(id, text);
+            }}
+          >
             {t('ask.send')}
           </button>
-        </form>
+        </div>
       )}
     </article>
   );

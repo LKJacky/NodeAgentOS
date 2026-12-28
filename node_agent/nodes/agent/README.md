@@ -127,13 +127,14 @@ starts; `(?i)`, `(?m)` and `(?s)` do work. The worker the match runs in is still
 { "action": "update", "reset": true }
 ```
 
-Nine fields, each read by code that was already here — no setting is a knob with nothing behind it:
+Eleven fields, each read by code that was already here — no setting is a knob with nothing behind it:
 
 | setting                 | what it changes                                                                                       | in force   |
 | ----------------------- | ----------------------------------------------------------------------------------------------------- | ---------- |
 | `maxAgents`             | how many sub-agents may run at once (1–64)                                                            | next call  |
 | `maxInputLengthPerTurn` | the line length past which an answer is cached and trimmed (256–1,000,000)                            | next turn  |
 | `compressionThreshold`  | the prompt tokens above which the oldest lines are summed up and forgotten (1,024–1,000,000)          | next round |
+| `compressionOverflow`   | how far past the threshold the prompt may grow before the oldest lines are let go (0–262,144); empty is `maxCompletionTokens`, 32K when that is 0 | next round |
 | `compressionTokens`     | how many tokens one compression lets go of at once (256–262,144)                                      | next round |
 | `cacheSize`             | how many long texts the cache keeps; one more deletes the oldest (1–10,000)                           | next turn  |
 | `maxCompletionTokens`   | the cap one round may answer with; 0 is the model server's own default (0–1,000,000)                  | next round |

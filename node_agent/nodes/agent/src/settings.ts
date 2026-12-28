@@ -14,6 +14,7 @@
 import { DEFAULT_CACHE_PAGE_SIZE, DEFAULT_CACHE_SIZE } from './cache.js';
 import {
   COMPRESSION_NOTICE,
+  COMPRESSION_OVERFLOW,
   COMPRESSION_THRESHOLD,
   COMPRESSION_TOKENS,
   CONTINUE_TEXT,
@@ -35,6 +36,11 @@ export type AgentSettings = {
   /** Above this many tokens of prompt, the transcript starts to be compressed away: the oldest lines
    *  are summed up in a notice and forgotten, so one long conversation does not outgrow the window. */
   compressionThreshold: number;
+  /** How far past `compressionThreshold` the prompt may grow before the oldest lines are let go:
+   *  the notice goes in as soon as the threshold is crossed, the cut itself waits until the prompt
+   *  is this much over it. Naming nothing here falls back to `maxCompletionTokens`, the most one
+   *  round may add to the prompt; 0 there (no cap of our own) keeps the package's 32K overflow. */
+  compressionOverflow: number;
   /** How many tokens one compression lets go of at once. */
   compressionTokens: number;
   /** How many long texts the cache keeps: one more than this deletes the oldest entry. */
@@ -75,6 +81,7 @@ export type SettingsPatch = {
   maxAgents?: number;
   maxInputLengthPerTurn?: number;
   compressionThreshold?: number;
+  compressionOverflow?: number;
   compressionTokens?: number;
   cacheSize?: number;
   cachePageSize?: number;
@@ -98,6 +105,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   maxAgents: 32,
   maxInputLengthPerTurn: 8192,
   compressionThreshold: COMPRESSION_THRESHOLD,
+  compressionOverflow: COMPRESSION_OVERFLOW,
   compressionTokens: COMPRESSION_TOKENS,
   cacheSize: DEFAULT_CACHE_SIZE,
   cachePageSize: DEFAULT_CACHE_PAGE_SIZE,
@@ -124,6 +132,7 @@ const NUMBERS: Record<string, { min: number; max: number }> = {
   maxInputLengthPerTurn: { min: 256, max: 1_000_000 },
   max_steps: { min: 0, max: 10_000 },
   compressionThreshold: { min: 0, max: 1_000_000 },
+  compressionOverflow: { min: 0, max: 262_144 },
   compressionTokens: { min: 256, max: 262_144 },
   cacheSize: { min: 1, max: 10_000 },
   cachePageSize: { min: 256, max: 1_000_000 },
@@ -162,6 +171,7 @@ export const SETTINGS_NAMES: readonly string[] = [
   'maxAgents',
   'maxInputLengthPerTurn',
   'compressionThreshold',
+  'compressionOverflow',
   'compressionTokens',
   'cacheSize',
   'cachePageSize',
@@ -221,6 +231,7 @@ function putNumber(
     | 'maxAgents'
     | 'maxInputLengthPerTurn'
     | 'compressionThreshold'
+    | 'compressionOverflow'
     | 'compressionTokens'
     | 'cacheSize'
     | 'cachePageSize'
@@ -235,6 +246,7 @@ const PLAIN_NUMBERS = [
   'maxAgents',
   'maxInputLengthPerTurn',
   'compressionThreshold',
+  'compressionOverflow',
   'compressionTokens',
   'cacheSize',
   'cachePageSize',
@@ -290,6 +302,13 @@ export function parseSettingsPatch(
     }
     reject(`unknown setting "${name}"; this agent takes ${SETTINGS_NAMES.join(', ')}`);
   }
+  // A round can overshoot the threshold by what one answer may add, so a caller that named the cap
+  // and no overflow of its own gets the cap as the overflow and both are stored. A caller that
+  // named an overflow -- even one this release refuses -- is answered about its own value. 0 is
+  // "no cap of our own": clearing the cap leaves the overflow the agent already had.
+  if (input.compressionOverflow === undefined && values.maxCompletionTokens !== undefined) {
+    if (values.maxCompletionTokens > 0) values.compressionOverflow = values.maxCompletionTokens;
+  }
   return { values, problems };
 }
 
@@ -299,17 +318,26 @@ export function mergePatches(base: SettingsPatch, patch: SettingsPatch): Setting
   return { ...base, ...patch };
 }
 
-/** One agent's settings: what this deployment falls back to, with the agent's own choices over it. */
+/** One agent's settings: what this deployment falls back to, with the agent's own choices over it.
+ *  `compressionOverflow` is the one field whose fallback is another field: an agent that named no
+ *  overflow runs on `maxCompletionTokens`, the most one round may add to the prompt, and only a
+ *  deployment with no answer cap of its own (0) keeps the package's own overflow. */
 export function effectiveSettings(base: AgentSettings, stored: SettingsPatch): AgentSettings {
+  const maxCompletionTokens = stored.maxCompletionTokens ?? base.maxCompletionTokens;
   return {
     maxAgents: stored.maxAgents ?? base.maxAgents,
     maxInputLengthPerTurn: stored.maxInputLengthPerTurn ?? base.maxInputLengthPerTurn,
     compressionThreshold: stored.compressionThreshold ?? base.compressionThreshold,
+    // A round can overshoot the threshold by what one answer may add, so an overflow nobody named
+    // is that cap; 0 is "no cap of our own", which keeps the overflow this deployment falls back to.
+    compressionOverflow:
+      stored.compressionOverflow ??
+      (maxCompletionTokens > 0 ? maxCompletionTokens : base.compressionOverflow),
     compressionTokens: stored.compressionTokens ?? base.compressionTokens,
     cacheSize: stored.cacheSize ?? base.cacheSize,
     cachePageSize: stored.cachePageSize ?? base.cachePageSize,
     max_steps: stored.max_steps ?? base.max_steps,
-    maxCompletionTokens: stored.maxCompletionTokens ?? base.maxCompletionTokens,
+    maxCompletionTokens,
     compressionNotice: stored.compressionNotice ?? base.compressionNotice,
     continueNotice: stored.continueNotice ?? base.continueNotice,
     allowSpawn: stored.allowSpawn ?? base.allowSpawn,

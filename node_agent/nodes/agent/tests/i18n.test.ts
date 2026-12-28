@@ -56,15 +56,26 @@ test('every word the page shows has a sentence in both languages', () => {
   for (const field of [
     'maxAgents',
     'maxInputLengthPerTurn',
+    'max_steps',
+    'maxCompletionTokens',
     'compressionThreshold',
+    'compressionOverflow',
     'compressionTokens',
     'cacheSize',
     'cachePageSize',
-    'max_steps',
+    'compressionNotice',
+    'continueNotice',
     'allowSpawn',
     'allowAskUser',
+    'allowSearchCache',
+    'radicalForget',
+    'addMetaInfo',
+    'allow_node',
   ]) {
     built.push(`settings.${field}`, `settings.${field}Hint`);
+  }
+  for (const section of ['limits', 'compression', 'cache', 'notices', 'tools']) {
+    built.push(`settings.section.${section}`);
   }
   for (const state of ['idle', 'generating', 'tool', 'stopping']) built.push(`state.${state}`);
   assert.ok(marked.length > 0, 'the shell marks the words it draws before the app runs');
@@ -98,12 +109,21 @@ test('the settings panel has a sentence for every field, in both languages', () 
   const fields = [
     'maxAgents',
     'maxInputLengthPerTurn',
+    'max_steps',
+    'maxCompletionTokens',
     'compressionThreshold',
+    'compressionOverflow',
     'compressionTokens',
     'cacheSize',
-    'max_steps',
+    'cachePageSize',
+    'compressionNotice',
+    'continueNotice',
     'allowSpawn',
     'allowAskUser',
+    'allowSearchCache',
+    'radicalForget',
+    'addMetaInfo',
+    'allow_node',
   ];
   // The fields this release removed, and the words a page showed for them: a sentence left behind in
   // one language is a field nobody can change any more, spelled out on the screen.

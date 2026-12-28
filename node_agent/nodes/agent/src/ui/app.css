@@ -551,7 +551,9 @@ main.following {
    drawn the way a delete's second question is. The rows are a label, the field and the range the
    node accepts under them, so a reader knows what a refusal is about before pressing Save. */
 /* Agent settings are owner-level controls: keep the entry point out of the ordinary
-   user-facing page. The panel stays in the markup for the owner tooling and tests. */
+   user-facing page. Five quick taps on an agent tab -- the whole gesture within
+   `SETTINGS_GESTURE_MS` -- open the panel, and the button stays in the markup for the owner
+   tooling and tests. */
 .usage-settings {
   display: none;
   flex: 0 0 auto;
@@ -631,6 +633,7 @@ main.following {
   font-size: 10px;
 }
 .settings-row input[type='number'] {
+  box-sizing: border-box;
   width: 100%;
   padding: 5px 8px;
   border: 1px solid var(--line);
@@ -640,6 +643,34 @@ main.following {
   color: var(--text);
   font: inherit;
   font-size: 12px;
+}
+/* The two notices are sentences, not numbers: the row becomes one column so the box runs the card's
+   width, and the hint stays under it. */
+.settings-row-text {
+  grid-template-columns: 1fr;
+}
+.settings-row textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  outline: 0;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  resize: vertical;
+}
+/* One heading per group of rows: the card is long once every setting is on it, and the heads say
+   where the numbers end and the switches begin. */
+.settings-group-title {
+  margin: 12px 0 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 .settings-check {
   display: flex;

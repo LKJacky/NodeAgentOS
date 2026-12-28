@@ -1,15 +1,18 @@
-// The settings panel, drawn the way the page always drew it: one row per number with its label and
-// its hint, one line per switch, and the actions at the foot — the same `.settings` markup, because
-// the sheet knows how to draw that and nothing else.
+// The settings panel: every setting the node takes, in groups — a number box with its range under
+// it, a text box for the two notices, a switch as one line — and the actions at the foot. The rows
+// come from `SETTING_FIELDS` in the page's pure half, so the panel and the node cannot disagree
+// about which settings exist.
 import { useEffect, useState } from 'react';
 
 import { call, translator } from './client.ts';
+import { SETTING_FIELDS, SETTING_SECTIONS, SUBAGENT_HIDDEN, type SettingField } from './model.ts';
 
 const t = translator();
 
 type Settings = Record<string, unknown>;
 
 type Answer = {
+  agent?: { name?: string; parent?: string | null };
   settings: Settings;
   defaults: Settings;
   provider?: { active?: string };
@@ -17,31 +20,10 @@ type Answer = {
   restartRequired?: string[];
 };
 
-type Field = {
-  name: string;
-  kind: 'number' | 'switch';
-  min?: number;
-  max?: number;
-  step?: number;
-};
-
-/** The numbers and the switches the page may change. The node refuses anything else; this table is
- *  what the form is drawn from, and each label and hint is a key of the node's resource. */
-const FIELDS: Field[] = [
-  { name: 'maxAgents', kind: 'number', min: 1, max: 64, step: 1 },
-  { name: 'maxInputLengthPerTurn', kind: 'number', min: 256, max: 1_000_000, step: 1 },
-  { name: 'compressionThreshold', kind: 'number', min: 0, max: 1_000_000, step: 1 },
-  { name: 'compressionTokens', kind: 'number', min: 256, max: 262_144, step: 1 },
-  { name: 'cacheSize', kind: 'number', min: 1, max: 10_000, step: 1 },
-  { name: 'cachePageSize', kind: 'number', min: 256, max: 1_000_000, step: 1 },
-  { name: 'max_steps', kind: 'number', min: 0, max: 10_000, step: 1 },
-  { name: 'allowSpawn', kind: 'switch' },
-  { name: 'allowAskUser', kind: 'switch' },
-];
-
-function valueOf(settings: Settings, field: Field): string | boolean {
+function valueOf(settings: Settings, field: SettingField): string | boolean {
   const value = settings[field.name];
   if (field.kind === 'switch') return value === true;
+  if (typeof value === 'string') return value;
   return typeof value === 'number' ? String(value) : '';
 }
 
@@ -55,7 +37,7 @@ export function SettingsDialog({ agent, onClose }: { agent: string; onClose: () 
   const adopt = (next: Answer) => {
     setAnswer(next);
     const drawn: Record<string, string | boolean> = {};
-    for (const field of FIELDS) drawn[field.name] = valueOf(next.settings, field);
+    for (const field of SETTING_FIELDS) drawn[field.name] = valueOf(next.settings, field);
     setValues(drawn);
   };
 
@@ -71,20 +53,29 @@ export function SettingsDialog({ agent, onClose }: { agent: string; onClose: () 
     })();
   }, [agent]);
 
-  const save = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const save = async () => {
     setSaving(true);
     setNote('');
     setNoteKind('');
     try {
       const patch: Record<string, unknown> = { action: 'update', agent };
-      for (const field of FIELDS) {
+      const sub = (answer?.agent?.parent ?? null) !== null;
+      for (const field of SETTING_FIELDS) {
+        // A row a sub-agent's page does not draw is not sent either: the node refuses a sub-agent
+        // that names a switch it cannot have.
+        if (sub && SUBAGENT_HIDDEN.includes(field.name)) continue;
         const value = values[field.name];
         if (field.kind === 'switch') {
           patch[field.name] = value === true;
           continue;
         }
-        if (typeof value !== 'string' || value.trim() === '') continue;
+        if (typeof value !== 'string') continue;
+        // A box left empty names nothing: the stored value, or the deployment's, stays in force.
+        if (value.trim() === '') continue;
+        if (field.kind === 'text') {
+          patch[field.name] = value;
+          continue;
+        }
         const number = Number(value);
         if (!Number.isFinite(number)) continue;
         patch[field.name] = number;
@@ -124,46 +115,78 @@ export function SettingsDialog({ agent, onClose }: { agent: string; onClose: () 
 
   const provider = answer?.provider?.active;
   const restart = Array.isArray(answer?.restartRequired) ? answer.restartRequired : [];
+  // A sub-agent never starts one of its own and has nobody to ask: its page leaves those rows out.
+  const sub = (answer?.agent?.parent ?? null) !== null;
 
   return (
     <div className="settings" role="dialog" aria-modal="true" aria-label={t('settings.title')}>
-      <form className="settings-card" onSubmit={(event) => void save(event)}>
+      {/* A div and a plain button, not a form: the webui shell runs a panel in an iframe sandboxed
+          without `allow-forms`, where a submit button is a click that does nothing at all. Enter in
+          a number box still saves, the way it did inside a form. */}
+      <div
+        className="settings-card"
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return;
+          if ((event.target as HTMLElement).tagName !== 'INPUT') return;
+          event.preventDefault();
+          void save();
+        }}
+      >
         <h2>{t('settings.title')}</h2>
         <p className="settings-hint">{t('settings.hint')}</p>
-        {FIELDS.map((field) =>
-          field.kind === 'switch' ? (
-            <div className="settings-field" key={field.name}>
-              <div className="settings-check">
-                <input
-                  id={'setting-' + field.name}
-                  type="checkbox"
-                  checked={values[field.name] === true}
-                  onChange={(event) =>
-                    setValues((all) => ({ ...all, [field.name]: event.target.checked }))
-                  }
-                />
-                <label htmlFor={'setting-' + field.name}>{t('settings.' + field.name)}</label>
-              </div>
-              <small className="settings-hint">{t('settings.' + field.name + 'Hint')}</small>
-            </div>
-          ) : (
-            <div className="settings-row" key={field.name}>
-              <label htmlFor={'setting-' + field.name}>{t('settings.' + field.name)}</label>
-              <input
-                id={'setting-' + field.name}
-                type="number"
-                min={field.min}
-                max={field.max}
-                step={field.step}
-                value={typeof values[field.name] === 'string' ? String(values[field.name]) : ''}
-                onChange={(event) =>
-                  setValues((all) => ({ ...all, [field.name]: event.target.value }))
-                }
-              />
-              <small>{t('settings.' + field.name + 'Hint')}</small>
-            </div>
-          ),
-        )}
+        {SETTING_SECTIONS.map((section) => (
+          <section className="settings-group" key={section}>
+            <h3 className="settings-group-title">{t('settings.section.' + section)}</h3>
+            {SETTING_FIELDS.filter((field) => field.section === section).map((field) => {
+              const hidden = sub && SUBAGENT_HIDDEN.includes(field.name);
+              return field.kind === 'switch' ? (
+                <div className="settings-field" key={field.name} hidden={hidden}>
+                  <div className="settings-check">
+                    <input
+                      id={'setting-' + field.name}
+                      type="checkbox"
+                      checked={values[field.name] === true}
+                      onChange={(event) =>
+                        setValues((all) => ({ ...all, [field.name]: event.target.checked }))
+                      }
+                    />
+                    <label htmlFor={'setting-' + field.name}>{t('settings.' + field.name)}</label>
+                  </div>
+                  <small className="settings-hint">{t('settings.' + field.name + 'Hint')}</small>
+                </div>
+              ) : field.kind === 'text' ? (
+                <div className="settings-row settings-row-text" key={field.name} hidden={hidden}>
+                  <label htmlFor={'setting-' + field.name}>{t('settings.' + field.name)}</label>
+                  <textarea
+                    id={'setting-' + field.name}
+                    rows={field.name === 'compressionNotice' ? 4 : 2}
+                    value={typeof values[field.name] === 'string' ? String(values[field.name]) : ''}
+                    onChange={(event) =>
+                      setValues((all) => ({ ...all, [field.name]: event.target.value }))
+                    }
+                  />
+                  <small>{t('settings.' + field.name + 'Hint')}</small>
+                </div>
+              ) : (
+                <div className="settings-row" key={field.name} hidden={hidden}>
+                  <label htmlFor={'setting-' + field.name}>{t('settings.' + field.name)}</label>
+                  <input
+                    id={'setting-' + field.name}
+                    type="number"
+                    min={field.min}
+                    max={field.max}
+                    step={field.step}
+                    value={typeof values[field.name] === 'string' ? String(values[field.name]) : ''}
+                    onChange={(event) =>
+                      setValues((all) => ({ ...all, [field.name]: event.target.value }))
+                    }
+                  />
+                  <small>{t('settings.' + field.name + 'Hint')}</small>
+                </div>
+              );
+            })}
+          </section>
+        ))}
         <p className="settings-readonly">
           <span>{t('settings.provider')}</span>{' '}
           <strong>{provider === undefined || provider === '' ? '—' : provider}</strong>
@@ -183,11 +206,11 @@ export function SettingsDialog({ agent, onClose }: { agent: string; onClose: () 
           <button type="button" id="settings-cancel" onClick={onClose}>
             {t('settings.close')}
           </button>
-          <button type="submit" className="primary" disabled={saving}>
+          <button type="button" className="primary" disabled={saving} onClick={() => void save()}>
             {t('settings.save')}
           </button>
         </div>
-      </form>
+      </div>
     </div>
   );
 }

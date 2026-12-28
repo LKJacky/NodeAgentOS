@@ -59,6 +59,8 @@
     "maxInputLengthPerTurnHint": "256–1,000,000: a longer line is kept in the cache and handed over trimmed.",
     "compressionThreshold": "Compression threshold (tokens)",
     "compressionThresholdHint": "0–1,000,000: above this many prompt tokens the oldest lines are summed up and forgotten; 0 disables compression.",
+    "compressionOverflow": "Overflow before the cut (tokens)",
+    "compressionOverflowHint": "0–262,144: how far past the threshold the prompt may grow before the oldest lines are actually let go; left empty it is maxCompletionTokens (the most one round may add), or 32K when that is 0.",
     "compressionTokens": "Tokens let go at once",
     "compressionTokensHint": "256–262,144: how many tokens one compression forgets; keep it below the threshold.",
     "cacheSize": "Cached texts kept",
@@ -82,7 +84,28 @@
     "resetDone": "Settings are back to this deployment’s defaults.",
     "readFailed": "Could not read the settings: {error}",
     "saveFailed": "Could not save the settings: {error}",
-    "restartRequired": "Restart needed for: {fields}"
+    "restartRequired": "Restart needed for: {fields}",
+    "maxCompletionTokens": "Answer cap (tokens)",
+    "maxCompletionTokensHint": "0–1,000,000: the most one round may answer with; 0 leaves the model server’s own default in force.",
+    "compressionNotice": "Compression notice",
+    "compressionNoticeHint": "Up to 4,000 characters, and it must say {count} (the number of messages that go): what the model reads when the oldest lines are cut away.",
+    "continueNotice": "Continue notice",
+    "continueNoticeHint": "Up to 4,000 characters, not empty: what the model is told when a round ran into the output cap.",
+    "allowSearchCache": "Let the model search the cache",
+    "allowSearchCacheHint": "Off, search_cache is not offered and a call to it is refused.",
+    "radicalForget": "Reveal tools in two stages",
+    "radicalForgetHint": "On, only read_all_tools is offered until the model asks for the rest; off, every tool definition goes on the wire from the first round.",
+    "addMetaInfo": "Prefix lines with sender and time",
+    "addMetaInfoHint": "On, a line handed in from another node is prefixed with FROM: … TIME: ….",
+    "allow_node": "Let the model use node tools",
+    "allow_nodeHint": "Off, list_nodes, list_node_tools and run_on_node are not offered and calls to them are refused.",
+    "section": {
+      "limits": "Limits",
+      "compression": "Compression",
+      "cache": "Cache",
+      "notices": "Notices",
+      "tools": "Tools"
+    }
   },
   "roles": {
     "user": "You",
@@ -213,6 +236,7 @@
         "maxAgents": "Sub-agents at once",
         "maxInputLengthPerTurn": "Longest line",
         "compressionThreshold": "Compression threshold",
+        "compressionOverflow": "Tokens past the threshold before the cut",
         "compressionTokens": "Tokens per compression",
         "cacheSize": "Cached texts",
         "cachePageSize": "Characters per read",
@@ -221,7 +245,13 @@
         "allowAskUser": "May ask the reader",
         "allow_node": "May use node tools",
         "reset": "Reset to defaults",
-        "agent": "Agent"
+        "agent": "Agent",
+        "maxCompletionTokens": "Answer cap",
+        "compressionNotice": "Compression notice",
+        "continueNotice": "Continue notice",
+        "allowSearchCache": "May search the cache",
+        "radicalForget": "Two-stage tool disclosure",
+        "addMetaInfo": "Sender and time prefix"
       },
       "destroy_agent": {
         "name": "Name"

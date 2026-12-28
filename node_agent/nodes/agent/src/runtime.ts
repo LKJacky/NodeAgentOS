@@ -119,6 +119,7 @@ export type RuntimeOptions = {
   readonly cachePageSize?: number;
   readonly maxInputPerTurn?: number;
   readonly compressionThreshold?: number;
+  readonly compressionOverflow?: number;
   readonly compressionTokens?: number;
   /** How many model/tool rounds one turn may take; 0 leaves it unlimited. */
   readonly max_steps?: number;
@@ -457,6 +458,7 @@ export class AgentRuntime {
       // handed to it again after every save, so a model that already exists compresses at the new
       // number from the next round on.
       compressionThreshold: this.settings.compressionThreshold,
+      compressionOverflow: this.settings.compressionOverflow,
       compressionTokens: this.settings.compressionTokens,
       // 0 is "no cap of our own": the wire carries no max_completion_tokens then, and the model
       // server's own default answers.
@@ -754,6 +756,7 @@ export class AgentRuntime {
       // a saved value is laid over it like every other field's.
       compressionThreshold:
         this.options.compressionThreshold ?? DEFAULT_SETTINGS.compressionThreshold,
+      compressionOverflow: this.options.compressionOverflow ?? DEFAULT_SETTINGS.compressionOverflow,
       compressionTokens: this.options.compressionTokens ?? DEFAULT_SETTINGS.compressionTokens,
       // `NODE_AGENT_MAX_COMPLETION_TOKENS` was the way a deployment capped one answer before there
       // was a setting: it is still the fallback, and a saved value is laid over it.
@@ -815,7 +818,11 @@ export class AgentRuntime {
     if (this.cache.pageSize !== settings.cachePageSize)
       this.cache.setPageSize(settings.cachePageSize);
     if (this.model !== null) {
-      this.model.setCompression(settings.compressionThreshold, settings.compressionTokens);
+      this.model.setCompression(
+        settings.compressionThreshold,
+        settings.compressionTokens,
+        settings.compressionOverflow,
+      );
       this.model.setMaxCompletionTokens(
         settings.maxCompletionTokens > 0 ? settings.maxCompletionTokens : null,
       );

@@ -10,8 +10,12 @@ import {
   compactTokens,
   draft,
   railOrder,
+  SETTINGS_GESTURE_MS,
+  SETTINGS_TAPS,
   startOf,
+  tap,
   type AgentRow,
+  type Taps,
 } from '../src/ui/model.ts';
 
 test('a stream starts where its start frame says it does', () => {
@@ -137,5 +141,55 @@ test('the rail puts the main agent first and the sub-agents after it', () => {
   assert.deepEqual(
     railOrder(rows).map((it) => it.name),
     ['main', 'main.alpha', 'main.beta'],
+  );
+});
+
+test('a quick burst of taps opens the settings on its last one, and a longer gesture starts over', () => {
+  let counted: Taps = { count: 0, since: 0 };
+  const opened: boolean[] = [];
+  for (let i = 0; i < SETTINGS_TAPS; i += 1) {
+    const step = tap(counted, 1_000 + i * 200);
+    counted = step.taps;
+    opened.push(step.open);
+  }
+  assert.deepEqual(
+    opened,
+    [...Array(SETTINGS_TAPS - 1).fill(false), true],
+    'only the last tap of the gesture opens the panel',
+  );
+  assert.deepEqual(counted, { count: 0, since: 0 }, 'and the gesture leaves nothing behind');
+
+  let waiting: Taps = { count: 0, since: 0 };
+  for (let i = 0; i < SETTINGS_TAPS - 1; i += 1) waiting = tap(waiting, 1_000 + i * 200).taps;
+  assert.equal(waiting.count, SETTINGS_TAPS - 1, 'a tap short, the count is still waiting');
+  const late = tap(waiting, 1_000 + SETTINGS_GESTURE_MS + 1);
+  assert.deepEqual(
+    late,
+    { taps: { count: 1, since: 1_000 + SETTINGS_GESTURE_MS + 1 }, open: false },
+    'a tap past the window is not part of the gesture: it starts a count of its own at one',
+  );
+
+  assert.equal(
+    tap({ count: 1, since: 1_000 }, 1_000 + SETTINGS_GESTURE_MS).taps.count,
+    2,
+    'a tap exactly at the window still counts',
+  );
+
+  // Taps far enough apart that the gesture outlives its own window: every count is dropped rather
+  // than left standing, so the last tap opens a gesture of its own instead of a panel.
+  const gap = Math.floor(SETTINGS_GESTURE_MS / (SETTINGS_TAPS - 1)) + 1;
+  let slow: Taps = { count: 0, since: 0 };
+  const slowOpened: boolean[] = [];
+  for (let i = 0; i < SETTINGS_TAPS; i += 1) {
+    const step = tap(slow, 1_000 + i * gap);
+    slow = step.taps;
+    slowOpened.push(step.open);
+  }
+  assert.deepEqual(slowOpened, Array(SETTINGS_TAPS).fill(false), 'no panel on a long gesture');
+  assert.equal(slow.count, 1, 'the tap after the window opens a gesture of its own');
+  assert.equal(slow.since, 1_000 + (SETTINGS_TAPS - 1) * gap, 'and its window starts at that tap');
+  assert.ok(
+    (SETTINGS_TAPS - 2) * gap <= SETTINGS_GESTURE_MS,
+    'all but the last tap fit the window, which is what makes the last the one that fails',
   );
 });
