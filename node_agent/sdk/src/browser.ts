@@ -32,21 +32,8 @@ export function subscribe<T = unknown>(
   return listen(node, topics, listener, options);
 }
 
-/** Follow changes to the node list. Panels receive only the shell's invalidation signal. */
+/** Shell-only directory watcher. Panel data changes must come from its own backend. */
 export function watchNodes(refresh: () => void): () => void {
-  if (window.parent !== window && !('NodeAgentEventBroker' in window)) {
-    const changed = (event: MessageEvent) => {
-      if (
-        event.source === window.parent &&
-        event.origin === window.location.origin &&
-        event.data?.topic === 'nodes'
-      )
-        refresh();
-    };
-    window.addEventListener('message', changed);
-    return () => window.removeEventListener('message', changed);
-  }
-  // A standalone panel loads its initial snapshot itself. Catch up after interruptions.
   let interrupted = false;
   return subscribeSystem('nodes', refresh, {
     onError() {
@@ -59,12 +46,14 @@ export function watchNodes(refresh: () => void): () => void {
   });
 }
 
-/** WebUI infrastructure feeds. Embedded panels can only follow language changes. */
+/** WebUI infrastructure feeds. For the trusted shell only. */
 export function subscribeSystem(
   topic: 'language' | 'nodes',
   listener: (value: unknown, event: PanelEvent) => void,
   options: SubscribeOptions = {},
 ): () => void {
+  if ('NodeAgentPanel' in globalThis)
+    throw new Error('Infrastructure feeds belong to the WebUI shell');
   if (topic === 'language') return listen('system', topic, listener, options);
   if (topic === 'nodes') return listen('bus', topic, listener, options);
   throw new TypeError('Unknown WebUI infrastructure topic');

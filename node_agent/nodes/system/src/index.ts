@@ -125,6 +125,12 @@ export class SystemNode extends Node {
       timezone: async () => await this.scheduler.timezone(),
       add_timer: async (args: ToolArgs) =>
         await this.scheduler.add(this.ctx.tenantId, this.ctx.from, args),
+      setup_language: async ({ language }: ToolArgs) => {
+        if (this.ctx.from !== 'introduce' || (language !== 'en' && language !== 'zh-CN'))
+          throw new Error('Expected a language from introduce');
+        await this.handlers.settings!({ language });
+        return { language };
+      },
       settings: async (args: ToolArgs) => {
         if (args.language === undefined && args.timezone === undefined)
           return await this.scheduler.profile();

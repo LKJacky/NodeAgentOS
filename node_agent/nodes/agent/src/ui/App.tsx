@@ -12,11 +12,13 @@ import {
   compactTokens,
   railOrder,
   startOf,
+  tap,
   type AgentRow,
   type AgentStatus,
   type AskQuestion,
   type Message,
   type StreamState,
+  type Taps,
 } from './model.ts';
 import { SettingsDialog } from './Settings.tsx';
 import { iconUrl } from './icon.ts';
@@ -123,6 +125,8 @@ export function App() {
 
   const logRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  /** The agent-tab taps counted so far: five quick ones open the settings (`SETTINGS_TAPS`). */
+  const tapsRef = useRef<Taps>({ count: 0, since: 0 });
 
   // The composer opens with what is typed into it, up to the cap the stylesheet gives the box.
   useGrowText(composerRef, text);
@@ -979,7 +983,14 @@ export function App() {
                 title={t('tabs.entry', { name: row.name, state: stateWord(row.state) })}
                 data-busy={row.state === 'idle' ? 'false' : 'true'}
                 data-state={row.state}
-                onClick={() => setCurrent(row.name)}
+                onClick={() => {
+                  setCurrent(row.name);
+                  // Five quick taps on a tab are the way into the agent's settings: the button the
+                  // usage row used to carry is kept out of the ordinary page.
+                  const step = tap(tapsRef.current, Date.now());
+                  tapsRef.current = step.taps;
+                  if (step.open) setSettingsOpen(true);
+                }}
               >
                 {icon === '' ? null : (
                   <span className="agent-icon" aria-hidden="true">

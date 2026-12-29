@@ -54,6 +54,16 @@
         ],
         "allow_edit_permission": false
       },
+      "setup_language": {
+        "type": "object",
+        "properties": {
+          "language": { "type": "string", "enum": ["en", "zh-CN"] }
+        },
+        "required": ["language"],
+        "description": "Apply the onboarding language selected through introduce",
+        "callers": ["introduce"],
+        "allow_edit_permission": false
+      },
       "ensure_language": {
         "type": "object",
         "properties": {

@@ -379,9 +379,15 @@ for `GET /panel/<node>/<path>`; it never reads the node's filesystem itself.
 
 ### Subscribe to events in a panel
 
-Prefer the SDK’s `subscribe()` in node UIs. To refresh a list when nodes join or leave, import `watchNodes` from the same module, call `const stop = watchNodes(refresh)` and call `stop()` on unmount. Embedded panels receive a refresh signal from the shell. Load the initial snapshot in the page.
+A panel calls only its own backend and subscribes only to topics published by that backend. For example, `notes` may call `notes.list` and use `subscribe('changed', refresh)`. If it needs another node, the `notes` backend calls that node through the Bus using its own permissions. For updates, the backend listens on the Bus and publishes a local event containing only the data its UI needs. `watchNodes()` and `subscribeSystem()` are reserved for the shell. The SDK gets the display language from the shell.
 
 Existing clients may use `NodeAgentEvents.connect()`. Node UIs must never open an internal `/events` stream with `new EventSource()`. Only the shared WebUI transport opens physical streams.
+
+A node UI runs in an isolated sandboxed iframe without the shell's same-origin privileges: it cannot read the parent or sibling DOM, cookies or native Web Storage, and cannot request `/panels` or another node's assets directly.
+
+- Call tools with `fetch('/call', ...)`. The host loads SDK resources (`/sdk/...`) and this node's `/panel/<node>/...` resources; other paths are refused.
+- The host keeps `localStorage` separated by tenant and node with a synchronous get/set/remove API. `sessionStorage`, `indexedDB` and `document.cookie` are unavailable.
+- Bundle page module dependencies in the node. Direct `/sdk/browser.js`, `/sdk/i18n-client.js` and relative entry scripts are rewritten to host-loaded resources. Do not access `parent.document` or open internal SSE streams directly.
 
 Bundled pages import `subscribe` from `@node-agent/sdk/browser`. In plain HTML, import the same function from `/sdk/browser.js` in a `<script type="module">`.
 
@@ -401,19 +407,13 @@ The third argument is optional. `onOpen` runs after the initial subscription and
 
 ### Actions and variables
 
-Every click is a DivKit custom action back to a capability. The shell understands two payload shapes:
+Every click is a DivKit custom action back to a capability. Use a local capability in the payload.
 
 ```ts
 // A capability on this node (the shell prefixes boot.node):
 {
   url: 'node-agent://custom',
   payload: { cap: 'ui', args: { action: 'save', name: '@{name}' } },
-}
-
-// An absolute address on another node:
-{
-  url: 'node-agent://custom',
-  payload: { tool: 'todo.list', args: {} },
 }
 ```
 

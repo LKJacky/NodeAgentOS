@@ -51,6 +51,7 @@
       "cancel_timer": "Cancel timer",
       "ui": "Settings page",
       "locale": "Locale",
+      "setup_language": "Apply onboarding language",
       "ensure_language": "Ensure language",
       "authorize": "Authorize a call",
       "permissions": "Node permissions",
@@ -72,6 +73,7 @@
       "cancel_timer": {
         "id": "Timer id"
       },
+      "setup_language": { "language": "Language" },
       "ensure_language": {
         "browser": "Browser language"
       },

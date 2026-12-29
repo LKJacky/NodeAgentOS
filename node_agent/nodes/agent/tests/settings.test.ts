@@ -6,8 +6,14 @@
 // revision rule, and the deployment's defaults underneath.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_SETTINGS, SETTINGS_NAMES, SETTINGS_UNIT } from '../src/settings.ts';
-import { COMPRESSION_THRESHOLD, COMPRESSION_TOKENS } from '../src/model.ts';
+import {
+  DEFAULT_SETTINGS,
+  parseSettingsPatch,
+  SETTINGS_NAMES,
+  SETTINGS_UNIT,
+} from '../src/settings.ts';
+import { COMPRESSION_OVERFLOW, COMPRESSION_THRESHOLD, COMPRESSION_TOKENS } from '../src/model.ts';
+import { SETTING_FIELDS } from '../src/ui/model.ts';
 import { FakeNet, startAgent } from './harness.ts';
 import { ScriptedProvider } from './scripted_model.ts';
 
@@ -37,11 +43,13 @@ test('an agent starts on the settings this deployment gives it', async () => {
     const answer = await settingsOf(agent);
     assert.deepEqual(answer.settings, DEFAULT_SETTINGS, 'nothing stored is nothing changed');
     assert.deepEqual(answer.defaults, DEFAULT_SETTINGS, 'and the fallback is the package default');
-    // The numbers this package already ran on: a deployment that saves nothing behaves as before.
+    // The numbers this package runs on by default: a deployment that saves nothing gets these.
     assert.equal(answer.settings.compressionThreshold, COMPRESSION_THRESHOLD);
     assert.equal(answer.settings.compressionThreshold, 128 * 1024);
     assert.equal(answer.settings.compressionTokens, COMPRESSION_TOKENS);
-    assert.equal(answer.settings.compressionTokens, 32 * 1024);
+    assert.equal(answer.settings.compressionTokens, 96 * 1024);
+    assert.equal(answer.settings.compressionOverflow, COMPRESSION_OVERFLOW);
+    assert.equal(answer.settings.compressionOverflow, 32 * 1024);
     assert.equal(answer.settings.cacheSize, 500);
     // The two switches start on: what an agent could do before they existed.
     assert.equal(answer.settings.allowSpawn, true);
@@ -160,7 +168,7 @@ test('a save writes the fields it was given and leaves the others alone', async 
 
     // A whole settings object comes back, whether or not the caller asked for one field.
     assert.equal(Object.keys(second.settings).length, Object.keys(DEFAULT_SETTINGS).length);
-    assert.equal(Object.keys(second.settings).length, 16, 'sixteen fields, and no more');
+    assert.equal(Object.keys(second.settings).length, 17, 'seventeen fields, and no more');
   } finally {
     await agent.stop();
   }
@@ -222,6 +230,63 @@ test('a saved setting is what the next run starts on', async () => {
     assert.equal(answer.settings.cacheSize, DEFAULT_SETTINGS.cacheSize);
   } finally {
     await second.stop();
+  }
+});
+
+test('a save that names the answer cap and no overflow stores the cap as the overflow', () => {
+  const capOnly = parseSettingsPatch({ maxCompletionTokens: 4_096 }, true);
+  assert.deepEqual(capOnly.values, { maxCompletionTokens: 4_096, compressionOverflow: 4_096 });
+
+  const named = parseSettingsPatch(
+    { maxCompletionTokens: 4_096, compressionOverflow: 1_024 },
+    true,
+  );
+  assert.equal(named.values.compressionOverflow, 1_024, 'a named overflow is its own');
+
+  const cleared = parseSettingsPatch({ maxCompletionTokens: 0 }, true);
+  assert.equal(
+    'compressionOverflow' in cleared.values,
+    false,
+    'clearing the cap leaves the overflow the agent already had',
+  );
+
+  const overflowOnly = parseSettingsPatch({ compressionOverflow: 2_048 }, true);
+  assert.deepEqual(overflowOnly.values, { compressionOverflow: 2_048 });
+
+  const refused = parseSettingsPatch(
+    { maxCompletionTokens: 4_096, compressionOverflow: 999_999 },
+    true,
+  );
+  assert.equal(refused.values.compressionOverflow, undefined, 'a refused overflow is not replaced');
+  assert.equal(refused.problems.length, 1, 'and the caller is told about its own value');
+});
+
+test('an overflow nobody named runs on the answer cap, and a named one is its own', async () => {
+  const net = new FakeNet().withHistory();
+  const agent = await startAgent({ net, tenantId: 'overflow' });
+  try {
+    const before = await settingsOf(agent);
+    assert.equal(before.settings.maxCompletionTokens, 0, 'no cap of our own to start with');
+    assert.equal(before.settings.compressionOverflow, COMPRESSION_OVERFLOW, 'so the package 32K');
+
+    const capped = await settingsOf(agent, { action: 'update', maxCompletionTokens: 8_192 });
+    assert.equal(
+      capped.settings.compressionOverflow,
+      8_192,
+      'the cap is the overflow nobody named',
+    );
+
+    const named = await settingsOf(agent, { action: 'update', compressionOverflow: 1_024 });
+    assert.equal(named.settings.compressionOverflow, 1_024, 'a named overflow is its own');
+
+    const uncapped = await settingsOf(agent, {
+      action: 'update',
+      compressionOverflow: 0,
+      maxCompletionTokens: 0,
+    });
+    assert.equal(uncapped.settings.compressionOverflow, 0, '0 is a value a save may name');
+  } finally {
+    await agent.stop();
   }
 });
 
@@ -620,11 +685,13 @@ test('a saved compression pair is what a model that was already built compresses
     assert.ok(model !== null, 'the first turn built the model');
     assert.equal(model.compressionThreshold, COMPRESSION_THRESHOLD, 'built on the package default');
     assert.equal(model.compressionTokens, COMPRESSION_TOKENS);
+    assert.equal(model.compressionOverflow, COMPRESSION_OVERFLOW);
 
     await settingsOf(agent, {
       action: 'update',
       compressionThreshold: 2_048,
       compressionTokens: 512,
+      compressionOverflow: 256,
     });
     assert.equal(
       agent.runtime.model?.compressionThreshold,
@@ -632,7 +699,24 @@ test('a saved compression pair is what a model that was already built compresses
       'the model already in the runtime takes the new threshold',
     );
     assert.equal(agent.runtime.model?.compressionTokens, 512);
+    assert.equal(agent.runtime.model?.compressionOverflow, 256);
   } finally {
     await agent.stop();
+  }
+});
+
+test('the settings panel draws every setting the node takes, as the sort of value the node holds', () => {
+  const drawn = SETTING_FIELDS.map((field) => field.name);
+  assert.deepEqual(
+    [...drawn].sort(),
+    [...SETTINGS_NAMES].sort(),
+    'the panel and SETTINGS_NAMES name the same fields',
+  );
+  assert.equal(new Set(drawn).size, drawn.length, 'no field is drawn twice');
+  for (const field of SETTING_FIELDS) {
+    const value = DEFAULT_SETTINGS[field.name as keyof typeof DEFAULT_SETTINGS];
+    const kind =
+      typeof value === 'boolean' ? 'switch' : typeof value === 'string' ? 'text' : 'number';
+    assert.equal(field.kind, kind, `${field.name} is drawn as the sort of value it holds`);
   }
 });

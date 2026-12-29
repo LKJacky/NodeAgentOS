@@ -34,6 +34,7 @@ test('a cut is written onto the next line, and takes no index of its own', async
   const model = new CachedModel(new RecordingProvider(), {
     compressionThreshold: 1_000,
     compressionTokens: 100,
+    compressionOverflow: 100,
   });
   await model.pushMessages(lines(8));
   model.cachedNumTokens = 1_500;

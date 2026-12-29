@@ -1,6 +1,45 @@
 import { subscribeSystem } from '@node-agent/sdk/browser';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { Glyph } from './glyph.tsx';
+
+declare global {
+  interface Window {
+    NodeAgentPanelHost: {
+      mount(frame: HTMLIFrameElement, src: string): (() => void) | undefined;
+    };
+  }
+}
+
+function PanelFrame({
+  src,
+  frameRef,
+  ...props
+}: React.ComponentPropsWithoutRef<'iframe'> & {
+  frameRef: React.RefObject<HTMLIFrameElement | null>;
+}) {
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (frame && src) return window.NodeAgentPanelHost.mount(frame, src);
+  }, [frameRef, src]);
+  // src is attached by the trusted host after setting the one-use frame nonce.
+  // Passing it here as well would briefly load the unwrapped panel document.
+  return (
+    <iframe
+      {...props}
+      key={src}
+      ref={frameRef}
+      sandbox="allow-scripts allow-forms allow-downloads"
+    />
+  );
+}
 
 /** The shell knows exactly ONE node name, and this is it: the resident node. */
 const RESIDENT = 'agent';
@@ -325,7 +364,6 @@ export function App() {
   const tabRefs = useRef(new Map<string, HTMLDivElement | null>());
   const pinnedTabRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
-  const presenceRef = useRef(new Map<string, string>());
 
   const panelByNode = useMemo(
     () => new Map(state.panels.map((panel) => [panel.node, panel])),
@@ -371,33 +409,17 @@ export function App() {
     };
   }, []);
 
-  const tellPanels = useCallback(() => {
-    for (const frame of [pinnedViewRef.current, viewRef.current]) {
-      try {
-        frame?.contentWindow?.postMessage({ topic: 'nodes' }, location.origin);
-      } catch {
-        // A frame that has not loaded yet has nothing to tell; its own load catches up.
-      }
-    }
-  }, []);
-
   const needsSetup = useCallback((rows: Panel[]): Promise<boolean> => {
     if (setupDecision.current !== null) return setupDecision.current;
     setupDecision.current = (async () => {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 2000);
       try {
-        const response = await fetch('/call', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ tool: 'introduce.status', args: {} }),
-          signal: controller.signal,
-        });
+        const response = await fetch('/webui/onboarding', { signal: controller.signal });
         if (!response.ok) throw new Error(`status HTTP ${response.status}`);
-        const reply = await response.json();
-        if (!reply.ok || typeof reply.value?.initialized !== 'boolean')
-          throw new Error(reply.error || 'invalid introduce.status reply');
-        if (reply.value.initialized) return false;
+        const { initialized } = await response.json();
+        if (typeof initialized !== 'boolean') throw new Error('invalid onboarding status');
+        if (initialized) return false;
         if (!rows.some((row) => row.node === 'introduce'))
           throw new Error('introduce panel is unavailable');
         dispatch({ type: 'onboarding', value: true });
@@ -445,45 +467,35 @@ export function App() {
   useEffect(() => {
     const refresh = () => {
       void load();
-      tellPanels();
     };
     return subscribeSystem('nodes', refresh, { onOpen: refresh });
-  }, [load, tellPanels]);
-
-  const callCap = useCallback(async (tool: string) => {
-    try {
-      const res = await fetch('/call', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ tool, args: {} }),
-      });
-      return await res.json();
-    } catch {
-      return { ok: false };
-    }
-  }, []);
-
-  const pollPresence = useCallback(async () => {
-    for (const [node, cap] of presenceRef.current) {
-      const reply = await callCap(`${node}.${cap}`);
-      const online = !!(reply?.ok && reply.value && reply.value.online === true);
-      setPresence((previous) =>
-        previous[node] === online ? previous : { ...previous, [node]: online },
-      );
-    }
-  }, [callCap]);
+  }, [load]);
 
   useEffect(() => {
-    const map = new Map<string, string>();
-    for (const panel of state.panels) if (panel.presence) map.set(panel.node, panel.presence);
-    presenceRef.current = map;
-    void pollPresence();
-  }, [state.panels, pollPresence]);
-
-  useEffect(() => {
-    const timer = setInterval(() => void pollPresence(), 5000);
-    return () => clearInterval(timer);
-  }, [pollPresence]);
+    if (!state.panels.some((panel) => panel.presence)) return;
+    const controller = new AbortController();
+    let pending = false;
+    const update = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const response = await fetch('/webui/presence', { signal: controller.signal });
+        if (!response.ok) throw new Error('presence unavailable');
+        const next = await response.json();
+        if (!controller.signal.aborted) setPresence(next);
+      } catch {
+        if (!controller.signal.aborted) setPresence({});
+      } finally {
+        pending = false;
+      }
+    };
+    void update();
+    const timer = setInterval(update, 5000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [state.panels]);
 
   useEffect(() => {
     for (const id of ['tabs', 'split', 'install', 'offline']) {
@@ -503,7 +515,7 @@ export function App() {
     const onMessage = (event: MessageEvent) => {
       if (
         !state.onboarding ||
-        event.origin !== location.origin ||
+        event.origin !== 'null' ||
         event.source !== onboardingFrameRef.current?.contentWindow ||
         (event.data as { kind?: string } | null)?.kind !== 'node-agent:setup-complete'
       )
@@ -746,9 +758,9 @@ export function App() {
       </div>
       <div className="split" id="split" data-view={state.viewSide} ref={splitRef}>
         <aside id="pinned" ref={pinnedRef} className={resident ? undefined : 'off'}>
-          <iframe
+          <PanelFrame
             id="pinned-view"
-            ref={pinnedViewRef}
+            frameRef={pinnedViewRef}
             title={translate('chrome.pinnedView', 'Node page')}
             src={
               state.pinnedCurrent !== ''
@@ -800,9 +812,9 @@ export function App() {
               )}
             </p>
           </div>
-          <iframe
+          <PanelFrame
             id="view"
-            ref={viewRef}
+            frameRef={viewRef}
             title={translate('chrome.view', 'Node page')}
             hidden={state.current === LAUNCHER}
             src={state.viewSrc}
@@ -817,9 +829,9 @@ export function App() {
         aria-label={translate('chrome.onboarding', 'Set up NodeAgent')}
         hidden={!state.onboarding}
       >
-        <iframe
+        <PanelFrame
           id="onboarding-frame"
-          ref={onboardingFrameRef}
+          frameRef={onboardingFrameRef}
           title={translate('chrome.onboarding', 'Set up NodeAgent')}
           tabIndex={0}
           src={state.onboarding ? '/panel/introduce?onboarding=1' : undefined}

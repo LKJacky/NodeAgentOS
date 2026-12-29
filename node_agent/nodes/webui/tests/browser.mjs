@@ -71,9 +71,24 @@ export async function startChrome(path) {
 export async function openPage(wsUrl) {
   const socket = new WebSocket(wsUrl);
   const pending = new Map();
+  const contexts = new Map();
+  const sessions = new Map();
   let id = 0;
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
+    if (message.method === 'Target.attachedToTarget' && message.params.targetInfo.type === 'iframe') {
+      const {sessionId, targetInfo} = message.params;
+      sessions.set(targetInfo.targetId, sessionId);
+      void send('Runtime.enable', {}, sessionId);
+    }
+    if (message.method === 'Runtime.executionContextCreated') {
+      const context = message.params.context;
+      if (context.auxData?.isDefault) contexts.set(context.auxData.frameId, context.id);
+    }
+    if (message.method === 'Runtime.executionContextsCleared') {
+      if (!message.sessionId) contexts.clear();
+      else for (const [key, session] of sessions) if (session === message.sessionId) contexts.delete(key);
+    }
     const settle = pending.get(message.id);
     if (!settle) return;
     pending.delete(message.id);
@@ -84,16 +99,35 @@ export async function openPage(wsUrl) {
     socket.addEventListener('error', reject, { once: true });
   });
 
-  const send = (method, params = {}) =>
+  const send = (method, params = {}, sessionId) =>
     new Promise((resolve) => {
       const request = ++id;
       pending.set(request, resolve);
-      socket.send(JSON.stringify({ id: request, method, params }));
+      socket.send(JSON.stringify({ id: request, method, params, sessionId }));
     });
 
   await send('Page.enable');
   await send('Runtime.enable');
-  return { send, close: () => socket.close() };
+  await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true, filter: [{type: 'iframe'}] });
+  // Evaluate with browser-test privileges, without relying on same-origin access from the shell.
+  async function inFrame(name, expression) {
+    let frameId, contextId;
+    try {
+      const root = (await send('DOM.getDocument', { depth: 0 })).result?.root;
+      if (!root) return undefined;
+      const found = (await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#' + name })).result;
+      if (!found?.nodeId) return undefined;
+      ({ frameId } = (await send('DOM.describeNode', { nodeId: found.nodeId })).result.node);
+      contextId = contexts.get(frameId);
+    } catch {
+      return undefined;
+    }
+    if (!contextId) return undefined;
+    const reply = await send('Runtime.evaluate', { contextId, expression, returnByValue: true, awaitPromise: true }, sessions.get(frameId));
+    if (reply.result?.exceptionDetails) throw Error(JSON.stringify(reply.result.exceptionDetails));
+    return reply.result?.result.value;
+  }
+  return { send, inFrame, close: () => socket.close() };
 }
 
 /** Static broker scripts and subscription acknowledgement for the DOM-only stub servers. */

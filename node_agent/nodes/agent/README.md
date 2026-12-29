@@ -127,13 +127,14 @@ starts; `(?i)`, `(?m)` and `(?s)` do work. The worker the match runs in is still
 { "action": "update", "reset": true }
 ```
 
-Nine fields, each read by code that was already here — no setting is a knob with nothing behind it:
+Eleven fields, each read by code that was already here — no setting is a knob with nothing behind it:
 
 | setting                 | what it changes                                                                                       | in force   |
 | ----------------------- | ----------------------------------------------------------------------------------------------------- | ---------- |
 | `maxAgents`             | how many sub-agents may run at once (1–64)                                                            | next call  |
 | `maxInputLengthPerTurn` | the line length past which an answer is cached and trimmed (256–1,000,000)                            | next turn  |
 | `compressionThreshold`  | the prompt tokens above which the oldest lines are summed up and forgotten (1,024–1,000,000)          | next round |
+| `compressionOverflow`   | how far past the threshold the prompt may grow before the oldest lines are let go (0–262,144); empty is `maxCompletionTokens`, 32K when that is 0 | next round |
 | `compressionTokens`     | how many tokens one compression lets go of at once (256–262,144)                                      | next round |
 | `cacheSize`             | how many long texts the cache keeps; one more deletes the oldest (1–10,000)                           | next turn  |
 | `maxCompletionTokens`   | the cap one round may answer with; 0 is the model server's own default (0–1,000,000)                  | next round |
@@ -142,8 +143,8 @@ Nine fields, each read by code that was already here — no setting is a knob wi
 | `allowAskUser`          | whether the model is offered `ask_user` (true/false)                                                  | next round |
 | `allow_node`            | whether the model is offered `NODE_TOOLS` (true/false)                                                | next round |
 
-The defaults are what this package already did: 32 sub-agents, 8192 characters, a 128K-token
-compression threshold with a 32K-token step (`COMPRESSION_THRESHOLD` / `COMPRESSION_TOKENS` in
+The defaults are what this package runs on: 32 sub-agents, 8192 characters, a 128K-token
+compression threshold with a 96K-token step (`COMPRESSION_THRESHOLD` / `COMPRESSION_TOKENS` in
 `src/model.ts`), a cache of 500 (`DEFAULT_CACHE_SIZE` in `src/cache.ts`), no answer cap of its own (the model
 server's default answers), and both switches on.
 
@@ -152,8 +153,9 @@ server's default answers), and both switches on.
 server allows stops at this cap. `compressionNotice` replaces the paragraph a compression leaves behind: `{count}` is where the
 number of messages that go is put, and a save that does not say it is refused, because that
 count is the one fact the model cannot do without when it decides whether to keep something.
-The default is `COMPRESSION_NOTICE` in `src/model.ts` — the exact text every release before this
-setting wrote.
+The default is `COMPRESSION_NOTICE` in `src/model.ts`: it asks for the summary in the text of the
+very reply that reads the notice, before any tool call, because the cut can land before the next
+round — a summary left for after a tool call is written when the messages it describes are gone.
 
 `0` sends no cap at all, and a deployment that already set
 `NODE_AGENT_MAX_COMPLETION_TOKENS` keeps that number as the fallback a saved value is laid

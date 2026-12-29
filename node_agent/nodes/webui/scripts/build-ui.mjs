@@ -20,3 +20,14 @@ await build({
   legalComments: 'none',
   define: { 'process.env.NODE_ENV': '"production"' },
 });
+
+// The opaque frame can only import modules already fetched through its private port.
+await build({
+  entryPoints: [`${root}src/panel-frame.js`],
+  bundle: true,
+  format: 'iife',
+  platform: 'browser',
+  target: ['es2022'],
+  outfile: `${root}dist/panel-frame.js`,
+  legalComments: 'inline',
+});

@@ -35,21 +35,13 @@ async function page(mode: string) {
     ${
       node === 'introduce'
         ? `<select id="language"><option>English</option></select><script type="module">
-      import { subscribeSystem } from '/sdk/browser.js';
+      import { subscribe } from '/sdk/browser.js';
       window.onboardingMode=new URLSearchParams(location.search).get('onboarding');
-      subscribeSystem('language', () => {}, {onOpen:()=>window.feedOpened=true});
+      subscribe('status', () => {}, {onOpen:()=>window.feedOpened=true});
     </script>`
         : ''
     }</body></html>`;
-  webui.onCall = async (_tenant: string, req: any, res: any) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.from(chunk));
-    const { tool } = JSON.parse(Buffer.concat(chunks).toString());
-    if (tool !== 'introduce.status') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{"ok":true,"value":null}');
-      return;
-    }
+  const status = (req: any, res: any) => {
     state.statusCalls++;
     if (state.mode === 'timeout') return;
     if (state.mode === 'network') {
@@ -65,20 +57,18 @@ async function page(mode: string) {
     res.end(
       JSON.stringify(
         state.mode === 'error'
-          ? { ok: false, error: 'introduce.status is unavailable' }
+          ? { error: 'unavailable' }
           : {
-              ok: true,
-              value: {
-                initialized: state.mode === 'malformed' ? 'wrong type' : state.mode === 'true',
-                language: state.mode === 'true' ? 'en' : null,
-              },
+              initialized: state.mode === 'malformed' ? 'wrong type' : state.mode === 'true',
             },
       ),
     );
   };
   const server = createServer((req, res) => {
+    if (req.url === '/webui/onboarding') return status(req, res);
     if (req.url === '/' && req.headers['sec-fetch-dest'] === 'document') state.roots++;
-    if (req.url?.startsWith('/panel/')) state.panels.push(req.url);
+    if (req.url?.startsWith('/panel/'))
+      state.panels.push(req.url.replace(/[?&]__frame=1(&__visit=\d+)?/, ''));
     void webui.onRequest(req, res).catch((error: Error) => {
       res.writeHead(500);
       res.end(error.message);
@@ -92,7 +82,7 @@ async function page(mode: string) {
     chrome = browser.chrome;
     cdp = await openPage(browser.page.webSocketDebuggerUrl);
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `window.statusFetches=0;const realFetch=window.fetch;window.fetch=(url,options)=>{if(url==='/call'&&JSON.parse(options.body).tool==='introduce.status')statusFetches++;return realFetch(url,options);};window.warnings=[];const warn=console.warn;console.warn=(...args)=>{warnings.push(String(args[0]));warn(...args);};`,
+      source: `window.statusFetches=0;const realFetch=window.fetch;window.fetch=(url,options)=>{if(url==='/webui/onboarding')statusFetches++;return realFetch(url,options);};window.warnings=[];const warn=console.warn;console.warn=(...args)=>{warnings.push(String(args[0]));warn(...args);};`,
     });
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
     return {
@@ -148,7 +138,7 @@ test(
       assert.equal(await evaluate(browser.cdp, 'document.getElementById("split").inert'), false);
       await evaluate(
         browser.cdp,
-        `document.getElementById('onboarding-frame').contentWindow.eval("parent.postMessage({kind:'node-agent:setup-complete'}, parent.location.origin)")`,
+        `window.dispatchEvent(new MessageEvent('message',{origin:'null',source:document.getElementById('onboarding-frame').contentWindow,data:{kind:'node-agent:setup-complete'}}))`,
       );
       await new Promise((resolve) => setTimeout(resolve, 100));
       assert.equal(browser.state.roots, 1, 'hidden setup iframe cannot reload initialized webui');
@@ -165,22 +155,12 @@ test(
     const browser = await page('false');
     try {
       await until(
-        () =>
-          evaluate(
-            browser.cdp,
-            'document.getElementById("onboarding-frame")?.contentWindow?.feedOpened',
-          ),
-        'onboarding frame and shared language feed',
+        () => browser.cdp.inFrame('onboarding-frame', '!!window.feedOpened'),
+        'onboarding frame and own status feed',
       );
       assert.equal(browser.state.statusCalls, 1);
       assert.deepEqual(browser.state.panels, ['/panel/introduce?onboarding=1']);
-      assert.equal(
-        await evaluate(
-          browser.cdp,
-          'document.getElementById("onboarding-frame").contentWindow.onboardingMode',
-        ),
-        '1',
-      );
+      assert.equal(await browser.cdp.inFrame('onboarding-frame', 'window.onboardingMode'), '1');
       assert.equal(
         await evaluate(browser.cdp, 'document.getElementById("onboarding").hidden'),
         false,
@@ -212,16 +192,16 @@ test(
       await evaluate(
         browser.cdp,
         `window.postMessage({kind:'node-agent:setup-complete'},location.origin);
-      document.getElementById('view').contentWindow.eval("parent.postMessage({kind:'node-agent:setup-complete'},parent.location.origin)");
+      window.dispatchEvent(new MessageEvent('message',{origin:'null',source:document.getElementById('view').contentWindow,data:{kind:'node-agent:setup-complete'}}));
       window.dispatchEvent(new MessageEvent('message',{origin:'https://evil.invalid',source:document.getElementById('onboarding-frame').contentWindow,data:{kind:'node-agent:setup-complete'}}));
-      document.getElementById('onboarding-frame').contentWindow.eval("parent.postMessage({kind:'not-setup-complete'},parent.location.origin)");`,
+      window.dispatchEvent(new MessageEvent('message',{origin:'null',source:document.getElementById('onboarding-frame').contentWindow,data:{kind:'not-setup-complete'}}));`,
       );
       await new Promise((resolve) => setTimeout(resolve, 150));
       assert.equal(browser.state.roots, 1);
       browser.state.mode = 'true';
-      await evaluate(
-        browser.cdp,
-        `document.getElementById('onboarding-frame').contentWindow.eval("parent.postMessage({kind:'node-agent:setup-complete'},parent.location.origin)")`,
+      await browser.cdp.inFrame(
+        'onboarding-frame',
+        `parent.postMessage({kind:'node-agent:setup-complete'}, location.origin)`,
       );
       await until(() => browser.state.roots === 2, 'valid completion reloads shell');
       await until(() => evaluate(browser.cdp, normal), 'normal shell after completion');

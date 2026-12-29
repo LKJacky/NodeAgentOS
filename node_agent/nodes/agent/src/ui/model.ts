@@ -223,3 +223,109 @@ export function railOrder(rows: readonly AgentRow[]): AgentRow[] {
   const rest = rows.filter((row) => !(row.parent === null || row.parent === ''));
   return [...main, ...rest];
 }
+
+/** How many quick taps on an agent tab open the settings panel. Settings are owner-level controls,
+ *  so the page has no button for them: the way in is this gesture. */
+export const SETTINGS_TAPS = 10;
+/** How long a gesture may take, from its first tap to the one that opens the panel: it is the one
+ *  clock the count runs on, so a tap that lands after it starts a gesture of its own, and taps
+ *  minutes apart cannot add up to a panel nobody asked for. */
+export const SETTINGS_GESTURE_MS = 3_000;
+
+/** What one gesture has counted so far: its taps and when its first one landed (0 for none yet). */
+export type Taps = { readonly count: number; readonly since: number };
+
+/** One tap at `now`: the taps it makes in a row, and whether that tap is the one that opens the
+ *  settings. A tap more than `SETTINGS_GESTURE_MS` after the first of the gesture starts a count
+ *  of its own; the tap that opens the panel leaves nothing behind, so the next gesture starts
+ *  from one again. */
+export function tap(taps: Taps, now: number): { taps: Taps; open: boolean } {
+  const live = taps.count > 0 && now - taps.since <= SETTINGS_GESTURE_MS;
+  const count = live ? taps.count + 1 : 1;
+  if (count >= SETTINGS_TAPS) return { taps: { count: 0, since: 0 }, open: true };
+  return { taps: { count, since: live ? taps.since : now }, open: false };
+}
+
+/** The groups the settings panel draws its rows under, in the order they appear. */
+export const SETTING_SECTIONS = ['limits', 'compression', 'cache', 'notices', 'tools'] as const;
+export type SettingSection = (typeof SETTING_SECTIONS)[number];
+
+/** One row of the settings panel: what the node calls the field, how it is drawn (a number with its
+ *  range, a text for a notice, a switch), and the group it sits under. */
+export type SettingField = {
+  readonly name: string;
+  readonly kind: 'number' | 'switch' | 'text';
+  readonly section: SettingSection;
+  readonly min?: number;
+  readonly max?: number;
+  readonly step?: number;
+};
+
+/** Every setting the node takes, in the order the panel draws them; the ranges are the ones
+ *  `src/settings.ts` validates. `tests/ui-model.test.ts` holds this table to `SETTINGS_NAMES`, so a
+ *  setting the node accepts is never one the panel leaves out. */
+export const SETTING_FIELDS: readonly SettingField[] = [
+  { name: 'maxAgents', kind: 'number', section: 'limits', min: 1, max: 64, step: 1 },
+  {
+    name: 'maxInputLengthPerTurn',
+    kind: 'number',
+    section: 'limits',
+    min: 256,
+    max: 1_000_000,
+    step: 1,
+  },
+  { name: 'max_steps', kind: 'number', section: 'limits', min: 0, max: 10_000, step: 1 },
+  {
+    name: 'maxCompletionTokens',
+    kind: 'number',
+    section: 'limits',
+    min: 0,
+    max: 1_000_000,
+    step: 1,
+  },
+  {
+    name: 'compressionThreshold',
+    kind: 'number',
+    section: 'compression',
+    min: 0,
+    max: 1_000_000,
+    step: 1,
+  },
+  {
+    name: 'compressionOverflow',
+    kind: 'number',
+    section: 'compression',
+    min: 0,
+    max: 262_144,
+    step: 1,
+  },
+  {
+    name: 'compressionTokens',
+    kind: 'number',
+    section: 'compression',
+    min: 256,
+    max: 262_144,
+    step: 1,
+  },
+  { name: 'cacheSize', kind: 'number', section: 'cache', min: 1, max: 10_000, step: 1 },
+  {
+    name: 'cachePageSize',
+    kind: 'number',
+    section: 'cache',
+    min: 256,
+    max: 1_000_000,
+    step: 1,
+  },
+  { name: 'compressionNotice', kind: 'text', section: 'notices' },
+  { name: 'continueNotice', kind: 'text', section: 'notices' },
+  { name: 'allowSpawn', kind: 'switch', section: 'tools' },
+  { name: 'allowAskUser', kind: 'switch', section: 'tools' },
+  { name: 'allowSearchCache', kind: 'switch', section: 'tools' },
+  { name: 'radicalForget', kind: 'switch', section: 'tools' },
+  { name: 'addMetaInfo', kind: 'switch', section: 'tools' },
+  { name: 'allow_node', kind: 'switch', section: 'tools' },
+];
+
+/** The fields a sub-agent's page does not draw: the sub-agent cap and the two switches it cannot
+ *  have (a sub-agent never starts one of its own, and there is nobody there to ask). */
+export const SUBAGENT_HIDDEN: readonly string[] = ['maxAgents', 'allowSpawn', 'allowAskUser'];

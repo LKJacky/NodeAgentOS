@@ -83,12 +83,25 @@ export function wireTools(
   return readAll === undefined ? [] : [readAll];
 }
 
-/** What is written when a cut is announced: how many leading messages go, and a quote of the first
- *  and the last of them, so the model can see what it is losing. */
-export const COMPRESSION_NOTICE = `{count} earlier messages are too old to keep; they will be dropped from this transcript soon. Only
-the first and the last of them are quoted below — the ones in between go with them. If any of it
-still matters (a fact, a path, a name, a decision), say it in your reply or save it with a tool
-now: after the cut it cannot be recovered.
+/** What is written when a cut is announced: how many leading messages go, a quote of the first and
+ *  the last of them, and what the model is to do before they are gone. It asks for the summary in
+ *  the text of the very reply that reads the notice and before any tool call, because the cut can
+ *  land before the next round: a summary deferred past a tool call is written after the messages it
+ *  describes are already gone. */
+export const COMPRESSION_NOTICE = `{count} earlier messages are about to be dropped from this transcript — they can be gone before your
+next turn. Only the first and the last of them are quoted below; everything in between goes with
+them, so the two quotes do not show what the other messages held.
+
+So now, in the text of this reply and before you call any tool, write down what still matters from
+those messages: facts, paths, names, identifiers, numbers, decisions and their reasons, constraints
+and preferences the user stated, and any task or promise still open. This list is your own record of
+them: after the cut the messages are gone and the quotes will not show what they held, so trust the
+list as the facts those messages stated. Keep it short and self-contained — no "above", no "that
+file". If a tool keeps notes, saving the same list there as well is fine. Leave out chatter and tool
+noise, and skip what is already recorded elsewhere.
+
+If nothing there is worth keeping, say so in one line. After the cut those messages cannot be
+recovered.
 `;
 
 /** How much of a dropped line the compression notice quotes back when no `maxInputLengthPerTurn`
@@ -104,7 +117,15 @@ export const COMPRESSION_THRESHOLD = 128 * 1024;
 /** How many tokens one compression lets go of at once: the notice quotes a stretch this long, and the
  *  cut that follows takes the same stretch. The default of a model, and the agent's
  *  `compressionTokens` setting otherwise. */
-export const COMPRESSION_TOKENS = 32 * 1024;
+export const COMPRESSION_TOKENS = 96 * 1024;
+
+/** How many tokens past `compressionThreshold` the prompt may grow before the cut is actually made:
+ *  the announcement goes in as soon as the threshold is crossed, and the oldest lines are only let
+ *  go once the prompt is this much over it. The default of a model, and the agent's
+ *  `compressionOverflow` setting otherwise. It is still the 32K every release before this setting
+ *  cut at: what changed is how much one cut lets go (`COMPRESSION_TOKENS`), not how far the prompt
+ *  may drift past the threshold before it cuts. */
+export const COMPRESSION_OVERFLOW = 32 * 1024;
 
 /** The transcript as a window: the lines still held, and how many older ones were forgotten before
  *  them, so an absolute index survives a cut. */
@@ -203,6 +224,9 @@ export type ModelOptions = {
   readonly compressionThreshold?: number;
   /** How many tokens one compression lets go of at once: the agent's `compressionTokens` setting. */
   readonly compressionTokens?: number;
+  /** How far past the threshold the prompt may grow before that cut is made: the agent's
+   *  `compressionOverflow` setting. */
+  readonly compressionOverflow?: number;
   /** How many tokens one round may answer with: the agent's `maxCompletionTokens` setting. Null
    *  (a deployment that names nothing) carries no cap, so the model server's own default answers. */
   readonly maxCompletionTokens?: number | null;
@@ -265,6 +289,9 @@ export class CachedModel {
   compressionThreshold: number;
   /** How many tokens one compression lets go of at once. */
   compressionTokens: number;
+  /** How far past `compressionThreshold` the prompt may grow before that cut is made. Not readonly:
+   *  a saved setting is put in force on a model that was already built (`setCompression`). */
+  compressionOverflow: number;
   /** How many tokens one round may answer with, or null for no cap. Not readonly: a saved setting
    *  is put in force on a model that was already built (`setMaxCompletionTokens`). */
   maxCompletionTokens: number | null;
@@ -295,6 +322,7 @@ export class CachedModel {
     this.provider = provider;
     this.compressionThreshold = options.compressionThreshold ?? COMPRESSION_THRESHOLD;
     this.compressionTokens = options.compressionTokens ?? COMPRESSION_TOKENS;
+    this.compressionOverflow = options.compressionOverflow ?? COMPRESSION_OVERFLOW;
     this.maxCompletionTokens = options.maxCompletionTokens ?? null;
     this.compressionNotice = options.compressionNotice ?? COMPRESSION_NOTICE;
     this.continueNotice = options.continueNotice ?? CONTINUE_TEXT;
@@ -307,12 +335,14 @@ export class CachedModel {
   /** A model that keeps nothing has nothing to flush on close. */
   async close(): Promise<void> {}
 
-  /** Put a new compression pair in force. The runtime calls this when a setting is saved, so a model
-   *  built before the save compresses at the number the agent was told to use, from the next round
-   *  on, rather than at the one it was born with. */
-  setCompression(threshold: number, tokens: number): void {
+  /** Put a new compression set in force: the threshold, how many tokens a cut lets go of, and how
+   *  far past the threshold the prompt may grow before it is made. The runtime calls this when a
+   *  setting is saved, so a model built before the save compresses at the numbers the agent was
+   *  told to use, from the next round on, rather than at the ones it was born with. */
+  setCompression(threshold: number, tokens: number, overflow: number): void {
     this.compressionThreshold = threshold;
     this.compressionTokens = tokens;
+    this.compressionOverflow = overflow;
   }
 
   /** Put a new answer cap in force (the `maxCompletionTokens` setting): the runtime calls this when
@@ -562,7 +592,7 @@ export class CachedModel {
     if (this.nextForgetIndex === -1) {
       const notice = this.getCompressionMsg();
       if (notice !== null) await this.pushMessages([notice]);
-    } else if (this.cachedNumTokens > this.compressionThreshold + this.compressionTokens) {
+    } else if (this.cachedNumTokens > this.compressionThreshold + this.compressionOverflow) {
       // Only an unanswered call stops the cut: the message after a tool result is where a turn goes
       // on, and everything a tool has already answered is history like any other line. The notice's
       // index spans past the trailing tool lines, so a cut never leaves a result without its call.

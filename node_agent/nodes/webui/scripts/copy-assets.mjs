@@ -9,7 +9,18 @@ import { copyI18n } from '../../../scripts/copy-i18n.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 mkdirSync(`${root}dist`, { recursive: true });
-for (const asset of ['webui.html', 'divkit.html', 'icon.svg', 'manifest.webmanifest', 'sw.js', 'events-client.js', 'events-broker.js', 'events-shared-worker.js']) {
+const assets = [
+  'webui.html',
+  'divkit.html',
+  'icon.svg',
+  'manifest.webmanifest',
+  'sw.js',
+  'events-client.js',
+  'events-broker.js',
+  'events-shared-worker.js',
+  'panel-host.js',
+];
+for (const asset of assets) {
   copyFileSync(`${root}src/${asset}`, `${root}dist/${asset}`);
 }
 

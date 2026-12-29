@@ -263,6 +263,11 @@ export function watchLanguage(options = {}) {
     announce(value);
   };
 
+  if (globalThis.NodeAgentPanel) {
+    const changed = event => update({ resolved: event.detail });
+    window.addEventListener('node-agent:locale', changed);
+    return () => window.removeEventListener('node-agent:locale', changed);
+  }
   const url = options.url ?? LANGUAGE_URL;
   if (options.source === undefined && url === LANGUAGE_URL && globalThis.NodeAgentEvents) {
     return subscribeSystem('language', update);
