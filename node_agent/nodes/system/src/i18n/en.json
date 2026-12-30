@@ -50,6 +50,7 @@
       "add_timer": "Add timer",
       "cancel_timer": "Cancel timer",
       "ui": "Settings page",
+      "asset": "Page files",
       "locale": "Locale",
       "setup_language": "Apply onboarding language",
       "ensure_language": "Ensure language",
@@ -99,6 +100,10 @@
       },
       "clear_own_permission": {
         "cap": "Capability"
+      },
+      "asset": {
+        "path": "file",
+        "query": "query"
       }
     }
   }

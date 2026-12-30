@@ -1,16 +1,20 @@
 // The settings page is bilingual only if every word on it has a key and both files answer that key.
 //
-// The page is one file drawn per request: the node writes the words of the language in force into the
-// `data-text-key` markers before it leaves (`paintPage`), and the browser half redraws the same markers
-// on a language change. A word written straight into the markup, or a key only one language answers,
-// survives both — as the other language's text, at the wrong moment or forever. So this suite reads
-// the markup and the two files the way the node does, and refuses either gap.
+// The page is a React app behind a small shell document: the shell marks the title and carries the
+// resource the app reads its sentences from, and the app asks for every other word through `t(...)`.
+// A word written straight into the markup, or a key only one language answers, survives both — as the
+// other language's text, at the wrong moment or forever. So this suite reads the shell, the app's
+// sources and the two files the way the node does, and refuses either gap.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const SRC = new URL('../src/', import.meta.url);
 const PAGE = readFileSync(new URL('ui.html', SRC), 'utf8');
+/** The app, as the translator scans it: every file that can say a sentence. */
+const APP = ['App.tsx', 'Settings.tsx', 'Timers.tsx', 'Permissions.tsx']
+  .map((file) => readFileSync(new URL(`ui/${file}`, SRC), 'utf8'))
+  .join('\n');
 const LOCALES = ['en', 'zh-CN'] as const;
 type Locale = (typeof LOCALES)[number];
 
@@ -40,28 +44,24 @@ const RESOURCES: Record<Locale, Record<string, string>> = {
   'zh-CN': resource('zh-CN'),
 };
 
-/** Every key the page names, wherever it names one: markup, attributes, or the script's own lookups. */
-function pageKeys(html: string): string[] {
+/** Every key the page names: the shell's markers, or the app's own `t(...)` lookups. */
+function pageKeys(): string[] {
   const keys = new Set<string>();
-  const patterns = [
-    /data-text-(?:placeholder-|label-)?key="([^"]+)"/g,
-    /\bt\(\s*'([^']+)'/g,
-    /\bmark\(\s*[\w$.]+\s*,\s*'([^']+)'/g,
-    /\bchoice\(\s*'([^']+)'/g,
-  ];
-  for (const pattern of patterns)
-    for (const match of html.matchAll(pattern)) if (match[1] !== undefined) keys.add(match[1]);
+  for (const match of PAGE.matchAll(/data-text-(?:placeholder-|label-)?key="([^"]+)"/g))
+    if (match[1] !== undefined) keys.add(match[1]);
+  for (const match of APP.matchAll(/\bt\(\s*'([^']+)'/g))
+    if (match[1] !== undefined) keys.add(match[1]);
   return [...keys].sort();
 }
 
-const KEYS = pageKeys(PAGE);
+const KEYS = pageKeys();
 
 /** The `{name}` placeholders of a sentence, so a translation cannot lose one. */
 function placeholders(sentence: string): string[] {
   return [...sentence.matchAll(/\{([^}]+)\}/g)].map((match) => match[1] ?? '').sort();
 }
 
-/** Each marked element of the page and what it holds: markup is what the server-side pass skips. */
+/** Each marked element of the shell and what it holds: markup the server-side pass would skip. */
 function markedElements(html: string): { key: string; inner: string }[] {
   const found: { key: string; inner: string }[] = [];
   for (const element of html.matchAll(
@@ -94,24 +94,30 @@ test('the page names keys, and both languages answer every one of them', () => {
   assert.deepEqual(gaps, [], `translation gaps: ${gaps.sort().join(' | ')}`);
 });
 
-test('every word of the files is a word the page says', () => {
-  const unused = Object.keys(RESOURCES.en).filter(
-    (key) => !KEYS.includes(key) && !key.startsWith('label.'),
-  );
+// A sentence left in one language after the page stopped showing it is a word nobody reads: the two
+// files would still agree, and a translator would keep translating it.
+test('every word in the files is a word the page says', () => {
+  const unused: string[] = [];
+  for (const key of Object.keys(RESOURCES.en)) {
+    if (key.startsWith('label.')) continue;
+    if (!KEYS.includes(key)) unused.push(key);
+  }
   assert.deepEqual(unused, [], `keys no page word uses: ${unused.join(', ')}`);
 });
 
 // A marked element is painted by the node *and* by the browser half, and both write text into the
 // element itself. A child element inside the marker makes the server-side pass skip it (the SDK fills
 // an element only while its content is plain text), so the first paint keeps the language the file was
-// authored in. `permissions.hint` differed between the two languages, which is how that showed: an
-// English page kept saying 按目标节点分组 until the script ran.
-test('every marked element carries plain text, so the node can paint it before sending', () => {
+// authored in.
+test('every marked element of the shell carries plain text, so the node can paint it', () => {
   const nested = markedElements(PAGE)
     .filter((element) => element.inner.includes('<'))
     .map((element) => element.key);
   assert.deepEqual(nested, [], `marked elements holding markup: ${nested.join(', ')}`);
-  assert.ok(markedElements(PAGE).length >= 12, 'the page is marked up, not painted by hand');
+  assert.ok(
+    markedElements(PAGE).some((element) => element.key === 'title'),
+    'the title is marked once and painted by the node',
+  );
 });
 
 test('the page keeps one resource slot, and no word is written outside a key', () => {
@@ -132,18 +138,10 @@ test('the page keeps one resource slot, and no word is written outside a key', (
     .trim();
   assert.equal(unmarked, '', `text outside any key: ${JSON.stringify(unmarked.slice(0, 120))}`);
 
-  // The attribute markers the SDK paints, for the attributes a page may carry them on.
-  for (const [attribute, marker] of [
-    ['placeholder', 'data-text-placeholder-key'],
-    ['aria-label', 'data-text-label-key'],
-  ] as const)
-    for (const tag of PAGE.matchAll(/<[a-zA-Z][\w-]*\b[^>]*>/g))
-      if (new RegExp(`\\b${attribute}="`).test(tag[0]))
-        assert.match(
-          tag[0],
-          new RegExp(`\\b${marker}="`),
-          `${attribute} without ${marker}: ${tag[0]}`,
-        );
+  // The app says its words through `t(...)`, so a Chinese sentence in its own source would be a word
+  // neither file carries — and the one thing a translator would never see.
+  const stray = /[\u4e00-\u9fff]/.exec(APP);
+  assert.equal(stray, null, `a word written into the app: ${JSON.stringify(stray?.[0] ?? '')}`);
 });
 
 // The two files are what the manifest's display names are read from as well, so a label that names a

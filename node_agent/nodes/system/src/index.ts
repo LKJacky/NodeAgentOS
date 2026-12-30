@@ -240,65 +240,59 @@ export class SystemNode extends Node {
         return await this.scheduler.clearPermission(args.target, args.cap);
       },
       ui: async () => await this.page(),
+      // The page's own bundle. The shell serves a panel's assets through this capability, so the
+      // React build has to be one of them: the names are the ones the build writes and nothing else
+      // is readable through here.
+      asset: (args: ToolArgs) => {
+        const path = typeof args.path === 'string' ? args.path : '';
+        const type = ASSET_TYPES[path];
+        if (type === undefined) return null;
+        return { content: readBundle(path), type, cache: 'no-cache' };
+      },
     };
   }
 
   /**
-   * The settings page, in the language the user reads.
+   * The page's shell document, in the language the user reads.
    *
-   * One file, three things per request: `paintPage` writes the words of the language in force into the
-   * `data-text-key` markers (so the first paint is already right), embeds the resource as one JSON
-   * script tag, and sets `<html lang>` — a panel opens in a frame, so the browser half is not handed
-   * the shell's own language and reads it from that tag. The markers stay, so a later change on the
-   * `language` event is redrawn without a reload. The sentences the page builds at run time are the
-   * same keys, looked up through the SDK's `t` in the script at the bottom of `src/ui.html`.
+   * `paintPage` sets `<html lang>` and embeds the resource in the one slot the shell carries — the
+   * React app reads the words back out of it, so a switch on the `language` event redraws without a
+   * reload — and the boot below carries the settings in force, so the form's first paint already holds
+   * them instead of showing the first option for a round trip (see `src/ui/Settings.tsx`).
    */
   private async page(): Promise<string> {
     // This node keeps the language itself, so it does not wait to be told one; `paintPage` writes the
     // words in before the page leaves, so the first paint is already right (see `src/ui.html`).
     const { resolved } = await this.scheduler.locale();
     const { timezone } = await this.scheduler.profile();
-    const painted = paintPage(PAGE, RESOURCE, { language: resolved }).replace(
-      '__SYSTEM_NODE__',
-      () => JSON.stringify(NODE_ID).slice(1, -1),
-    );
-    return paintSettings(painted, resolved, timezone);
+    const boot = JSON.stringify({ language: resolved, timezone }).replace(/</g, '\\u003c');
+    return paintPage(PAGE, RESOURCE, { language: resolved })
+      .replace('__SYSTEM_NODE__', () => NODE_ID)
+      .replace('__SYSTEM_BOOT_JSON__', () => boot);
   }
 }
 
-/** Put a value into HTML text or an attribute without letting it close either. */
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
+/** The files of the page's React build, and the type each is served with. Nothing else is readable
+ *  through `asset`: a path not in this table is a 404 for that asset, not a file read. */
+const ASSET_TYPES: Readonly<Record<string, string>> = {
+  'ui.js': 'text/javascript; charset=utf-8',
+  'ui.css': 'text/css; charset=utf-8',
+};
 
-/**
- * The settings form as it stands, written into the page before it leaves.
- *
- * Without this the language `<select>` showed its first option — "中文" — and the timezone box was
- * empty until the page's own `system.settings` call came back, so an English reader saw Chinese for a
- * round trip (and a Save pressed in that window would have stored zh-CN). The page still asks for the
- * settings afterwards; it now confirms what is shown instead of correcting it.
- */
-export function paintSettings(html: string, language: string, timezone: string): string {
-  const select = /(<select id="language"[^>]*>)([\s\S]*?)(<\/select>)/;
-  const painted = html.replace(select, (_whole, open: string, options: string, close: string) => {
-    const marked = options
-      .replace(/\sselected(?=[\s>])/g, '')
-      .replace(/<option value="([^"]*)"/g, (option, value: string) =>
-        value === language ? `${option} selected` : option,
-      );
-    return `${open}${marked}${close}`;
-  });
-  const zone = escapeHtml(timezone);
-  return painted.replace(
-    '<select id="timezone"></select>',
-    () =>
-      `<select id="timezone"><option value="${zone}" selected>${zone.replaceAll('_', ' ')}</option></select>`,
-  );
+/** One file of the page's build. The build writes `dist/`, and a checkout running the sources has no
+ *  copy beside them: try the package's own `dist/` first, then this module's folder. */
+function readBundle(name: string): string {
+  for (const url of [
+    new URL(`../dist/${name}`, import.meta.url),
+    new URL(`./${name}`, import.meta.url),
+  ]) {
+    try {
+      return readFileSync(url, 'utf8');
+    } catch {
+      // the next place the build could be
+    }
+  }
+  throw new Error(`the page build has no ${name}: run npm run build`);
 }
 
 export default SystemNode;

@@ -16,7 +16,7 @@
   ],
   "scripts": {
     "prepack": "node ../../../scripts/sync-licenses.mjs",
-    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.ui.json && node scripts/build-ui.mjs && node scripts/copy-assets.mjs",
     "prestart": "npm run build",
     "start": "node dist/serve.js",
     "pretest": "npm run build",
@@ -26,10 +26,15 @@
     "node": ">=23.6"
   },
   "dependencies": {
-    "@node-agent/sdk": "^0.1.1"
+    "@node-agent/sdk": "^0.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   },
   "node": {
@@ -152,6 +157,24 @@
         "description": "System settings and pending timers page",
         "callers": [],
         "allow_edit_permission": false,
+        "expose": false
+      },
+      "asset": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "a file beside the page, e.g. ui.js"
+          },
+          "query": {
+            "type": "string"
+          }
+        },
+        "description": "one file of this node's page bundle (the React app); the shell asks for it",
+        "callers": [],
         "expose": false
       },
       "cancel_timer": {

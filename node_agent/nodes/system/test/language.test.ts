@@ -5,6 +5,7 @@
 // what is being pinned is the stored shape and the decision — not the bus (system.test.ts covers the
 // capabilities end to end, and webui/test covers the first visit from the browser's side).
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import type { NodeContext, OutboundCallEnvelope, ResultEnvelope, ToolArgs } from '@node-agent/sdk';
 import { SystemNode, setSystemScheduler } from '../src/index.ts';
@@ -251,11 +252,16 @@ test('the page is drawn in the language in force, with its own words', async () 
   await withSystem(async (harness) => {
     const fresh = String(await harness.call('ui'));
     assert.match(fresh, /<html lang="en">/, 'an unchosen profile draws in the default');
-    // The node id the page calls back with was filled in, and nothing is left as a placeholder.
-    assert.match(fresh, /const INJECTED = 'system'/);
-    assert.doesNotMatch(fresh, /__SYSTEM_NODE__/);
+    // The node id the app calls back with was filled in, and nothing is left as a placeholder.
+    assert.match(fresh, /window\.__NODE_AGENT_NAME__ = "system";/);
+    assert.doesNotMatch(fresh, /__SYSTEM_NODE__|__SYSTEM_BOOT_JSON__/);
+    // The page is a shell document: the app is a bundle beside it, mounted into one element, and
+    // the title is the one word the shell itself marks.
+    assert.match(fresh, /<div id="root"><\/div>/);
+    assert.match(fresh, /<script type="module" src="\.\/ui\.js"><\/script>/);
+    assert.match(fresh, /<link rel="stylesheet" href="\.\/ui\.css" \/>/);
+    assert.match(fresh, /<title data-text-key="title">System · node_agent<\/title>/);
     // Both languages of a sentence live in the node's resource file, and the browser half is loaded.
-    assert.match(fresh, /data-text-key="settings\.save"/);
     assert.doesNotMatch(fresh, /node-agent:i18n-resource|data-text-en=/);
     const embedded = /<script type="application\/json" data-i18n-resource>(.*?)<\/script>/.exec(
       fresh,
@@ -265,50 +271,46 @@ test('the page is drawn in the language in force, with its own words', async () 
     assert.equal(resource.en['permissions.allowAll'], 'Allow everyone (*)');
     assert.equal(resource['zh-CN']['permissions.allowAll'], '全部允许（*）');
     assert.equal(resource.en.sub, 'Language, timezone, and the timers waiting right now.');
-    assert.match(fresh, /from '\/sdk\/i18n-client\.js'/);
+    assert.match(fresh, /src="\/sdk\/i18n-client\.js"/);
     // The SDK's dictionary is not involved: the words are this node's files.
     assert.doesNotMatch(fresh, /MESSAGES|data-i18n=|common\.save/);
 
     await harness.call('settings', { language: 'zh-CN' });
     const chosen = String(await harness.call('ui'));
     assert.match(chosen, /<html lang="zh-CN">/);
+    assert.match(chosen, /window\.__SYSTEM_BOOT__ = \{"language":"zh-CN"/);
   });
 });
 
-/** The settings form as the first paint shows it: which language option is selected, and the zone. */
-function formOf(html: string): { selected: string[]; timezone: string | undefined } {
-  const languageSelect = /<select id="language"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1] ?? '';
-  const selected = [...languageSelect.matchAll(/<option value="([^"]*)"[^>]*\sselected[\s>]/g)].map(
-    (match) => match[1] ?? '',
-  );
-  const timezone = /<select id="timezone"[^>]*>\s*<option value="([^"]*)"[^>]*\sselected/.exec(
-    html,
-  )?.[1];
-  return { selected, timezone };
+/** The settings the node wrote into the page: what the app's first paint is drawn from. */
+function bootOf(html: string): { language?: string; timezone?: string } {
+  const raw = /window\.__SYSTEM_BOOT__ = (\{.*?\});/.exec(html)?.[1];
+  assert.ok(raw !== undefined, 'the page carries its boot');
+  return JSON.parse(raw) as { language?: string; timezone?: string };
 }
 
 // Regression: the language <select> listed "中文" first and nothing was selected in the markup, so an
 // English page showed "中文" (and an empty timezone) until its own system.settings call came back,
 // then flipped to English — about a second over a forwarded port. The first paint must already be
-// the stored choice, after a switch as well as before it.
+// the stored choice, after a switch as well as before it: the node writes it into the page's boot,
+// and the app starts from that instead of from an empty form.
 test('the settings form is drawn already holding the stored language and timezone', async () => {
   await withSystem(async (harness) => {
-    // Nobody has chosen yet: the language in force (the default) is the one selected.
-    assert.deepEqual(formOf(String(await harness.call('ui'))).selected, ['en']);
+    // Nobody has chosen yet: the language in force (the default) is the one the form starts from.
+    assert.equal(bootOf(String(await harness.call('ui'))).language, 'en');
 
     await harness.call('settings', { language: 'en', timezone: 'America/New_York' });
-    const english = String(await harness.call('ui'));
-    assert.deepEqual(formOf(english), { selected: ['en'], timezone: 'America/New_York' });
-    // The only Chinese an English page may show is the name of the other language, unselected.
-    assert.match(
-      english,
-      /<option value="zh-CN" data-text-key="settings\.languageZh">中文<\/option>/,
-    );
+    const english = bootOf(String(await harness.call('ui')));
+    assert.deepEqual(english, { language: 'en', timezone: 'America/New_York' });
+    // The language names are the page's own words, and both are in the resource.
+    const app = readFileSync(new URL('../src/ui/Settings.tsx', import.meta.url), 'utf8');
+    assert.match(app, /t\('settings\.languageZh'\)/);
+    assert.match(app, /t\('settings\.languageEn'\)/);
 
     await harness.call('settings', { language: 'zh-CN' });
-    assert.deepEqual(formOf(String(await harness.call('ui'))).selected, ['zh-CN']);
+    assert.equal(bootOf(String(await harness.call('ui'))).language, 'zh-CN');
     await harness.call('settings', { language: 'en' });
-    assert.deepEqual(formOf(String(await harness.call('ui'))).selected, ['en']);
+    assert.equal(bootOf(String(await harness.call('ui'))).language, 'en');
   });
 });
 

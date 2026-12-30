@@ -1,0 +1,285 @@
+/* The system page: one stylesheet for the React app (built into dist/ui.css). Light and dark
+   follow the reader's system setting; nothing here is fetched from anywhere. */
+:root {
+  color-scheme: light;
+  --page: #f4f6fb;
+  --surface: #fff;
+  --soft: #f8f9fc;
+  --text: #171a23;
+  --muted: #5f6a7d;
+  --line: #e4e8f0;
+  --brand: #635bff;
+  --brand-dark: #5148e5;
+  --danger: #d92d4b;
+  --shadow: 0 1px 2px #151b2b0a, 0 8px 30px #20294a12;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0d0f15;
+    --surface: #151820;
+    --soft: #1a1e28;
+    --text: #f1f3f8;
+    --muted: #9ca5b7;
+    --line: #292e3a;
+    --brand: #8b83ff;
+    --brand-dark: #5b52e8;
+    --danger: #ff6b85;
+    --shadow: 0 12px 36px #0004;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  overflow: auto;
+  background: var(--page);
+  color: var(--text);
+  font:
+    14px/1.55 Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.app {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 18px 14px 40px;
+}
+h1 {
+  margin: 0 0 4px;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+.sub {
+  margin: 0 0 18px;
+  color: var(--muted);
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  padding: 18px;
+  margin-bottom: 16px;
+}
+.card h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+label {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 4px;
+}
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+input,
+select {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--text);
+  font: inherit;
+}
+button {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--brand);
+  color: #fff;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+button:hover {
+  background: var(--brand-dark);
+}
+button.ghost {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.state {
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.state.bad {
+  color: var(--danger);
+}
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.count {
+  color: var(--muted);
+  font-size: 13px;
+}
+.timer {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  margin-top: 10px;
+  background: var(--soft);
+}
+.timer-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+.timer-id {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.timer-at {
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 12px;
+}
+.timer-meta {
+  color: var(--muted);
+  margin-top: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+code {
+  background: #0000000a;
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+.perm-group {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-top: 12px;
+  background: var(--surface);
+}
+.perm-group-head {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.perm-group-head::-webkit-details-marker {
+  display: none;
+}
+.perm-group-head .count {
+  margin-left: auto;
+}
+.perm-group-head::after {
+  content: '▸';
+  color: var(--muted);
+  font-size: 12px;
+  align-self: center;
+}
+.perm-group[open] .perm-group-head::after {
+  content: '▾';
+}
+.perm-group:not([open]) .perm-group-head {
+  border-bottom: 0;
+}
+.perm-cap {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+}
+.perm-cap:first-of-type {
+  border-top: 0;
+}
+.perm-cap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.perm-title {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.perm-reset {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.perm-controls {
+  margin-top: 8px;
+}
+.perm-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+.perm-node {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+  font-size: 13px;
+}
+.perm-node input {
+  width: auto;
+  min-height: auto;
+  margin: 0;
+}
+.perm-empty {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 6px;
+}
+.perm-group-actions {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+}
+.empty {
+  color: var(--muted);
+  padding: 14px 0 4px;
+}
+@media (prefers-color-scheme: dark) {
+  code {
+    background: #ffffff10;
+  }
+}
+@media (max-width: 560px) {
+  .row {
+    grid-template-columns: 1fr;
+  }
+}

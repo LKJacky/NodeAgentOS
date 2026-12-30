@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -416,15 +416,19 @@ test('the page carries settings, timers and the permission editor', async () => 
     const page = await relay('webui', 'ui', {});
     assert.equal(page.ok, true);
     const html = String(page.ok ? page.value : '');
-    assert.match(html, /id="language"/);
-    assert.match(html, /id="timers"/);
-    assert.match(html, /id="permissions"/);
-    // The page is bilingual through its own resource files: the markup carries keys, and the node
-    // embeds the words it read from i18n/*.json as one JSON script tag.
-    // The words are written in before the page leaves the node: the markup an English reader gets
-    // already says "Save settings", so no Chinese default can show while the browser half loads.
-    assert.match(html, /data-text-key="settings\.save">Save settings</);
-    assert.doesNotMatch(html, /data-text-key="settings\.save">保存设置</);
+    // The shell document the node hands out: the app is a bundle beside it, not inline code, and the
+    // page has one element to mount into.
+    assert.match(html, /<div id="root"><\/div>/);
+    assert.match(html, /<script type="module" src="\.\/ui\.js"><\/script>/);
+    assert.match(html, /<link rel="stylesheet" href="\.\/ui\.css" \/>/);
+    // The node's name is filled in where the page leaves the node, and nothing is left as a
+    // placeholder; the boot the form starts from is written beside it.
+    assert.match(html, /window\.__NODE_AGENT_NAME__ = "system";/);
+    assert.doesNotMatch(html, /__SYSTEM_NODE__|__SYSTEM_BOOT_JSON__/);
+    assert.match(html, /window\.__SYSTEM_BOOT__ = \{"language":"en","timezone":"[^"]*"\};/);
+    assert.match(html, /src="\/sdk\/i18n-client\.js"/);
+    // The page is bilingual through its own resource files: the node embeds the words it read from
+    // i18n/*.json as one JSON script tag, and the app reads its sentences back out of it.
     assert.match(html, /<html lang="en">/);
     assert.doesNotMatch(html, /data-text-en=|data-text-cn=|MESSAGES|data-i18n="common\./);
     const embedded = /<script type="application\/json" data-i18n-resource>(.*?)<\/script>/.exec(
@@ -436,39 +440,42 @@ test('the page carries settings, timers and the permission editor', async () => 
     assert.equal(resource.en['settings.save'], 'Save settings');
     assert.equal(resource['zh-CN']['settings.save'], '保存设置');
     assert.equal(resource.en['timers.count.waiting'], '{count} waiting');
-    // Switching the language paints the next page in it; the markers stay, so the browser half can
-    // still redraw a change without a reload.
+    // The manifest's display names are read from the same files (`label.*`), and the table draws
+    // them: the canonical name goes in the tooltip, the label in the row.
+    assert.equal(resource['zh-CN']['label.caps.settings'], '设置');
+    // The slot the node fills is not left in the answer.
+    assert.doesNotMatch(html, /node-agent:i18n-resource/);
+
+    // The app is a React build: the form, the timer list and the permission table live in the bundle
+    // the shell names, and the bundle is served through the node's `asset` capability.
+    const app = ['App.tsx', 'Settings.tsx', 'Timers.tsx', 'Permissions.tsx', 'main.tsx']
+      .map((file) => readFileSync(new URL(`../src/ui/${file}`, import.meta.url), 'utf8'))
+      .join('\n');
+    assert.match(app, /id="language"/);
+    assert.match(app, /id="timezone"/);
+    assert.match(app, /<details className="perm-group">/);
+    assert.match(app, /row\.capLabel \?\? row\.cap/);
+    assert.match(app, /row\.nodeLabel/);
+    assert.match(app, /createRoot\(host\)/);
+
+    const bundle = await relay('webui', 'asset', { path: 'ui.js' });
+    assert.equal(bundle.ok, true, bundle.ok ? '' : bundle.error);
+    const js = (bundle.ok ? bundle.value : null) as { content: string; type: string } | null;
+    assert.match(js?.type ?? '', /javascript/);
+    assert.match(js?.content ?? '', /createRoot/);
+    const styles = await relay('webui', 'asset', { path: 'ui.css' });
+    assert.equal(styles.ok, true, styles.ok ? '' : styles.error);
+    assert.match((styles.ok ? (styles.value as { type: string }) : { type: '' }).type, /css/);
+    // A path the build never wrote is not a file read.
+    const nothing = await relay('webui', 'asset', { path: '../package.json' });
+    assert.equal(nothing.ok ? nothing.value : 'not null', null);
+
+    // Switching the language paints the next page in it: the tag the browser half reads follows it.
     assert.equal((await relay('webui', 'settings', { language: 'zh-CN' })).ok, true);
     const zhPage = await relay('webui', 'ui', {});
     const zhHtml = String(zhPage.ok ? zhPage.value : '');
     assert.match(zhHtml, /<html lang="zh-CN">/);
-    assert.match(zhHtml, /data-text-key="settings\.save">保存设置</);
-    assert.doesNotMatch(zhHtml, /data-text-key="settings\.save">Save settings</);
-
-    // The manifest's display names are read from the same files (`label.*`), and the table draws
-    // them: the canonical name goes in the tooltip, the label in the row.
-    assert.equal(resource['zh-CN']['label.caps.settings'], '设置');
-    assert.match(html, /perm-args/);
-    assert.match(html, /row\.capLabel \?\? row\.cap/);
-    assert.match(html, /row\.nodeLabel/);
-    // The slot the node fills is not left in the answer.
-    assert.doesNotMatch(html, /node-agent:i18n-resource/);
-    assert.match(html, /from '\/sdk\/i18n-client\.js'/);
-    // A profile nobody has chosen yet is drawn in the default, and says so in the tag.
-    assert.match(html, /<html lang="en">/);
-    assert.match(html, /按目标节点分组/);
-    assert.match(html, /全部允许（\*）/);
-    assert.match(html, /全部不允许/);
-    assert.match(html, /保存本节点/);
-    assert.match(html, /恢复默认/);
-    assert.match(html, /createElement\('details'\)/);
-    assert.match(html, /createElement\('summary'\)/);
-
-    // The same page, once the user has chosen: the tag the browser half draws from follows it.
-    const changed = await relay('webui', 'settings', { language: 'zh-CN' });
-    assert.equal(changed.ok, true, changed.ok ? '' : changed.error);
-    const chinese = await relay('webui', 'ui', {});
-    assert.match(String(chinese.ok ? chinese.value : ''), /<html lang="zh-CN">/);
+    assert.match(zhHtml, /window\.__SYSTEM_BOOT__ = \{"language":"zh-CN"/);
   });
 });
 

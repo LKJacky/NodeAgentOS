@@ -12,7 +12,8 @@ Capabilities:
 - `add_timer({ id, at, callpayload })` - persist a timer, then call the caller's node at `at` with `callpayload` (`{ cap, args }`).
 - `settings({ language?, timezone? })` - read settings with no arguments, or persist both values. A language change is announced; re-sending the same language is not.
 - `timers` - list currently pending timers.
-- `ui` - the settings form, pending-timer list and permission editor, drawn in the user's language. The page keeps its words in its own files (`src/i18n/en.json`, `src/i18n/zh-CN.json`); the `ui` answer embeds them as one JSON script tag and carries the stored tag as `<html lang="…">`, so the SDK's browser half draws every `data-text-key` element and redraws it when the language changes. The SDK holds none of these words.
+- `ui` - the shell document of the settings page: a React app (settings form, pending-timer list and permission editor) drawn in the user's language. The page keeps its words in its own files (`src/i18n/en.json`, `src/i18n/zh-CN.json`); the `ui` answer embeds them as one JSON script tag and carries the stored tag as `<html lang="…">`, and the app reads its sentences out of that resource, so a switch on the `language` event redraws the page without a reload. The SDK holds none of these words. The shell is only the head, the resource slot, one `<div id="root">` and the bundle tags; the app is `src/ui/`, compiled into `dist/ui.js` and `dist/ui.css` by `npm run build`.
+- `asset({ path })` - one file of the page's bundle, for the webui shell that serves it (`ui.js` or `ui.css`; a path the build did not write is a 404, not a file read). `expose: false`, like `ui`: a page's files are its own.
 
 Display names: the manifest carries `labels` (this node's name, its capabilities' names and their
 arguments' names, per language), projected at load from `src/i18n/*.json` by `node.i18n: "dist/i18n"`.
@@ -25,8 +26,9 @@ The `language` topic:
 A language change is published as an event on the `language` topic with `{ language, resolved }` (the
 stored tag and the one in force). Nothing has to be told in advance: a page subscribes through the
 webui's `/events?node=system&topic=language`, and the SDK's browser half (`/sdk/i18n-client.js`)
-does that on its own, redrawing its `data-text-en` / `data-text-cn` markers when the answer arrives.
-The SDK carries no sentences: a page writes its own, or wraps them in a `Text` from `@node-agent/sdk`.
+does that on its own and announces it on `document` (`node-agent:language`), so the app re-renders
+its sentences in the language in force. The SDK carries no sentences: a page writes its own, or wraps
+them in a `Text` from `@node-agent/sdk`.
 
 Permission capabilities:
 

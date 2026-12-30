@@ -50,6 +50,7 @@
       "add_timer": "新增计时器",
       "cancel_timer": "取消计时器",
       "ui": "设置页面",
+      "asset": "页面文件",
       "locale": "区域设置",
       "setup_language": "设置初始语言",
       "ensure_language": "确保语言",
@@ -99,6 +100,10 @@
       },
       "clear_own_permission": {
         "cap": "能力"
+      },
+      "asset": {
+        "path": "文件",
+        "query": "查询串"
       }
     }
   }
