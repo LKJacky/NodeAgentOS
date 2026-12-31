@@ -851,7 +851,7 @@ export class WebuiNode {
     }
 
     if (req.method === 'GET' && url === '/icon.svg') {
-      return this.send(res, 200, 'image/svg+xml; charset=utf-8', ICON);
+      return this.send(res, 200, 'image/svg+xml; charset=utf-8', ICON, 'no-cache');
     }
 
     // The two raster tiles the manifest names, from the folder beside this module (see TILES): build
@@ -859,8 +859,10 @@ export class WebuiNode {
     // 404 on these two decorative paths — the fall-through at the end — not a node that will not start.
     const tile = req.method === 'GET' ? TILES[url] : undefined;
     if (tile) {
+      // `no-cache`: a redeploy that redraws a tile (or a first build that drew a wrong one) is seen on
+      // the next install, not after a browser's guess at how long a PNG stays good.
       const png = readTile(tile);
-      if (png) return this.send(res, 200, 'image/png', png);
+      if (png) return this.send(res, 200, 'image/png', png, 'no-cache');
     }
 
     if (req.method === 'GET' && url === '/panels') {

@@ -468,14 +468,14 @@ test('a push wakes the worker into one system notification, in the positive case
       text: () => 'raw text',
     },
   });
-  assert.equal(worker.shown[1]!.title, 'node_agent');
+  assert.equal(worker.shown[1]!.title, 'NodeAgent');
   assert.equal(worker.shown[1]!.options.body, 'raw text');
 
   // A url the payload chose cannot leave this origin; an empty push still shows the default title.
   await worker.fire('push', { data: { json: () => ({ url: 'https://evil.example/x' }) } });
   assert.equal(worker.shown[2]!.options.data.url, '/');
   await worker.fire('push', { data: null });
-  assert.equal(worker.shown[3]!.title, 'node_agent');
+  assert.equal(worker.shown[3]!.title, 'NodeAgent');
 });
 
 test('a click focuses the shell already open, or opens the page the notification named', async () => {

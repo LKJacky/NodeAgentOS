@@ -14,9 +14,17 @@
 // tests check: a PATH with nothing in it, a PATH with a stub in it, a stub that exits 0 and draws
 // nothing — all of them can be handed to these functions without going anywhere near npm.
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 /** The sizes the manifest names, in pixels: 192 is what a launcher asks for, 512 what a splash screen
  *  and a store listing want. Two entries, two files — nothing here guesses at a third. */
@@ -24,17 +32,27 @@ export const SIZES = [192, 512];
 
 /** A headless Chromium draws the SVG in a window of the wanted size and screenshots it. The same flags
  *  for every build of it; `--default-background-color=00000000` hands back the drawing on transparent
- *  rather than on the browser's white, the way `rsvg-convert` and ImageMagick do. */
-const headless = (svg, out, size) => [
-  '--headless',
-  '--no-sandbox',
-  '--disable-gpu',
-  '--hide-scrollbars',
-  '--default-background-color=00000000',
-  `--window-size=${size},${size}`,
-  `--screenshot=${out}`,
-  pathToFileURL(svg).href,
-];
+ *  rather than on the browser's white, the way `rsvg-convert` and ImageMagick do. The drawing goes on
+ *  an HTML page that stretches it to the window — a browser handed an SVG document draws it at the
+ *  width and height its root names (24 units here), not stretched, so the screenshot would be a
+ *  24-pixel mark in the corner of an otherwise empty tile. The page is a data: URL so nothing is
+ *  written beside the PNG. */
+const headless = (svg, out, size) => {
+  const page =
+    '<!doctype html><meta charset="utf-8">' +
+    '<style>html,body{margin:0;height:100%}svg{display:block;width:100vw;height:100vh}</style>' +
+    readFileSync(svg, 'utf8');
+  return [
+    '--headless',
+    '--no-sandbox',
+    '--disable-gpu',
+    '--hide-scrollbars',
+    '--default-background-color=00000000',
+    `--window-size=${size},${size}`,
+    `--screenshot=${out}`,
+    `data:text/html;charset=utf-8,${encodeURIComponent(page)}`,
+  ];
+};
 
 /** ImageMagick reads an SVG at 96dpi over its own units, so a 24-unit drawing would be 24 pixels wide
  *  and then blown up; the density is what makes it render at the size asked for (4 pixels per unit), and

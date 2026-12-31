@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>node_agent</title>
+    <title>NodeAgent</title>
     <!-- Installable: the manifest carries the name, the colours, the start URL and `display:
          standalone` (no browser chrome once it is on a home screen), and the picture the tile is made
          of. `theme-color` paints the status bar on a phone. iOS has no `beforeinstallprompt` and no way
@@ -15,10 +15,14 @@
          (see scripts/png-icons.mjs), so a build on a machine without a rasterizer leaves the file out and
          this 404s — which costs the tile and nothing else, the way a missing icon always has. -->
     <link rel="apple-touch-icon" type="image/png" href="/icon-192.png" />
-    <meta name="theme-color" content="#3b82f6" />
+    <!-- The bars Safari and Chrome paint around a page. A phone reads this tag; Safari on a Mac does not
+         (its Dock app samples the page itself — see the --bg block in the style below). Two tags, so
+         the bar follows the reader's light or dark setting and matches the desktop around it. -->
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1c1c1e" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="node_agent" />
+    <meta name="apple-mobile-web-app-title" content="NodeAgent" />
     <!-- The tab's icon, drawn inline: no .ico file to fetch and nothing to lose offline. The dandelion mark
          in its ten-colour spectrum. -->
     <link
@@ -52,6 +56,16 @@
         --line: #8884;
         --dim: #8888;
         --blue: #3b82f6;
+        /* The page's own colour: behind the bars, in any gap, and the colour Safari takes for an
+           installed web app's title bar (a Dock app samples <body>, or a sticky strip at the top
+           edge — which is why the bars below are sticky). Light and dark follow the system, so the
+           title bar looks like the rest of the desktop rather than a brand colour. */
+        --bg: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #1c1c1e;
+        }
       }
       * {
         box-sizing: border-box;
@@ -69,6 +83,7 @@
         margin: 0;
         display: flex;
         flex-direction: column;
+        background: var(--bg);
         font:
           14px/1.6 system-ui,
           -apple-system,
@@ -87,6 +102,10 @@
          untouched. */
       .bar {
         flex: none;
+        position: sticky;
+        top: 0;
+        z-index: 4;
+        background: var(--bg);
         display: flex;
         gap: 8px;
         align-items: center;
@@ -134,6 +153,10 @@
          above the bar on any screen: the bar names every page already. */
       .tabs {
         flex: none;
+        position: sticky;
+        top: 0;
+        z-index: 4;
+        background: var(--bg);
         display: grid;
         /* TWO tracks: everything that can scroll, and the launcher. The launcher's width is its own
            and it never leaves the right edge — the bar's third part, at every width, outside the

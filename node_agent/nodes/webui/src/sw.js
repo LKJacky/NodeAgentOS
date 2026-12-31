@@ -133,7 +133,7 @@ async function shell(request) {
 // (see push.ts and notifications.ts). The payload is a small JSON envelope
 // `{title, body, tag?, url?}`; whatever it is, something must be shown — a browser that wakes a
 // worker for a push and gets no notification back can revoke the subscription (`userVisibleOnly`).
-const DEFAULT_TITLE = 'node_agent';
+const DEFAULT_TITLE = 'NodeAgent';
 
 /** base64url → the bytes `PushManager.subscribe` wants for `applicationServerKey`; null when the
  *  text is not base64 at all (the same decoder the shell uses, in panel-host.js). */

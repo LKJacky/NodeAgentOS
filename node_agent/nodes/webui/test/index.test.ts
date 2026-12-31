@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { inflateSync } from 'node:zlib';
+import { rasterize } from '../../../scripts/png-icons.mjs';
 import { WebuiNode } from '../src/index.ts';
 
 class Response {
@@ -559,6 +564,183 @@ test('the shell offers Safari a real PNG favicon for its push banner', async () 
   const [favicon, faviconRes] = response();
   await webui.onRequest({ method: 'GET', url: '/favicon.ico', headers: {} }, faviconRes);
   assert.ok([200, 404].includes(favicon.status), `unexpected ${favicon.status}`);
+});
+
+/** What a PNG tile paints, after undoing the per-scanline filters: how many of its pixels are
+ *  opaque at all (a tile has a background of its own), how many are not the background's own
+ *  colour (a tile a launcher shows carries a drawing on it), and how far that drawing reaches —
+ *  its longest ray from the centre and its widest span, both in pixels. */
+function tilePaint(png: Buffer): {
+  size: number;
+  total: number;
+  opaque: number;
+  inked: number;
+  radius: number;
+  span: number;
+} {
+  let width = 0;
+  let height = 0;
+  let channels = 4;
+  const idat: Buffer[] = [];
+  for (let at = 8; at < png.length;) {
+    const length = png.readUInt32BE(at);
+    const type = png.toString('latin1', at + 4, at + 8);
+    const body = png.subarray(at + 8, at + 8 + length);
+    if (type === 'IHDR') {
+      width = body.readUInt32BE(0);
+      height = body.readUInt32BE(4);
+      // 2 is RGB and 6 is RGBA: an opaque tile comes back as RGB, one with holes as RGBA.
+      const colour = body[9]!;
+      assert.ok(colour === 2 || colour === 6, `unexpected PNG colour type ${colour}`);
+      channels = colour === 6 ? 4 : 3;
+    } else if (type === 'IDAT') idat.push(body);
+    at += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const pixels = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y += 1) {
+    const start = y * (stride + 1);
+    const filter = raw[start]!;
+    const line = pixels.subarray(y * stride, (y + 1) * stride);
+    raw.copy(line, 0, start + 1, start + 1 + stride);
+    const prior = y === 0 ? undefined : pixels.subarray((y - 1) * stride, y * stride);
+    for (let x = 0; x < stride; x += 1) {
+      const left = x >= channels ? line[x - channels]! : 0;
+      const up = prior === undefined ? 0 : prior[x]!;
+      const corner = prior === undefined || x < channels ? 0 : prior[x - channels]!;
+      let add = 0;
+      if (filter === 1) add = left;
+      else if (filter === 2) add = up;
+      else if (filter === 3) add = (left + up) >> 1;
+      else if (filter === 4) {
+        const p = left + up - corner;
+        const pa = Math.abs(p - left);
+        const pb = Math.abs(p - up);
+        const pc = Math.abs(p - corner);
+        add = pa <= pb && pa <= pc ? left : pb <= pc ? up : corner;
+      }
+      line[x] = (line[x]! + add) & 0xff;
+    }
+  }
+  const [red, green, blue] = pixels;
+  let opaque = channels === 3 ? width * height : 0;
+  let inked = 0;
+  const mid = (width - 1) / 2;
+  let radius = 0;
+  let left = width;
+  let right = -1;
+  let top = height;
+  let bottom = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * channels;
+      if (channels === 4 && pixels[i + 3]! > 0) opaque += 1;
+      if (pixels[i] === red && pixels[i + 1] === green && pixels[i + 2] === blue) continue;
+      inked += 1;
+      radius = Math.max(radius, Math.hypot(x - mid, y - mid));
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  return {
+    size: width,
+    total: width * height,
+    opaque,
+    inked,
+    radius,
+    span: Math.max(right - left + 1, bottom - top + 1),
+  };
+}
+
+test('the headless browser is handed a page that stretches the drawing to the window', (t) => {
+  // A browser given the SVG document itself draws it at the 24px its root names, and the screenshot
+  // is a speck in the corner of an empty tile: the drawing goes on a page of the window's size.
+  const bin = mkdtempSync(join(tmpdir(), 'webui-chromium-'));
+  const out = mkdtempSync(join(tmpdir(), 'webui-tile-'));
+  t.after(() => {
+    rmSync(bin, { recursive: true, force: true });
+    rmSync(out, { recursive: true, force: true });
+  });
+  const calls = join(bin, 'calls');
+  writeFileSync(
+    join(bin, 'chromium'),
+    [
+      `#!${process.execPath}`,
+      "const { appendFileSync, writeFileSync } = require('node:fs');",
+      'const a = process.argv.slice(2);',
+      'appendFileSync(' + JSON.stringify(calls) + ", a.join(' ') + '\\n');",
+      "const shot = a.find((arg) => arg.startsWith('--screenshot='));",
+      "writeFileSync(shot.slice('--screenshot='.length), Buffer.from(" +
+        "'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64'));",
+    ].join('\n') + '\n',
+    { mode: 0o755 },
+  );
+  const made = rasterize(new URL('../src/icon.svg', import.meta.url).pathname, out, {
+    env: { PATH: bin },
+  });
+  assert.ok(made);
+  const args = readFileSync(calls, 'utf8');
+  assert.match(args, /--window-size=192,192 --screenshot=\S+ data:text\/html/, 'a page is last');
+  assert.doesNotMatch(args, /icon\.svg/, 'not the bare SVG document');
+});
+
+test('the drawn tile is a painted square with the mark on it, not an empty one', (t) => {
+  const tile = new URL('../dist/icon-192.png', import.meta.url);
+  if (!existsSync(tile)) {
+    t.skip(
+      'dist/ is only there after `npm run build`, and a build with no rasterizer draws no PNG',
+    );
+    return;
+  }
+  // A blank transparent 192 square is still a valid PNG of the right size, and so is a white one:
+  // what tells a launcher's tile from an empty one is a background every pixel has and a mark
+  // painted over it. A platform masks the square, so nothing may be transparent and the drawing
+  // sits inside the middle 72% (the safe zone) with the padding around it.
+  const paint = tilePaint(readFileSync(tile));
+  assert.equal(paint.opaque, paint.total, 'every pixel is opaque: the tile is its own background');
+  assert.ok(
+    paint.inked > 2000 && paint.inked < paint.total * 0.4,
+    `the 192 tile paints ${paint.inked} of ${paint.total} pixels over its background`,
+  );
+  // An app icon's artwork fills about 80% of its canvas (HIG: about a 10% margin), and a maskable
+  // web icon is promised the middle 80% circle: the mark is big enough to read on a dock and its
+  // longest ray stays inside that circle.
+  assert.ok(
+    paint.span >= paint.size * 0.65 && paint.span <= paint.size * 0.8,
+    `the mark spans ${paint.span} of ${paint.size} px`,
+  );
+  assert.ok(
+    paint.radius <= paint.size * 0.4,
+    `its longest ray reaches ${((paint.radius / paint.size) * 100).toFixed(1)}% of the tile`,
+  );
+});
+
+test('the shell hands Safari its own page colour to tint the web app title bar with', async () => {
+  const webui = new WebuiNode({} as never) as any;
+  webui.tenantOf = () => 'tenant';
+  webui.languageOf = async () => 'en';
+  const [fake, res] = response();
+  await webui.onRequest({ method: 'GET', url: '/', headers: {} }, res);
+  assert.equal(fake.status, 200);
+  // Safari on a Mac does not read theme-color: a Dock app's title bar takes the page's own colour —
+  // <body>'s background, or a sticky strip at the top edge (Safari 26) — so the body paints --bg and
+  // the bars at the top are sticky with it. Light and dark follow the system.
+  assert.match(fake.body, /--bg: #ffffff;/);
+  assert.match(fake.body, /@media \(prefers-color-scheme: dark\) \{\s*:root \{\s*--bg: #1c1c1e;/);
+  assert.match(fake.body, /body \{[^}]*background: var\(--bg\);/);
+  assert.match(fake.body, /\.tabs \{[^}]*position: sticky;\s*top: 0;[^}]*background: var\(--bg\);/);
+  // A phone and Chrome read the meta tag instead, one per appearance so the bar matches the page.
+  assert.match(
+    fake.body,
+    /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#ffffff" \/>/,
+  );
+  assert.match(
+    fake.body,
+    /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#1c1c1e" \/>/,
+  );
 });
 
 test('node pages are sandboxed and delivered to the frame as data, never as shell markup', async () => {

@@ -108,12 +108,12 @@ test('test_the_manifest_names_a_png_of_the_size_it_promises', () => {
   }
 
   // One drawing serves both purposes: `maskable` only asks that the picture sit inside the middle 60% of
-  // the tile, which is what the 0.72 scale in src/icon.svg is for — so the 512 is the maskable one (a
+  // the tile, which is what the 0.88 scale in src/icon.svg is for — so the 512 is the maskable one (a
   // cropping platform scales from the biggest it has) and the 192 the plain one, with no second file.
   assert.deepEqual(pngs.map((icon) => icon.purpose), ['any', 'maskable']);
   assert.match(
     readFileSync(source('icon.svg'), 'utf8'),
-    /scale\(0\.72\)/,
+    /scale\(0\.88\)/,
     'the drawing is padded for the tile a platform crops',
   );
 

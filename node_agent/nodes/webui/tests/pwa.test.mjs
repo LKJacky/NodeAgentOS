@@ -132,8 +132,8 @@ test('test_the_manifest_is_a_manifest_and_valid_json', async (t) => {
   assert.equal(res.headers['cache-control'], 'no-cache', 'a redeployed shell is not a stale manifest');
 
   const manifest = JSON.parse(res.body);
-  assert.equal(manifest.name, 'node_agent');
-  assert.equal(manifest.short_name, 'node_agent', 'the name under the tile has to be short');
+  assert.equal(manifest.name, 'NodeAgent');
+  assert.equal(manifest.short_name, 'NodeAgent', 'the name under the tile has to be short');
   assert.equal(manifest.start_url, '/', 'the app opens the shell');
   assert.equal(manifest.scope, '/');
   assert.equal(manifest.display, 'standalone', 'no browser chrome once it is installed');

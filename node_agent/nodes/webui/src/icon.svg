@@ -1,7 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 256 256" role="img" aria-labelledby="t d">
   <title id="t">node-agent colour mark</title>
   <desc id="d">The node-agent dandelion in a ten-colour spectrum.</desc>
-  <g>
+  <!-- A tile, not only the mark: the square is what a launcher puts on the dock or the home
+       screen (transparent is filled black by iOS), and the mark fills it the way an app icon's
+       artwork does — 88% of the canvas, so its longest ray reaches 39.5% from the centre, just
+       inside the 40% circle a maskable icon is guaranteed to keep (HIG: about 10% margin, the
+       content takes ~80%; W3C maskable: the safe zone is the middle 80% circle). -->
+  <rect width="256" height="256" fill="#ffffff"/>
+  <g transform="translate(128 128) scale(0.88) translate(-128 -128)">
     <path d="M128.00 128.00 Q153.97 129.17 210.00 128.00" stroke="#F43F5E" stroke-width="7.50" stroke-linecap="round"/>
     <circle cx="210.00" cy="128.00" r="10.00" fill="#F43F5E"/>
     <path d="M128.00 128.00 Q147.65 145.02 211.92 194.32" stroke="#FB923C" stroke-width="7.50" stroke-linecap="round"/>
