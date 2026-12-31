@@ -31,12 +31,15 @@ const CACHE = `${PREFIX}${VERSION}`;
  *  rasterizer the machine may not have. An `install` that cannot fetch one of them is the failure
  *  described just below — the worker does not take over a page that works — and not a half-cached
  *  shell nobody notices. */
+/** The two PNG tiles the manifest names. `npm run build` draws them from icon.svg only on a machine
+ *  with a rasterizer, and a build without one answers 404 on both paths (see index.ts) — so they are
+ *  cached best-effort and never fail the install: a page that has no tiles still gets its worker. */
+const TILES = ['/icon-192.png', '/icon-512.png'];
+
 const SHELL = [
   '/',
   '/manifest.webmanifest',
   '/icon.svg',
-  '/icon-192.png',
-  '/icon-512.png',
   '/webui/webui.js',
   '/webui/panel-host.js',
 ];
@@ -55,13 +58,19 @@ function isShell(request) {
 }
 
 // Install: fetch the whole shell now, not on first use — an app installed and then opened with no
-// network would otherwise have nothing to show. `addAll` rejects the install when any of them is
-// missing, so a worker that cannot cache the shell never takes over a page that works.
+// network would otherwise have nothing to show. `addAll` rejects the install when any of the core
+// files is missing, so a worker that cannot cache the shell never takes over a page that works. The
+// two PNG tiles are the exception: a build without a rasterizer serves no tiles at all, and that
+// must cost the page its tiles, not its worker.
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      .then((cache) =>
+        cache
+          .addAll(SHELL)
+          .then(() => Promise.all(TILES.map((path) => cache.add(path).catch(() => {})))),
+      )
       .then(() => self.skipWaiting()),
   );
 });
@@ -118,3 +127,133 @@ async function shell(request) {
     headers: { 'content-type': 'text/plain; charset=utf-8' },
   });
 }
+
+// --- Push -----------------------------------------------------------------------------------
+// The one way this worker is woken with no page open: a Web Push message from the webui node
+// (see push.ts and notifications.ts). The payload is a small JSON envelope
+// `{title, body, tag?, url?}`; whatever it is, something must be shown — a browser that wakes a
+// worker for a push and gets no notification back can revoke the subscription (`userVisibleOnly`).
+const DEFAULT_TITLE = 'node_agent';
+
+/** base64url → the bytes `PushManager.subscribe` wants for `applicationServerKey`; null when the
+ *  text is not base64 at all (the same decoder the shell uses, in panel-host.js). */
+function applicationKey(text) {
+  try {
+    const base64 = String(text).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+/** A page path a notification may open: this origin, same site, never a URL the payload chose. */
+function pageOf(data) {
+  const url = data && typeof data.url === 'string' ? data.url : '/';
+  return url.startsWith('/') && !url.startsWith('//') ? url : '/';
+}
+
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    if (event.data) data = event.data.json();
+  } catch {
+    data = event.data ? { body: event.data.text() } : {};
+  }
+  if (data === null || typeof data !== 'object') data = {};
+  const options = {
+    body: typeof data.body === 'string' ? data.body : '',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    data: { url: pageOf(data) },
+  };
+  if (typeof data.tag === 'string' && data.tag !== '') options.tag = data.tag;
+  event.waitUntil(
+    self.registration.showNotification(
+      typeof data.title === 'string' && data.title !== '' ? data.title : DEFAULT_TITLE,
+      options,
+    ),
+  );
+});
+
+/** The windows of this site the worker can see — controlled or not (a tab reloaded under a new
+ *  worker is uncontrolled for a moment). */
+async function siteWindows() {
+  try {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    return all.filter((client) => {
+      try {
+        return new URL(client.url).origin === self.location.origin;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Bring one window forward; false when the browser refused (Safari can). */
+async function bringForward(client) {
+  if (typeof client.focus !== 'function') return false;
+  try {
+    await client.focus();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// A tap on a notification: bring the shell that is already open forward, or open one on the page the
+// notification named. Safari answers `openWindow` at once and can open nothing at all (and on iOS it
+// can answer before the window exists), so a window that turns up a moment later is still brought
+// forward. With no tab of this site open at all, Safari gives a worker no way to open one.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = pageOf(event.notification.data);
+  event.waitUntil(
+    (async () => {
+      for (const client of await siteWindows()) if (await bringForward(client)) return;
+
+      let opened = null;
+      try {
+        opened = await self.clients.openWindow(url);
+      } catch {
+        opened = null;
+      }
+      if (opened !== null && opened !== undefined) {
+        await bringForward(opened);
+        return;
+      }
+
+      // Safari: nothing came back. A window that is on its way gets a moment to appear.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      for (const client of await siteWindows()) if (await bringForward(client)) return;
+    })(),
+  );
+});
+
+// The browser rotated or dropped the subscription: mint a new one for the same VAPID key and tell the
+// webui node, so the reader keeps getting notifications without touching anything.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      const answer = await fetch('/notifications/key');
+      if (!answer.ok) return;
+      const { key } = await answer.json();
+      const applicationServerKey = applicationKey(key);
+      if (!applicationServerKey) return;
+      const subscription = await self.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      });
+      await fetch('/notifications/subscriptions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+    })(),
+  );
+});

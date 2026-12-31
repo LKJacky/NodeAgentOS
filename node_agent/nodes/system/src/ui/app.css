@@ -98,6 +98,19 @@ select {
   color: var(--text);
   font: inherit;
 }
+/* A checkbox is a box you tick, not a field you type in: the rule above is for text inputs. */
+input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  flex: none;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
 button {
   min-height: 42px;
   padding: 0 16px;
@@ -123,9 +136,46 @@ button:disabled {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-top: 14px;
+}
+/* One sentence above the buttons, on a line of its own: inside the flex row it would be squeezed
+   between the buttons and break in the middle of a word. */
+.note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dest-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+/* One browser: the host takes whatever width the card has, the delete button keeps its own. */
+.dest {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--text);
+  font-size: 14px;
+}
+.dest span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dest-remove {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 .state {
   min-height: 20px;
@@ -254,16 +304,6 @@ code {
   gap: 5px;
   color: var(--text);
   font-size: 13px;
-}
-.perm-node input {
-  width: auto;
-  min-height: auto;
-  margin: 0;
-}
-.perm-empty {
-  color: var(--muted);
-  font-size: 13px;
-  margin-top: 6px;
 }
 .perm-group-actions {
   padding: 12px;

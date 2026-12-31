@@ -19,6 +19,21 @@ All notable changes to this project are documented here. The format follows
   the history node as one index unit plus one unit per file, callers `["*"]`, and a page that
   browses, previews, uploads and downloads them. It is part of the default stack and of
   `@node-agent/local`'s tarball.
+- system notifications: Web Push (VAPID + aes128gcm on `node:crypto`, no new dependency). The
+  system page has a row that subscribes this browser, turns it off again and sends a test; the
+  service worker shows the notification even with the page closed. The shell has no notification
+  UI of its own. The sending is the system node's: `system.push_notification` (callers
+  `["*"]`) raises one with `{ title?, body?, tag?, url? }`; the VAPID pair and the destination list
+  live in the tenant's `system.notifications` unit; there is no switch, the
+  system page lists them and a destination is off once deleted. A browser's subscription comes in
+  through `system.add_notification_destination` and leaves through
+  `system.remove_notification_destination`. The browser's own side (permission, service worker,
+  `PushManager`) is the shell's, because a node's page is sandboxed: the card calls
+  `system.browser_push`, the system node calls `webui.browser_push` (the webui node's one capability,
+  callers `["system"]`), and the webui node puts the request on the shell document's stream
+  (`GET /notifications/browser`), which answers on the same path. The webui node otherwise keeps
+  only the page's transport (`/notifications/key`, `/notifications/subscriptions`,
+  `/notifications/remove`) and holds no subscriptions of its own.
 - `NodeContext.nodeAgentHome` and `NodeContext.home`: the SDK now hands every node its home from
   `$NODE_AGENT_HOME` (default `~/.node_agent`), with the node's own directory at
   `<node-agent-home>/<node-name>/`.

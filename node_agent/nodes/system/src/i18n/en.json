@@ -1,7 +1,7 @@
 {
   "title": "System · node_agent",
   "heading": "System",
-  "sub": "Language, timezone, and the timers waiting right now.",
+  "sub": "Language, timezone, notifications, and the timers waiting right now.",
   "settings": {
     "heading": "User settings",
     "language": "Language",
@@ -41,7 +41,7 @@
   },
   "label": {
     "node": "System",
-    "desc": "Privileged system node: user language/timezone and durable timers",
+    "desc": "Privileged system node: user language/timezone, durable timers and Web Push notifications",
     "caps": {
       "settings": "Settings",
       "timers": "Timers",
@@ -59,7 +59,13 @@
       "set_permission": "Set permission",
       "clear_permission": "Clear permission",
       "set_own_permission": "Set own permission",
-      "clear_own_permission": "Clear own permission"
+      "clear_own_permission": "Clear own permission",
+      "push_notification": "Push a notification",
+      "notifications": "Notification destinations",
+      "add_notification_destination": "Add destination",
+      "remove_notification_destination": "Remove destination",
+      "notification_key": "Notification key",
+      "browser_push": "Ask this browser about its notifications"
     },
     "args": {
       "settings": {
@@ -74,7 +80,9 @@
       "cancel_timer": {
         "id": "Timer id"
       },
-      "setup_language": { "language": "Language" },
+      "setup_language": {
+        "language": "Language"
+      },
       "ensure_language": {
         "browser": "Browser language"
       },
@@ -101,10 +109,45 @@
       "clear_own_permission": {
         "cap": "Capability"
       },
+      "push_notification": {
+        "title": "Title",
+        "body": "Body",
+        "tag": "Tag",
+        "url": "Opens"
+      },
+      "add_notification_destination": {
+        "subscription": "Subscription"
+      },
+      "remove_notification_destination": {
+        "id": "Destination",
+        "endpoint": "Endpoint"
+      },
       "asset": {
         "path": "file",
         "query": "query"
+      },
+      "browser_push": {
+        "action": "What the browser should do"
       }
     }
+  },
+  "notifications": {
+    "heading": "Notifications",
+    "refresh": "Refresh",
+    "count": "{count} destinations",
+    "empty": "No browser has notifications turned on yet. Turn them on above.",
+    "browserOff": "Notifications are off for this browser.",
+    "browserOn": "Notifications are on for this browser.",
+    "enable": "Turn on in this browser",
+    "disable": "Turn off in this browser",
+    "test": "Send a test",
+    "testTitle": "node_agent",
+    "testBody": "This is a test notification.",
+    "testSent": "Sent to {count} browser(s).",
+    "denied": "This browser blocked notifications: allow them in the site settings, then reload.",
+    "unsupported": "This page cannot receive notifications: it needs https (or localhost) and service worker support.",
+    "noKey": "The node gave no usable push key.",
+    "remove": "Delete",
+    "dismissed": "Notification permission was not granted."
   }
 }

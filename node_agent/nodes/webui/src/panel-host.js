@@ -9,6 +9,115 @@
   const account = new Set(['GET /api/account', 'GET /api/connect', 'POST /api/logout', 'POST /api/account/delete']);
   const api = window.NodeAgentEvents;
 
+  /** base64url → the bytes `PushManager.subscribe` wants for `applicationServerKey`; null when the
+   *  text is not base64 at all. */
+  function applicationKey(text) {
+    try {
+      const base64 = String(text).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+      return bytes;
+    } catch {
+      return null;
+    }
+  }
+
+  /** One JSON POST to this shell's own routes: ok, or the text of the refusal. */
+  async function postJson(path, body) {
+    const answer = await fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return answer.ok ? { ok: true } : { ok: false, error: await answer.text() };
+  }
+
+  // Browser-side push has to happen here: the page lives in an opaque sandbox, where a service
+  // worker and the Notification permission do not exist. It asks, this document asks the browser.
+  async function worker() {
+    const known = await navigator.serviceWorker.getRegistration('/');
+    if (known !== undefined) return known;
+    await navigator.serviceWorker.register('/sw.js');
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((_, reject) => setTimeout(() => reject(Error('service worker not ready')), 12000)),
+    ]);
+  }
+  async function enablePush() {
+    const permission =
+      Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (permission !== 'granted') return { ok: false, error: permission };
+    const answer = await fetch('/notifications/key');
+    if (!answer.ok) return { ok: false, error: await answer.text() };
+    const { key } = await answer.json();
+    const bytes = applicationKey(key);
+    if (bytes === null) return { ok: false, error: 'no key' };
+    const registration = await worker();
+    const existing = await registration.pushManager.getSubscription();
+    const subscription =
+      existing ??
+      (await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: bytes,
+      }));
+    return await postJson('/notifications/subscriptions', { subscription: subscription.toJSON() });
+  }
+  async function disablePush() {
+    const registration = await navigator.serviceWorker.getRegistration('/');
+    const subscription = await registration?.pushManager.getSubscription();
+    if (!subscription) return { ok: true };
+    const removed = await postJson('/notifications/remove', { endpoint: subscription.endpoint });
+    if (!removed.ok) return removed;
+    await subscription.unsubscribe();
+    return { ok: true };
+  }
+  async function push(action) {
+    const usable =
+      typeof Notification !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      'PushManager' in window &&
+      window.isSecureContext;
+    if (action === 'status') {
+      if (!usable) return { supported: false };
+      try {
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        const subscribed = (await registration?.pushManager.getSubscription()) != null;
+        return { supported: true, permission: Notification.permission, subscribed };
+      } catch {
+        return { supported: false };
+      }
+    }
+    if (!usable) return { ok: false, error: 'unsupported' };
+    try {
+      if (action === 'enable') return await enablePush();
+      if (action === 'disable') return await disablePush();
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    return { ok: false, error: 'unknown action' };
+  }
+
+  // The browser's side of `webui.browser_push`: the node asks on this stream, the shell asks the
+  // browser and posts the answer back. The page in a panel's frame cannot do this itself — an
+  // opaque sandbox has no service worker and no Notification permission of its own.
+  const asks = new EventSource('/notifications/browser');
+  asks.onmessage = async (event) => {
+    let ask;
+    try {
+      ask = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (typeof ask?.id !== 'string' || typeof ask?.action !== 'string') return;
+    const reply = await push(ask.action);
+    try {
+      await postJson('/notifications/browser', { id: ask.id, reply });
+    } catch {
+      // The node gives up on a silent shell on its own; nothing else to do here.
+    }
+  };
+
   function attach(frame, node, port, navigate, ticket) {
     const feeds = new Map();
     const prefix = `node-agent.panel:${JSON.stringify([tenant, node])}:`;

@@ -28,6 +28,13 @@ export type TimerRow = {
  *  the zone. */
 export type ProfileView = { language: string | null; timezone: string };
 
+/** One browser the node has heard from, as the page sees it: an id to delete it by and where it
+ *  goes — never its keys. */
+export type DestinationView = { id: string; host: string };
+
+/** What `system.notifications` answers: every destination it holds. */
+export type NotificationsView = { destinations: DestinationView[] };
+
 /** The key a row's unsaved edit is held under: target and cap, never ambiguous. */
 export function rowKey(row: { target: string; cap: string }): string {
   return `${row.target}\u0000${row.cap}`;

@@ -6,14 +6,16 @@
 // other language's text, at the wrong moment or forever. So this suite reads the shell, the app's
 // sources and the two files the way the node does, and refuses either gap.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const SRC = new URL('../src/', import.meta.url);
 const PAGE = readFileSync(new URL('ui.html', SRC), 'utf8');
-/** The app, as the translator scans it: every file that can say a sentence. */
-const APP = ['App.tsx', 'Settings.tsx', 'Timers.tsx', 'Permissions.tsx']
-  .map((file) => readFileSync(new URL(`ui/${file}`, SRC), 'utf8'))
+/** The app, as the translator scans it: every file under src/ui that can say a sentence. */
+const APP = readdirSync(new URL('ui/', SRC))
+  .filter((name) => name.endsWith('.ts') || name.endsWith('.tsx'))
+  .sort()
+  .map((name) => readFileSync(new URL(`ui/${name}`, SRC), 'utf8'))
   .join('\n');
 const LOCALES = ['en', 'zh-CN'] as const;
 type Locale = (typeof LOCALES)[number];

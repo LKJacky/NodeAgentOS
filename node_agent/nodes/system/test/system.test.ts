@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -448,8 +448,9 @@ test('the page carries settings, timers and the permission editor', async () => 
 
     // The app is a React build: the form, the timer list and the permission table live in the bundle
     // the shell names, and the bundle is served through the node's `asset` capability.
-    const app = ['App.tsx', 'Settings.tsx', 'Timers.tsx', 'Permissions.tsx', 'main.tsx']
-      .map((file) => readFileSync(new URL(`../src/ui/${file}`, import.meta.url), 'utf8'))
+    const app = readdirSync(new URL('../src/ui/', import.meta.url))
+      .filter((name) => name.endsWith('.ts') || name.endsWith('.tsx'))
+      .map((name) => readFileSync(new URL(`../src/ui/${name}`, import.meta.url), 'utf8'))
       .join('\n');
     assert.match(app, /id="language"/);
     assert.match(app, /id="timezone"/);
@@ -457,6 +458,10 @@ test('the page carries settings, timers and the permission editor', async () => 
     assert.match(app, /row\.capLabel \?\? row\.cap/);
     assert.match(app, /row\.nodeLabel/);
     assert.match(app, /createRoot\(host\)/);
+    assert.match(app, /t\('notifications\.heading'\)/);
+    assert.match(app, /t\('notifications\.remove'\)/);
+    assert.match(app, /askBrowser\('status'\)/);
+    assert.match(app, /setBrowserPush\('enable'\)/);
 
     const bundle = await relay('webui', 'asset', { path: 'ui.js' });
     assert.equal(bundle.ok, true, bundle.ok ? '' : bundle.error);

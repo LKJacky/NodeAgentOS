@@ -3,8 +3,8 @@
 // override and puts the manifest default back.
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { call, translator } from './client.ts';
-import { useLanguage } from './language.ts';
+import { call, errorText, translator } from './client.ts';
+import { useOnLanguageChange } from './language.ts';
 import {
   callersKey,
   callersOf,
@@ -131,7 +131,6 @@ function PermissionGroup(p: {
 }
 
 export function PermissionsCard() {
-  const language = useLanguage();
   const [rows, setRows] = useState<PermissionRow[] | null>(null);
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string[]>>({});
@@ -155,15 +154,10 @@ export function PermissionsCard() {
     void load();
   }, [load]);
 
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    // Un-saved permission edits win: the table stays as it is until the user saves or reloads.
+  // Un-saved permission edits win: the table stays as it is until the user saves or reloads.
+  useOnLanguageChange(() => {
     if (!dirtyRef.current) void load();
-  }, [language, load]);
+  });
 
   const edit = (row: PermissionRow, callers: string[]): void => {
     setDrafts((previous) => {
@@ -227,8 +221,7 @@ export function PermissionsCard() {
     let failure: string | null = null;
     for (const result of results) {
       if (result.status === 'fulfilled') done.push(result.value);
-      else if (failure === null)
-        failure = result.reason instanceof Error ? result.reason.message : String(result.reason);
+      else if (failure === null) failure = errorText(result.reason);
     }
     if (done.length > 0) {
       setRows((previous) =>

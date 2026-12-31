@@ -98,6 +98,17 @@ async function withSystem(
     },
     publish: (topic: string, value: unknown) => published.push({ topic, value }),
     fetch: globalThis.fetch,
+    // The node binds its Web Push state to the host; these tests never ask for a notification, so
+    // the bound object is handed a scope it only would need if one were sent.
+    bind: <T>(_key: string, create: (scope: unknown) => T): T =>
+      create({
+        tenantId: 'language-test',
+        nodeId: 'system',
+        call: async () => {
+          throw new Error('the language tests make no outbound calls');
+        },
+      }),
+    unbind: () => false,
   } as unknown as NodeContext;
   const node = new SystemNode(ctx);
   const call = async (cap: string, args: ToolArgs = {}): Promise<unknown> => {
@@ -250,35 +261,25 @@ test('a language this build does not have is refused, and nothing is written', a
 
 test('the page is drawn in the language in force, with its own words', async () => {
   await withSystem(async (harness) => {
+    // The shell's shape, the name it carries and the boot beside it are system.test.ts's to pin;
+    // what is pinned here is the words and the tag the browser half reads them under.
     const fresh = String(await harness.call('ui'));
     assert.match(fresh, /<html lang="en">/, 'an unchosen profile draws in the default');
-    // The node id the app calls back with was filled in, and nothing is left as a placeholder.
-    assert.match(fresh, /window\.__NODE_AGENT_NAME__ = "system";/);
-    assert.doesNotMatch(fresh, /__SYSTEM_NODE__|__SYSTEM_BOOT_JSON__/);
-    // The page is a shell document: the app is a bundle beside it, mounted into one element, and
-    // the title is the one word the shell itself marks.
-    assert.match(fresh, /<div id="root"><\/div>/);
-    assert.match(fresh, /<script type="module" src="\.\/ui\.js"><\/script>/);
-    assert.match(fresh, /<link rel="stylesheet" href="\.\/ui\.css" \/>/);
-    assert.match(fresh, /<title data-text-key="title">System · node_agent<\/title>/);
-    // Both languages of a sentence live in the node's resource file, and the browser half is loaded.
-    assert.doesNotMatch(fresh, /node-agent:i18n-resource|data-text-en=/);
     const embedded = /<script type="application\/json" data-i18n-resource>(.*?)<\/script>/.exec(
       fresh,
     );
     assert.ok(embedded, 'the page carries its resource');
     const resource = JSON.parse(embedded[1] ?? '');
-    assert.equal(resource.en['permissions.allowAll'], 'Allow everyone (*)');
-    assert.equal(resource['zh-CN']['permissions.allowAll'], '全部允许（*）');
-    assert.equal(resource.en.sub, 'Language, timezone, and the timers waiting right now.');
+    assert.equal(
+      resource.en.sub,
+      'Language, timezone, notifications, and the timers waiting right now.',
+    );
+    assert.equal(resource['zh-CN'].sub, '用户语言、时区、通知，以及当前等待中的计时器。');
     assert.match(fresh, /src="\/sdk\/i18n-client\.js"/);
-    // The SDK's dictionary is not involved: the words are this node's files.
-    assert.doesNotMatch(fresh, /MESSAGES|data-i18n=|common\.save/);
 
     await harness.call('settings', { language: 'zh-CN' });
     const chosen = String(await harness.call('ui'));
     assert.match(chosen, /<html lang="zh-CN">/);
-    assert.match(chosen, /window\.__SYSTEM_BOOT__ = \{"language":"zh-CN"/);
   });
 });
 

@@ -2,7 +2,7 @@
   "name": "node-agent-system",
   "version": "0.1.0",
   "type": "module",
-  "description": "Privileged system node: user language/timezone and durable timers",
+  "description": "Privileged system node: user language/timezone, durable timers and Web Push notifications",
   "publisher": "node-agent",
   "exports": {
     ".": {
@@ -40,7 +40,7 @@
   "node": {
     "id": "system",
     "i18n": "dist/i18n",
-    "desc": "Privileged system node: user language/timezone and durable timers",
+    "desc": "Privileged system node: user language/timezone, durable timers and Web Push notifications",
     "entry": "dist/index.js",
     "icon": "src/icon.svg",
     "caps": {
@@ -62,11 +62,21 @@
       "setup_language": {
         "type": "object",
         "properties": {
-          "language": { "type": "string", "enum": ["en", "zh-CN"] }
+          "language": {
+            "type": "string",
+            "enum": [
+              "en",
+              "zh-CN"
+            ]
+          }
         },
-        "required": ["language"],
+        "required": [
+          "language"
+        ],
         "description": "Apply the onboarding language selected through introduce",
-        "callers": ["introduce"],
+        "callers": [
+          "introduce"
+        ],
         "allow_edit_permission": false
       },
       "ensure_language": {
@@ -151,10 +161,105 @@
         "properties": {},
         "description": "List pending timers"
       },
+      "push_notification": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Bold first line"
+          },
+          "body": {
+            "type": "string",
+            "description": "Text under the title"
+          },
+          "tag": {
+            "type": "string",
+            "description": "A notification with the same tag replaces the last one"
+          },
+          "url": {
+            "type": "string",
+            "description": "A same-origin path to open when the notification is clicked (default: /, the shell)"
+          }
+        },
+        "description": "Send a system notification to every browser this user registered for notifications",
+        "callers": [
+          "*"
+        ]
+      },
+      "notifications": {
+        "type": "object",
+        "properties": {},
+        "description": "List the push destinations",
+        "callers": [],
+        "allow_edit_permission": false,
+        "expose": false
+      },
+      "add_notification_destination": {
+        "type": "object",
+        "required": [
+          "subscription"
+        ],
+        "properties": {
+          "subscription": {
+            "type": "object",
+            "description": "The browser’s push subscription, as PushManager.toJSON() hands it over"
+          }
+        },
+        "description": "Add one browser as a push destination, as the page registered it",
+        "callers": [],
+        "allow_edit_permission": false,
+        "expose": false
+      },
+      "remove_notification_destination": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The destination’s id, as the page lists it"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "The browser’s push endpoint, when it turns itself off"
+          }
+        },
+        "description": "Delete one push destination, by its id or by the browser’s endpoint",
+        "callers": [],
+        "allow_edit_permission": false,
+        "expose": false
+      },
+      "notification_key": {
+        "type": "object",
+        "properties": {},
+        "description": "The user's VAPID public key and how many push destinations it has",
+        "callers": [],
+        "allow_edit_permission": false,
+        "expose": false
+      },
+      "browser_push": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "status",
+              "enable",
+              "disable"
+            ],
+            "description": "What this browser should do: report its push state, or turn its subscription on or off"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "description": "Report this browser's push state, or turn its push subscription on or off",
+        "callers": [],
+        "allow_edit_permission": false,
+        "expose": false
+      },
       "ui": {
         "type": "object",
         "properties": {},
-        "description": "System settings and pending timers page",
+        "description": "System settings, notifications and pending timers page",
         "callers": [],
         "allow_edit_permission": false,
         "expose": false

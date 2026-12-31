@@ -2,7 +2,7 @@
   "name": "node-agent-webui",
   "version": "0.1.1",
   "type": "module",
-  "description": "The webui node: the browser shell that assembles the nodes' pages (it registers no ability of its own)",
+  "description": "The webui node: the browser shell that assembles the nodes' pages and asks the browser for it",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -17,7 +17,30 @@
     "id": "webui",
     "i18n": "dist/i18n",
     "desc": "Generic browser front end: every node that declares a ui capability gets a panel",
-    "caps": {},
+    "caps": {
+      "browser_push": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "status",
+              "enable",
+              "disable"
+            ],
+            "description": "What the reader's browser should do: report its push state, or turn its subscription on or off"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "description": "Ask the reader's browser (through the open shell) for its push state, or turn its push subscription on or off",
+        "callers": [
+          "system"
+        ],
+        "allow_edit_permission": false
+      }
+    },
     "entry": "dist/index.js",
     "icon": "src/icon.svg"
   },

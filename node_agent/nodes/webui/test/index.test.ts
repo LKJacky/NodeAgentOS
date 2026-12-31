@@ -541,6 +541,26 @@ test('worker tenant pin is checked before subscribing or changing an authenticat
   assert.equal(update.status, 401);
 });
 
+test('the shell offers Safari a real PNG favicon for its push banner', async () => {
+  const webui = new WebuiNode({} as never) as any;
+  webui.tenantOf = () => 'tenant';
+  webui.languageOf = async () => 'en';
+  const [fake, res] = response();
+  await webui.onRequest({ method: 'GET', url: '/', headers: {} }, res);
+  assert.equal(fake.status, 200);
+  // Safari draws a web push banner with the site's own PNG: it ignores the `icon` option of
+  // showNotification and cannot use a data: URL favicon, so the tile the manifest names is linked too.
+  assert.match(
+    fake.body,
+    /<link rel="icon" type="image\/png" sizes="192x192" href="\/icon-192\.png" \/>/,
+  );
+  // And the path Safari asks for on its own reads the same tile (a 404 in a source tree: the PNG is
+  // build output no rasterizer may have drawn).
+  const [favicon, faviconRes] = response();
+  await webui.onRequest({ method: 'GET', url: '/favicon.ico', headers: {} }, faviconRes);
+  assert.ok([200, 404].includes(favicon.status), `unexpected ${favicon.status}`);
+});
+
 test('node pages are sandboxed and delivered to the frame as data, never as shell markup', async () => {
   const webui = new WebuiNode({} as never) as any;
   const original = '<!doctype html><html><body><script>alert(1)</script></body></html>';

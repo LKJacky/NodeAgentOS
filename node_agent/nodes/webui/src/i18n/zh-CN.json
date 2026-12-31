@@ -18,6 +18,14 @@
   "chrome.offlineDot": "离线",
   "label": {
     "node": "网页界面",
-    "desc": "通用浏览器前端：每个声明了 ui 能力的节点都会得到一块面板"
+    "desc": "通用浏览器前端：每个声明了 ui 能力的节点都会得到一块面板",
+    "caps": {
+      "browser_push": "经外壳询问浏览器"
+    },
+    "args": {
+      "browser_push": {
+        "action": "浏览器要做的动作"
+      }
+    }
   }
 }

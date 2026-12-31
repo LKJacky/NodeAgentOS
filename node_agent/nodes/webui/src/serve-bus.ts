@@ -3,7 +3,7 @@
 import { fileURLToPath } from 'node:url';
 import { Bus, busArgsOrExit } from 'node-agent-bus';
 import { WebSocketBusSession, nodeManifestOfPackage } from '@node-agent/sdk';
-import { WebuiNode } from './index.js';
+import { WebuiNode, wireCalls } from './index.js';
 
 const ARGS = busArgsOrExit('node-agent-bus-webui', { ownsBus: true });
 const BUS_PORT = ARGS.bind?.port ?? Number(process.env.NODE_AGENT_BUS_PORT ?? 8788);
@@ -41,6 +41,8 @@ async function main(): Promise<void> {
       if (typeof payload.node === 'string' && typeof payload.topic === 'string')
         webui.onEvent(event.tenantId, payload.node, payload.topic, payload.value, event.from);
     });
+
+    wireCalls(webui, session);
 
     console.log(`bus: ${BUS_BIND}:${bus.port}`);
     console.log(`webui: ${await webui.serve(WEBUI_PORT)}`);

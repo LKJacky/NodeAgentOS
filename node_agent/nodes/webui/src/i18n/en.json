@@ -18,6 +18,14 @@
   "chrome.offlineDot": "offline",
   "label": {
     "node": "Webui",
-    "desc": "Generic browser front end: every node that declares a ui capability gets a panel"
+    "desc": "Generic browser front end: every node that declares a ui capability gets a panel",
+    "caps": {
+      "browser_push": "Ask the browser through the shell"
+    },
+    "args": {
+      "browser_push": {
+        "action": "What the browser should do"
+      }
+    }
   }
 }

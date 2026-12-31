@@ -1,10 +1,10 @@
 // The user settings: language and timezone, saved with one button. The form starts from the boot the
 // node wrote into the page (so the first paint already holds the stored choice) and is confirmed by
 // `system.settings`.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { call, readerLocale, translator } from './client.ts';
-import { useLanguage } from './language.ts';
+import { useOnLanguageChange } from './language.ts';
 import { timezoneOptions, type ProfileView } from './model.ts';
 
 const t = translator();
@@ -27,7 +27,6 @@ function saidText(said: Said | null): string {
 }
 
 export function SettingsCard() {
-  const language = useLanguage();
   const start = useMemo(boot, []);
   const [chosen, setChosen] = useState(start.language ?? '');
   const [zone, setZone] = useState(start.timezone ?? '');
@@ -50,15 +49,8 @@ export function SettingsCard() {
     void load();
   }, [load]);
 
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    // A change made elsewhere (another tab, the agent) moves the selector too.
-    setChosen(readerLocale());
-  }, [language]);
+  // A change made elsewhere (another tab, the agent) moves the selector too.
+  useOnLanguageChange(() => setChosen(readerLocale()));
 
   const save = async (): Promise<void> => {
     setSaving(true);
@@ -94,10 +86,12 @@ export function SettingsCard() {
         </div>
       </div>
       <div className="actions">
-        <button type="button" disabled={saving} onClick={() => void save()}>
+        <button id="save" type="button" disabled={saving} onClick={() => void save()}>
           {t('settings.save')}
         </button>
-        <span className={said?.kind === 'failed' ? 'state bad' : 'state'}>{saidText(said)}</span>
+        <span id="settingsState" className={said?.kind === 'failed' ? 'state bad' : 'state'}>
+          {saidText(said)}
+        </span>
       </div>
     </section>
   );

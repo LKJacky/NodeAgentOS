@@ -1,5 +1,6 @@
-// system: the privileged, long-lived node. Its capabilities are intentionally small; the
-// scheduler behind add_timer is the only part that outlives a call.
+// system: the privileged, long-lived node. Its capabilities are intentionally small; one thing
+// outlives a call and is kept per tenant by the host — the scheduler behind add_timer. The Web Push
+// destinations and their VAPID pair live in the tenant's own history unit instead.
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
@@ -15,6 +16,8 @@ import {
   type ResultEnvelope,
   type ToolArgs,
 } from '@node-agent/sdk';
+import { Notifications } from './notifications.ts';
+import type { PushMessage } from './push.ts';
 import { SystemScheduler, type LocaleView, type PermissionView } from './scheduler.ts';
 
 const NODE_ID = 'system';
@@ -33,6 +36,24 @@ export function setSystemScheduler(scheduler: SystemScheduler | null): void {
 }
 
 const SCHEDULER_BINDING = 'system-scheduler';
+
+/** What one notification may say: a title or a body is required, `url` may only be a same-origin
+ *  path, and each field is cut to what fits one aes128gcm record with room to spare. A click always
+ *  opens something: with no `url` (or one that is not a path on this site) it opens the shell. */
+export function pushMessageOf(body: Record<string, unknown>): PushMessage {
+  const message: PushMessage = {};
+  if (typeof body.title === 'string' && body.title.trim() !== '')
+    message.title = body.title.slice(0, 120);
+  if (typeof body.body === 'string' && body.body !== '') message.body = body.body.slice(0, 600);
+  if (typeof body.tag === 'string' && body.tag !== '') message.tag = body.tag.slice(0, 64);
+  message.url =
+    typeof body.url === 'string' && body.url.startsWith('/') && !body.url.startsWith('//')
+      ? body.url.slice(0, 300)
+      : '/';
+  if (message.title === undefined && message.body === undefined)
+    throw new Error('a notification needs a title or a body');
+  return message;
+}
 
 /** A bound object has the host's lifetime, not a call's: exactly what a timer queue needs. */
 function bound(scope: BindingScope): SystemScheduler {
@@ -75,6 +96,10 @@ export class SystemNode extends Node {
 
   private readonly scheduler: SystemScheduler;
 
+  /** Web Push for this call: the list lives in the tenant's unit, read and written through this
+   *  invocation's context, and nothing is kept between calls. */
+  private readonly notifications: Notifications;
+
   /** A private node is identified by its registration source, never by its manifest. */
   private async isPrivate(target: unknown): Promise<boolean> {
     if (typeof target !== 'string' || target === '') return false;
@@ -112,6 +137,10 @@ export class SystemNode extends Node {
       active !== null && active.tenant === ctx.tenantId
         ? active
         : requireBindings(ctx).bind(SCHEDULER_BINDING, (scope) => bound(scope));
+    this.notifications = new Notifications({
+      call: (node, cap, args) => ctx.call(node, cap, args),
+      fetch: (url, init) => ctx.fetch(url, init as RequestInit),
+    });
     this.handlers = {
       language: async () => await this.scheduler.language(),
       locale: async () => await this.scheduler.locale(),
@@ -238,6 +267,35 @@ export class SystemNode extends Node {
           throw new Error('private nodes are not editable through system');
         await this.assertEditable(args.target, args.cap);
         return await this.scheduler.clearPermission(args.target, args.cap);
+      },
+      // Web Push. The destinations are the browsers the page handed over, in the tenant's own
+      // unit; who is on the list is the user's, so only the page (webui) and the tenant itself
+      // reach it. `push_notification` is the one capability other nodes call.
+      notifications: async () => await this.notifications.view(),
+      add_notification_destination: async (args: ToolArgs) =>
+        await this.notifications.add(args.subscription),
+      remove_notification_destination: async (args: ToolArgs) => {
+        const id = typeof args.id === 'string' && args.id !== '' ? args.id : undefined;
+        const endpoint =
+          typeof args.endpoint === 'string' && args.endpoint !== '' ? args.endpoint : undefined;
+        if (id === undefined && endpoint === undefined)
+          throw new Error('remove_notification_destination wants an id or an endpoint');
+        return await this.notifications.remove(id === undefined ? { endpoint } : { id });
+      },
+      notification_key: async () => {
+        // The key is what a browser pins when it subscribes; webui asks for it to hand it on.
+        if (this.ctx.from !== 'webui') throw new Error('notification_key answers webui only');
+        return await this.notifications.key();
+      },
+      push_notification: async (args: ToolArgs) =>
+        await this.notifications.send(pushMessageOf(args)),
+      // This browser's own side of push. The page cannot ask the browser (its frame is sandboxed),
+      // so it asks its node, and the node asks webui: the shell there is what the browser answers.
+      browser_push: async (args: ToolArgs) => {
+        const action = args.action;
+        if (action !== 'status' && action !== 'enable' && action !== 'disable')
+          throw new Error('browser_push wants action: status, enable or disable');
+        return await this.notifications.browser(action);
       },
       ui: async () => await this.page(),
       // The page's own bundle. The shell serves a panel's assets through this capability, so the

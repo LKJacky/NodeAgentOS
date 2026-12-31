@@ -66,7 +66,9 @@ async function page(mode: string) {
   };
   const server = createServer((req, res) => {
     if (req.url === '/webui/onboarding') return status(req, res);
-    if (req.url === '/' && req.headers['sec-fetch-dest'] === 'document') state.roots++;
+    // A navigation is `mode: navigate` whether the browser asked for it or its service worker did: the
+    // reload of an installed worker arrives as a fetch the worker made, and is still a reload.
+    if (req.url === '/' && req.headers['sec-fetch-mode'] === 'navigate') state.roots++;
     if (req.url?.startsWith('/panel/'))
       state.panels.push(req.url.replace(/[?&]__frame=1(&__visit=\d+)?/, ''));
     void webui.onRequest(req, res).catch((error: Error) => {

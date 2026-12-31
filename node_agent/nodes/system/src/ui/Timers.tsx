@@ -2,7 +2,7 @@
 // in the node and a timer fires on its own clock, not on this page's.
 import { useCallback, useEffect, useState } from 'react';
 
-import { call, readerLocale, translator } from './client.ts';
+import { call, translator } from './client.ts';
 import { useLanguage } from './language.ts';
 import { atText, type TimerRow } from './model.ts';
 
@@ -56,7 +56,7 @@ export function TimersCard() {
         <div className="timer" key={timer.id}>
           <div className="timer-top">
             <div className="timer-id">{timer.id}</div>
-            <div className="timer-at">{atText(timer.at, language || readerLocale())}</div>
+            <div className="timer-at">{atText(timer.at, language)}</div>
           </div>
           <div className="timer-meta">
             {`${timer.target} · ${timer.callpayload.cap} · ${JSON.stringify(

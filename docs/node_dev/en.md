@@ -405,6 +405,20 @@ For a single topic, use `subscribe('notes', renderNotes)`. The SDK resolves the 
 
 The third argument is optional. `onOpen` runs after the initial subscription and each reconnect. Refresh current state here to pick up changes missed while disconnected. `onError` signals a connection interruption. The shared client retries automatically. Call `unsubscribe()` when the component unmounts. Other subscriptions stay active.
 
+### System notifications (Web Push)
+
+A node can raise a system notification the user sees even with no page open, through one capability:
+
+- `system.push_notification` (open to every node, `callers: ["*"]`) takes `{ title?, body?, tag?, url? }`:
+  a title or a body is required, and `url` must be a same-origin path (default `/`, so a click opens
+  the shell). Every browser the user has turned notifications on in receives it; an empty list sends
+  nothing. The answer is `{ sent, failed, removed }` — `removed` counts the subscriptions the push
+  service reported gone (404 / 410) and that were dropped.
+
+The reader turns notifications on and off in the system page's notification card; a node neither
+registers nor lists subscriptions. There is no switch on a message: every registered browser gets it.
+iOS Safari delivers Web Push only to an installed PWA served over https.
+
 ### Actions and variables
 
 Every click is a DivKit custom action back to a capability. Use a local capability in the payload.

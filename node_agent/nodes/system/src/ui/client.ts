@@ -16,6 +16,11 @@ export const NODE: string = (() => {
 
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
 
+/** A caught thing as a sentence: an Error's message, else its own text. */
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** One capability of this node, as the webui's /call proxy answers it. A call that never arrived is
  *  an answer like any other: callers read `ok`, and one failure never becomes an uncaught rejection. */
 export async function call<T = unknown>(
@@ -30,7 +35,7 @@ export async function call<T = unknown>(
     });
     return (await res.json()) as Reply<T>;
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    return { ok: false, error: errorText(error) };
   }
 }
 

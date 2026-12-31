@@ -19,7 +19,7 @@ import {
   type NodeManifest,
 } from '@node-agent/sdk';
 import { HistoryNode } from 'node-agent-history';
-import { WebuiNode } from '../src/index.ts';
+import { WebuiNode, wireCalls } from '../src/index.ts';
 import { chromePath, openPage, startChrome } from '../tests/browser.mjs';
 
 const TOKEN = 'builtin-regression-token';
@@ -135,6 +135,7 @@ test(
       // belongs to the user's directory subscribe. A real supervisor puts webui there too.
       await control.connectNode(user, 'webui');
       webui = new WebuiNode(webuiSession);
+      wireCalls(webui, webuiSession);
       webui.tenantOf = () => user;
       webuiSession.onEvent((event) => {
         const payload = event.payload as { node?: unknown; topic?: unknown; value?: unknown };
@@ -337,6 +338,16 @@ test(
       await until(
         () => frame('view', `document.getElementById('language')?.value === 'en'`),
         'System settings',
+      );
+      // The notifications card asks the shell for this browser's push state: the sandboxed frame has
+      // no service worker and no Notification permission of its own.
+      await until(
+        () =>
+          frame(
+            'view',
+            `document.body.innerText.includes('Notifications are off for this browser.')`,
+          ),
+        'the notifications card asking the shell about this browser',
       );
       await frame(
         'view',

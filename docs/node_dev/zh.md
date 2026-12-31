@@ -285,6 +285,18 @@ const unsubscribe = subscribe(
 
 第三个参数可省略。首次订阅成功和断线重连后都会调用 `onOpen`，可在这里重新读取当前状态，补上断线期间的变化。`onError` 用于提示连接中断，共享客户端会自动重试。组件卸载时调用 `unsubscribe()`，其他订阅仍然有效。
 
+### 系统通知（Web Push）
+
+页面关着也能弹系统通知，只用一个能力：
+
+- `system.push_notification`（对所有节点开放，`callers: ["*"]`）收 `{ title?, body?, tag?, url? }`：
+  title 和 body 至少一个，`url` 必须是同源路径（默认 `/`，点一下打开外壳）。用户在通知卡片里开过通知的每个
+  浏览器都会收到；列表为空则什么都不发。返回 `{ sent, failed, removed }`，`removed` 是推送服务报告已失效
+  （404 / 410）并已剔除的订阅数。
+
+用户自己在 system 设置页的通知卡片里开关本浏览器的通知，节点不登记、也不列举订阅。消息没有开关：登记了的浏览器
+都会收到。iOS Safari 只向已安装的 PWA 投递 Web Push，且页面必须是 https。
+
 ### Action 和变量
 
 每次点击都是 DivKit custom action，回到一个能力。payload 指定当前节点的能力。

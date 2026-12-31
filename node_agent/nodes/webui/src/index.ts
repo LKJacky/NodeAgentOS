@@ -7,6 +7,11 @@
 //   POST /call        {tool, args} -> a call scoped to this panel and tenant
 //   GET  /events      ?feed=<node>:<topic> (repeated); legacy node/topic URLs still work
 //   POST /events/subscriptions {client, feeds} -> update a shell's stream in place
+//   GET  /notifications/key   the VAPID public key, and how many push destinations this tenant has
+//   POST /notifications/subscriptions | /notifications/remove
+//                      Web Push: register a browser or forget it (the key, the destinations and
+//                      the sending are the system node's; these routes only forward the page's
+//                      request to `system`)
 //
 // The shell is also where the user's language is decided, once: the first request tells the system
 // node what the browser asked for (`Accept-Language`), the system node persists it, and this process
@@ -36,8 +41,9 @@
 // is told about every change on a stream — including changes it did not make itself, which is what
 // a page cannot learn by calling. Subscribing is not a capability, so it never enters the directory.
 //
-// The webui declares no capability of its own: a node with no capabilities never appears in the bus
-// directory, so the model is never offered a way back into the front end that is serving it.
+// The webui declares no capability of its own: the page's push routes are its own transport, and
+// every question about keys, destinations and sending goes to the system node. It is not a way back
+// into the front end: there is no call here that reads a page, a tab or anything else webui serves.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -50,6 +56,12 @@ import {
 } from '@node-agent/sdk';
 
 const PANEL = 'ui';
+
+/** One error as a sentence: what a route writes back. */
+function said(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // Panel call tickets are scoped to this server process, the tenant and one exact node.
 const panelKey = randomUUID();
 function ticket(tenant: string, node: string): string {
@@ -90,6 +102,7 @@ const PANEL_HEADERS = {
 
 // A direct visit also needs a trusted owner for the port. No node content in this shell.
 const STANDALONE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <style>body{margin:0}iframe{display:block;border:0;width:100%;height:100dvh}</style>
 <iframe id="panel-view" data-standalone sandbox="${SANDBOX}" title="Node panel"></iframe>
 <script src="/webui/events-client.js"></script><script src="/webui/events-broker.js"></script>
@@ -152,6 +165,9 @@ const WORKER = readFileSync(new URL('./sw.js', import.meta.url), 'utf8');
 const TILES: Record<string, string> = {
   '/icon-192.png': './icon-192.png',
   '/icon-512.png': './icon-512.png',
+  // Safari asks for /favicon.ico on its own when it wants a site icon (a web push banner among
+  // them): the same PNG at that path, which every browser reads whatever the name says.
+  '/favicon.ico': './icon-192.png',
 };
 
 /** A tile's bytes, from beside this module — src/ while a test imports it, dist/ once built; undefined
@@ -162,6 +178,38 @@ function readTile(path: string): Buffer | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** What the shell's browser says about its own push: the answer to `browser_push` (see
+ *  panel-host.js, where the browser is actually asked). */
+export type BrowserPushReply = {
+  supported?: boolean;
+  permission?: string;
+  subscribed?: boolean;
+  ok?: boolean;
+  error?: string;
+};
+
+/** The node's one capability on a bus session: system asks `browser_push`, this node asks the shell
+ *  in the browser (see WebuiNode.browserPush). Anything else is refused here; the bus has already
+ *  refused a caller the manifest does not list. */
+export function wireCalls(webui: WebuiNode, session: BusSession): void {
+  session.onCall(async (call) => {
+    if (call.payload.cap !== 'browser_push')
+      return await session.reply(call, {
+        ok: false,
+        error: `unknown capability: ${call.payload.cap}`,
+      });
+    try {
+      const value = await webui.browserPush(call.tenantId, call.payload.args?.action);
+      await session.reply(call, { ok: true, value });
+    } catch (error) {
+      await session.reply(call, {
+        ok: false,
+        error: said(error),
+      });
+    }
+  });
 }
 
 /** Where the page lives. 0 means "pick a free port" — the URL is printed either way. Setting
@@ -198,6 +246,10 @@ const TOPIC = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
  *  enough can be dropped by whatever sits in between, and silence is indistinguishable from a
  *  dead peer. A comment line costs nothing and keeps the stream visibly alive. */
 const BEAT = 15_000;
+
+/** How long `browser_push` waits for the shell to answer: a permission prompt is the reader's to
+ *  take their time over, a silent shell is not worth holding a bus call for. */
+const BROWSER_PUSH_TIMEOUT = 45_000;
 
 /** Maximum data queued for one browser that is no longer reading its event stream. Node's HTTP
  *  response buffers writes in user space after socket backpressure starts; without a cap, repeated
@@ -393,6 +445,9 @@ const PAGE_CALL_MS = 15 * 60_000;
 export interface WebuiOptions {
   /** How long one `/call` may wait for the node behind it. Default: `PAGE_CALL_MS`. */
   readonly callTimeoutMs?: number;
+  /** The name this node registered under: the history node files its units under the caller's
+   *  name, so a unit belongs to the node that wrote it. Default: `webui`. */
+  readonly nodeId?: string;
 }
 
 /** Where the SDK's compiled files are, resolved through the dependency rather than guessed: `dist/` is
@@ -464,6 +519,10 @@ export class WebuiNode {
 
   /** Open event streams per topic: the browsers currently being pushed that topic's events. */
   feeds = new Map<string, Set<ServerResponse>>();
+  /** The shell documents of each tenant, one open event stream each, waiting for a push request. */
+  private readonly shells = new Map<string, Set<ServerResponse>>();
+  /** Push requests the browser has not answered yet, by id. */
+  private readonly browserAsks = new Map<string, (reply: BrowserPushReply) => void>();
 
   /** Topics the bus is already telling this node about. Kept apart from `feeds` because a bus
    *  subscription lives as long as this node does, not as long as one browser tab. */
@@ -486,10 +545,27 @@ export class WebuiNode {
   private readonly subscribing = new Map<string, Promise<void>>();
 
   private readonly bus: BusSession;
+  private readonly nodeId: string;
 
   constructor(bus: BusSession, options: WebuiOptions = {}) {
     this.bus = bus;
     this.callTimeoutMs = Math.max(1, options.callTimeoutMs ?? PAGE_CALL_MS);
+    this.nodeId = options.nodeId ?? 'webui';
+  }
+
+  /** One call on this node's own bus, as the tenant the page belongs to. The reply is the callee's
+   *  value or its error: nothing here knows what any capability does. */
+  private async callNode<T>(tenant: string, node: string, cap: string, args: ToolArgs): Promise<T> {
+    const reply = await this.bus.call({
+      id: randomUUID(),
+      type: 'call',
+      to: node,
+      tenantId: tenant,
+      deadline: Date.now() + this.callTimeoutMs,
+      payload: { cap, args },
+    });
+    if (!reply.payload.ok) throw new Error(reply.payload.error);
+    return reply.payload.value as T;
   }
 
   /** A signed tenant header from the trusted web front door. A bare header is not enough: the
@@ -553,7 +629,7 @@ export class WebuiNode {
       });
       return reply.payload;
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      return { ok: false, error: said(error) };
     }
   }
 
@@ -564,7 +640,7 @@ export class WebuiNode {
       await this.bus.subscribe(topic, tenantId, node);
       return { ok: true };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      return { ok: false, error: said(error) };
     }
   }
 
@@ -634,12 +710,7 @@ export class WebuiNode {
       // Every route is async; a throw becomes a 500 answer instead of a dead process.
       void this.onRequest(req, res).catch((e: unknown) => {
         if (!res.headersSent) {
-          this.send(
-            res,
-            500,
-            'text/plain; charset=utf-8',
-            `${e instanceof Error ? e.message : String(e)}\n`,
-          );
+          this.send(res, 500, 'text/plain; charset=utf-8', `${said(e)}\n`);
         }
       });
     });
@@ -671,6 +742,11 @@ export class WebuiNode {
   close(): void {
     for (const feed of this.feeds.values()) for (const res of feed) res.end();
     this.feeds.clear();
+    for (const shells of this.shells.values()) for (const res of shells) res.end();
+    this.shells.clear();
+    for (const answer of this.browserAsks.values())
+      answer({ ok: false, error: 'the shell is closing' });
+    this.browserAsks.clear();
     this.server?.close();
   }
 
@@ -897,6 +973,40 @@ export class WebuiNode {
       return this.onEvents(tenant, new URLSearchParams(search), res);
     }
 
+    // Web Push. The page asks for the VAPID key, registers the subscription its browser minted, and
+    // hands the endpoint back when the reader turns notifications off; a caller asks for one message
+    // and every browser this tenant switched notifications on in receives it (the service worker
+    // pops it even when no page is open). The key, the destinations and the sending are `system`'s:
+    // these routes are the page's own transport and forward its request there.
+    if (req.method === 'GET' && url === '/notifications/key') {
+      const tenant = this.tenantOf(req);
+      if (tenant === null) return this.unauthorized(res);
+      return this.onNotificationKey(tenant, res);
+    }
+
+    if (req.method === 'POST' && url === '/notifications/subscriptions') {
+      const tenant = this.tenantOf(req);
+      if (tenant === null) return this.unauthorized(res);
+      return this.onNotificationSubscription(tenant, req, res);
+    }
+
+    if (req.method === 'POST' && url === '/notifications/remove') {
+      const tenant = this.tenantOf(req);
+      if (tenant === null) return this.unauthorized(res);
+      return this.onNotificationRemoval(tenant, req, res);
+    }
+
+    // The shell's side of `browser_push`: the stream it keeps open for as long as the page lives, and
+    // the answer it posts back. Both are the shell document's own (it is the frame's host): the page
+    // inside a frame cannot ask the browser itself — an opaque sandbox has no service worker and no
+    // Notification permission — so it asks its node, which asks the shell here.
+    if (url === '/notifications/browser') {
+      const tenant = this.tenantOf(req);
+      if (tenant === null) return this.unauthorized(res);
+      if (req.method === 'GET') return this.onBrowserStream(tenant, res);
+      if (req.method === 'POST') return this.onBrowserAnswer(tenant, req, res);
+    }
+
     if (req.method === 'POST' && url === '/call') {
       const tenant = this.tenantOf(req);
       if (tenant === null) return this.unauthorized(res);
@@ -924,7 +1034,7 @@ export class WebuiNode {
     try {
       ui = await this.panel(tenantId, node, language, onboarding);
     } catch (e) {
-      const why = e instanceof Error ? e.message : String(e);
+      const why = said(e);
       return this.send(res, 502, 'text/plain; charset=utf-8', `${why}\n`);
     }
 
@@ -1233,6 +1343,151 @@ export class WebuiNode {
     const answer = reply.ok ? { ok: true, value: reply.value } : { ok: false, error: reply.error };
 
     return this.send(res, 200, 'application/json; charset=utf-8', JSON.stringify(answer));
+  }
+
+  /** A request's JSON body, or undefined when it is not one: the 400 is already written then. */
+  private async jsonBody<T>(req: IncomingMessage, res: ServerResponse): Promise<T | undefined> {
+    try {
+      return JSON.parse(await this.body(req)) as T;
+    } catch {
+      this.send(res, 400, 'text/plain; charset=utf-8', 'request body is not valid JSON\n');
+      return undefined;
+    }
+  }
+
+  /** A 200 JSON answer the page reads, never cached. */
+  private json(res: ServerResponse, value: unknown): void {
+    this.send(res, 200, 'application/json; charset=utf-8', JSON.stringify(value), 'no-store');
+  }
+
+  /** One shell's stream for `browser_push`: a request is a single `data:` line on it, and the shell
+   *  answers on POST /notifications/browser. Ends when the page goes away. */
+  private onBrowserStream(tenantId: string, res: ServerResponse): void {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+    });
+    res.write(': open\n\n');
+    const shells = this.shells.get(tenantId) ?? new Set<ServerResponse>();
+    this.shells.set(tenantId, shells);
+    shells.add(res);
+    const beat = setInterval(() => this.writeFeed(res, ': still here\n\n'), BEAT);
+    res.on('close', () => {
+      clearInterval(beat);
+      shells.delete(res);
+      if (shells.size === 0) this.shells.delete(tenantId);
+    });
+  }
+
+  /** The shell's answer: `{id, reply}`. An id nobody waits for is dropped — the ask timed out, or
+   *  another shell answered it first. */
+  private async onBrowserAnswer(
+    tenantId: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const body = await this.jsonBody<{ id?: unknown; reply?: unknown }>(req, res);
+    if (body === undefined) return;
+    const id = typeof body.id === 'string' ? body.id : '';
+    const answer = this.browserAsks.get(id);
+    if (answer === undefined)
+      return this.send(res, 404, 'text/plain; charset=utf-8', 'no such request\n');
+    this.browserAsks.delete(id);
+    const reply = body.reply;
+    answer(typeof reply === 'object' && reply !== null ? (reply as BrowserPushReply) : {});
+    return this.send(res, 204, 'text/plain; charset=utf-8', '');
+  }
+
+  /** `browser_push`: ask the shell in the reader's browser to do the browser-side push work — report
+   *  its state (status) or turn its subscription on or off (enable / disable). The answer is the
+   *  browser's own; with no shell open there is nobody to ask. */
+  async browserPush(tenantId: string, action: unknown): Promise<BrowserPushReply> {
+    if (action !== 'status' && action !== 'enable' && action !== 'disable')
+      throw new Error('browser_push wants action: status, enable or disable');
+    // A shell that opened a moment ago may not have its stream up yet; give it a moment to connect.
+    let shells = this.shells.get(tenantId);
+    for (
+      let waited = 0;
+      (shells === undefined || shells.size === 0) && waited < 2000;
+      waited += 50
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      shells = this.shells.get(tenantId);
+    }
+    if (shells === undefined || shells.size === 0) return { supported: false };
+
+    const id = randomUUID();
+    const answer = new Promise<BrowserPushReply>((resolve) => {
+      const timer = setTimeout(() => {
+        this.browserAsks.delete(id);
+        resolve({ ok: false, error: 'no answer from the browser' });
+      }, BROWSER_PUSH_TIMEOUT);
+      this.browserAsks.set(id, (reply) => {
+        clearTimeout(timer);
+        resolve(reply);
+      });
+    });
+    const line = `data: ${JSON.stringify({ id, action })}\n\n`;
+    for (const res of shells) this.writeFeed(res, line);
+    return await answer;
+  }
+
+  /** GET /notifications/key → the VAPID public key system signs with (`applicationServerKey` for
+   *  PushManager.subscribe), and how many push destinations this tenant has. Both are system's to
+   *  know; this route only asks. */
+  private async onNotificationKey(tenant: string, res: ServerResponse): Promise<void> {
+    let answer: { key?: unknown; destinations?: unknown };
+    try {
+      answer = await this.callNode(tenant, 'system', 'notification_key', {});
+    } catch (e) {
+      return this.send(res, 502, 'text/plain; charset=utf-8', `${said(e)}\n`);
+    }
+    const key = typeof answer.key === 'string' ? answer.key : '';
+    const subscriptions = typeof answer.destinations === 'number' ? answer.destinations : 0;
+    return this.json(res, { key, subscriptions });
+  }
+
+  /** POST /notifications/subscriptions {subscription} → one browser asked for notifications: the
+   *  subscription goes straight to system, which keeps the destination list. A subscription that is
+   *  not one is the page's mistake (400); anything else is system's (502). */
+  private async onNotificationSubscription(
+    tenant: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const body = await this.jsonBody<{ subscription?: unknown }>(req, res);
+    if (body === undefined) return;
+    try {
+      await this.callNode(tenant, 'system', 'add_notification_destination', {
+        subscription: body.subscription,
+      });
+      return this.json(res, { ok: true });
+    } catch (e: unknown) {
+      const status = /not a push subscription/.test(said(e)) ? 400 : 502;
+      return this.send(res, status, 'text/plain; charset=utf-8', `${said(e)}\n`);
+    }
+  }
+
+  /** POST /notifications/remove {endpoint} → one browser turned notifications off: its destination
+   *  leaves system's list. */
+  private async onNotificationRemoval(
+    tenant: string,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    const body = await this.jsonBody<{ endpoint?: unknown }>(req, res);
+    if (body === undefined) return;
+    if (typeof body.endpoint !== 'string' || body.endpoint === '')
+      return this.send(res, 400, 'text/plain; charset=utf-8', 'endpoint is required\n');
+    try {
+      await this.callNode(tenant, 'system', 'remove_notification_destination', {
+        endpoint: body.endpoint,
+      });
+      return this.json(res, { ok: true });
+    } catch (e: unknown) {
+      return this.send(res, 502, 'text/plain; charset=utf-8', `${said(e)}\n`);
+    }
   }
 
   private unauthorized(res: ServerResponse): void {

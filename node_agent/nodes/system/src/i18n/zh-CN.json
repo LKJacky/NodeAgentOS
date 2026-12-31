@@ -1,7 +1,7 @@
 {
   "title": "系统 · node_agent",
   "heading": "系统",
-  "sub": "用户语言、时区，以及当前等待中的计时器。",
+  "sub": "用户语言、时区、通知，以及当前等待中的计时器。",
   "settings": {
     "heading": "用户设置",
     "language": "语言",
@@ -41,7 +41,7 @@
   },
   "label": {
     "node": "系统",
-    "desc": "特权系统节点：用户的语言/时区与持久定时器",
+    "desc": "特权系统节点：用户的语言/时区、持久定时器与 Web Push 通知",
     "caps": {
       "settings": "设置",
       "timers": "计时器列表",
@@ -59,7 +59,13 @@
       "set_permission": "设置权限",
       "clear_permission": "清除权限",
       "set_own_permission": "设置本节点权限",
-      "clear_own_permission": "清除本节点权限"
+      "clear_own_permission": "清除本节点权限",
+      "push_notification": "推送通知",
+      "notifications": "推送目的地",
+      "add_notification_destination": "添加推送目的地",
+      "remove_notification_destination": "移除推送目的地",
+      "notification_key": "通知密钥",
+      "browser_push": "询问本浏览器的通知状态"
     },
     "args": {
       "settings": {
@@ -74,7 +80,9 @@
       "cancel_timer": {
         "id": "计时器 id"
       },
-      "setup_language": { "language": "语言" },
+      "setup_language": {
+        "language": "语言"
+      },
       "ensure_language": {
         "browser": "浏览器语言"
       },
@@ -101,10 +109,45 @@
       "clear_own_permission": {
         "cap": "能力"
       },
+      "push_notification": {
+        "title": "标题",
+        "body": "内容",
+        "tag": "标签",
+        "url": "点击后打开"
+      },
+      "add_notification_destination": {
+        "subscription": "订阅信息"
+      },
+      "remove_notification_destination": {
+        "id": "Destination",
+        "endpoint": "Endpoint"
+      },
       "asset": {
         "path": "文件",
         "query": "查询串"
+      },
+      "browser_push": {
+        "action": "浏览器要做的动作"
       }
     }
+  },
+  "notifications": {
+    "heading": "通知",
+    "refresh": "刷新",
+    "count": "{count} 个目的地",
+    "empty": "还没有浏览器开启通知。在上面点一次就会出现。",
+    "browserOff": "此浏览器未开启通知。",
+    "browserOn": "此浏览器已开启通知。",
+    "enable": "在此浏览器开启通知",
+    "disable": "在此浏览器关闭",
+    "test": "发送测试",
+    "testTitle": "node_agent",
+    "testBody": "这是一条测试通知。",
+    "testSent": "已发送到 {count} 个浏览器。",
+    "denied": "浏览器已拒绝通知：请在站点设置里允许后刷新页面。",
+    "unsupported": "此页面无法接收通知：需要 https（或 localhost）与 service worker 支持。",
+    "noKey": "节点没有给出可用的推送公钥。",
+    "remove": "删除",
+    "dismissed": "没有得到通知权限。"
   }
 }
